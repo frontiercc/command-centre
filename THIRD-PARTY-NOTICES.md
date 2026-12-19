@@ -816,9 +816,9 @@ Licence: Apache-2.0 AND LGPL-3.0-or-later.
 
 Installed on some machines only; licence taken from package-lock.json.
 
-### @isaacs/nonrecursive-glob-match 1.1.0
+### @isaacs/nonrecursive-glob-match 1.1.9
 
-Licence: BlueOak-1.0.0.
+Licence: BlueOak-1.0.0. Source: https://github.com/isaacs/nonrecursive-glob-match.
 
 - copyright in it.
 
@@ -1874,7 +1874,7 @@ Licence: MIT. Source: https://github.com/juliangruber/brace-expansion.
 
 - Copyright (c) 2013 Julian Gruber <julian@juliangruber.com>
 
-### brace-expansion 5.0.12
+### brace-expansion 5.1.6
 
 Licence: MIT. Source: https://github.com/juliangruber/brace-expansion.
 
@@ -2125,7 +2125,7 @@ Licence: ISC. Source: https://github.com/stefanpenner/get-caller-file.
 
 - Copyright 2018 Stefan Penner
 
-### glob 14.0.4
+### glob 14.0.9
 
 Licence: BlueOak-1.0.0. Source: git@github.com:isaacs/node-glob.
 
@@ -2572,7 +2572,7 @@ Licence: MIT. Source: https://github.com/micromark/micromark/tree/main/packages/
 
 - Copyright (c) Titus Wormer <tituswormer@gmail.com>
 
-### minimatch 11.0.6
+### minimatch 11.0.19
 
 Licence: BlueOak-1.0.0. Source: https://github.com/isaacs/minimatch.
 
@@ -4167,7 +4167,7 @@ Apache License
 
 ### BlueOak-1.0.0
 
-As included with @isaacs/nonrecursive-glob-match@1.1.0.
+As included with @isaacs/nonrecursive-glob-match@1.1.9.
 
 ~~~text
 # Blue Oak Model License

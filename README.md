@@ -422,7 +422,7 @@ Command Centre is maintained by Lee James, on a best-effort basis with no servic
 
 ## Contributing
 
-Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to run, change and test Command Centre, how to sign the Contributor Licence Agreement, and how we review. If you use an AI assistant, point it at [CLAUDE.md](CLAUDE.md).
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to run, change and test Command Centre, and how we review. If you use an AI assistant, point it at [CLAUDE.md](CLAUDE.md).
 
 ## Contributors
 

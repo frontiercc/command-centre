@@ -10,7 +10,6 @@
 
 ## Checklist
 
-- [ ] I have signed the [Contributor Licence Agreement](https://github.com/frontiercc/command-centre/blob/main/CLA.md), or will when the CLA check asks on this pull request.
 - [ ] `npx tsc --noEmit`, `npm run lint` and `npm run build` pass.
 - [ ] The tests for what I changed pass on PostgreSQL.
 - [ ] Measured and judged figures stay apart, and nothing unmeasured is shown as zero.
