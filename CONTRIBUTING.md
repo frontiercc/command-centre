@@ -1,6 +1,6 @@
 # Contributing to Frontier Command Centre
 
-Thank you for helping. Frontier Command Centre was created by Lee James and is licensed under the Apache License 2.0. It is maintained by Lee James (@frontiercommandcentre). Before your first pull request is merged, you sign the [Contributor Licence Agreement](CLA.md).
+Thank you for helping. Frontier Command Centre was created by Lee James and is licensed under the Apache License 2.0. It is maintained by Lee James (@frontiercommandcentre).
 
 For anything larger than a small fix, open an issue first so we can agree the approach before you write the code.
 
@@ -79,9 +79,9 @@ Command Centre is only useful if people can trust its figures. Four rules protec
 3. **A model never writes a number that is stored or shown.** Figures are computed in code and passed to the model. Model-written text is checked against those figures: a sentence with a number of its own is removed, and a briefing that cannot be repaired is withheld.
 4. **No person-level data leaves through the Metrics Connector.** The export API and the MCP server carry organisation-wide figures only.
 
-## Sign the Contributor Licence Agreement
+## Licence of contributions
 
-Before your first pull request can be merged, you sign the [Contributor Licence Agreement](CLA.md). You keep the copyright in your work; the agreement lets Lee James distribute it under the Apache License 2.0 and any other licence he chooses. A check on every pull request asks you to sign by replying with one comment, once. Later pull requests are covered automatically.
+You keep the copyright in your work. By submitting a pull request you agree that your contribution is licensed under the Apache License 2.0, as section 5 of the licence sets out.
 
 ## Using AI to contribute
 

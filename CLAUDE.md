@@ -63,5 +63,5 @@ These protect the product's credibility. A change that breaks one will be reject
 
 - Run the type check, lint, the build, and the tests for every file you touched.
 - Keep the change small and focused on one thing.
-- Tell the person the CLA check will ask them to sign the Contributor Licence Agreement once, on their first pull request, and to note in the pull request that an assistant helped.
+- Tell the person to note in the pull request that an assistant helped.
 - Do not invent behaviour, figures or file paths. Read the code first, and say so when you are unsure.
