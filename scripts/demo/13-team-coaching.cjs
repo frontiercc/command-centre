@@ -206,10 +206,14 @@ async function main() {
 
       // Developer Pulse. Stuck: single-step sessions, on the most costly model. New starter: first session 20 days ago.
       for (let k = 0; k < 8; k++) await codeSession(stuck, now - rand(1, 27) * DAY, 'exploration', k === 0 ? 2 : 1, rand(10, 40), 'claude-opus-4-8');
-      for (let k = 0; k < 5; k++) await codeSession(fresh, now - (20 - k * 4) * DAY, 'feature', k % 2 ? 2 : 1, rand(20, 60));
+      // Their sessions carry a model and tokens like anyone's, so their spend and cache figures are
+      // measured: a cheap model, so the stuck person's costly model stays the team's most used one
+      // for single-step work.
+      for (let k = 0; k < 5; k++) await codeSession(fresh, now - (20 - k * 4) * DAY, 'feature', k % 2 ? 2 : 1, rand(20, 60), 'claude-haiku-4-5');
       // Writing or fixing tests, repeated by three people with no skill.
       for (const who of colleague ? [stuck, fresh, colleague] : [stuck, fresh]) {
-        for (let k = 0; k < 3; k++) await codeSession(who, now - rand(2, 20) * DAY, 'testing', 1, rand(15, 45));
+        const model = who === stuck ? 'claude-opus-4-8' : 'claude-haiku-4-5';
+        for (let k = 0; k < 3; k++) await codeSession(who, now - rand(2, 20) * DAY, 'testing', 1, rand(15, 45), model);
       }
       if (!soloKind || !repeatKind) console.log(`[coaching] ${team} already does the spare kinds of work, so its ${!soloKind ? 'one-person' : 'repeated'} box stays empty.`);
     }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1 (2026-12-19)
+
+- Sample data covers two quarters and reads like a real organisation.
+- No migrations.
+
 ## 1.5.0 (2026-11-27)
 
 - Claude through Amazon Bedrock: on Admin → Access & Keys → AI features, choose Amazon Bedrock and enter an AWS region and a Bedrock API key, and every AI feature runs on Claude in your own AWS account instead of with an Anthropic API key. The Test button makes one short call and says which region and model answered. The model drop-downs list the Claude models Bedrock serves. The hub signs in to Bedrock only with the key saved there.

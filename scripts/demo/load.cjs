@@ -87,9 +87,12 @@ const RERUN_JOBS = ['cowork_session_agg_last_run', 'pulse_aggregator_last_run',
   'pulse_aggregator_daily_last_run', 'code_aggregator_last_run',
   'pulse_vendor_weeks_graded_since', 'code_vendor_weeks_changed_since'];
 
+// The quarter before (15-earlier-quarter.cjs), copied from the other steps' rows.
+const EARLIER_QUARTER_PREFIX = 'ffq-';
+
 // The sample's own marker prefixes, for its sessions, prompts and alerts. 'ff-'
 // also covers the Team Coaching and So What people (ff-coach-, ff-sw-).
-const SAMPLE_LIKE = STEPS.map(([prefix]) => `${prefix}%`);
+const SAMPLE_LIKE = [...STEPS.map(([prefix]) => `${prefix}%`), `${EARLIER_QUARTER_PREFIX}%`];
 
 // Board entries earlier versions of the sample added and no longer do: Claude's
 // own connectors (never a board entry), lower-case copies of Anthropic's
@@ -126,7 +129,7 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: proc
   // it, so OpenAI rows count as real only once that record exists.
   const markers = await db.query(
     "SELECT key FROM config WHERE key IN ('setup_first_code_at', 'setup_first_cowork_at', 'compliance_last_sync_at', 'setup_first_openai_at')");
-  const samplePatterns = STEPS.map(([prefix]) => `${prefix}%`);
+  const samplePatterns = SAMPLE_LIKE;
   const notSample = samplePatterns.map((_, i) => `id NOT LIKE $${i + 1}`).join(' AND ');
   const real = await db.query(
     `SELECT COUNT(*)::int AS n FROM cowork_messages WHERE ${notSample}
@@ -150,10 +153,14 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: proc
   }
   console.log(`${people.length} people.`);
 
-  // The sample covers 13 weeks, so keep at least 90 days. Only ever raise a
-  // shorter retention period; a longer one is left as it is.
-  for (const key of ['retention_cowork_days', 'retention_code_days']) {
-    await db.query("UPDATE config SET value = '90' WHERE key = $1 AND CASE WHEN value ~ '^[0-9]{1,9}$' THEN value::int < 90 ELSE false END", [key]);
+  // The sample covers two quarters (26 weeks), so keep at least 190 days, or the
+  // retention clean-up would remove the quarter before. Only ever raise a
+  // shorter retention period, including the 90-day default when none is saved;
+  // a longer one is left as it is.
+  for (const key of ['retention_cowork_days', 'retention_code_days', 'retention_chat_days']) {
+    await db.query(`INSERT INTO config (key, value) VALUES ($1, '190')
+      ON CONFLICT (key) DO UPDATE SET value = '190'
+      WHERE CASE WHEN config.value ~ '^[0-9]{1,9}$' THEN config.value::int < 190 ELSE false END`, [key]);
   }
 
   // The Team Coaching and So What people (13-team-coaching.cjs, 14-so-what.cjs)
@@ -354,7 +361,7 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: proc
     'DELETE FROM skill_library_entries WHERE name = ANY($1) AND author_user_id IS NULL', [REMOVED_BOARD_ENTRIES])).rowCount;
   if (removedN) console.log(`${removedN} board entries an earlier load added removed.`);
   const boardN = await insertRows('skill_library_entries', extra.library);
-  const ucN = await insertRows('use_cases', extra.use_cases, ['title', 'description', 'pain_point', 'value_hypothesis']);
+  const ucN = await insertRows('use_cases', extra.use_cases, ['title', 'description', 'pain_point', 'value_hypothesis', 'keywords', 'surfaces']);
   const weekN = await insertRows('use_case_activation_weeks', extra.weeks);
   const sugN = await insertRows('use_case_suggestions', extra.suggestions, ['description', 'cited_sessions']);
   const matches = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(__dirname, 'demo-hub-use-case-matches.json.gz'))).toString('utf8'))
@@ -415,10 +422,10 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: proc
   ].join('\n')]);
 
   // The Hub works out per-session figures (time, cost, tokens, model) 500
-  // sessions an hour. Work them all out now with the same code, so every
+  // sessions an hour, creating a session's record where a script wrote only
+  // its prompts. Work them all out now with the same code, so every
   // conversation shows its figures as soon as the sample data is loaded.
-  console.log('\nWorking out session figures...');
-  run('npx', ['tsx', '-e', [
+  const workOutSessionFigures = () => run('npx', ['tsx', '-e', [
     "import('./lib/pulse/cowork/session-aggregator.ts').then(async (m) => {",
     '  let total = 0;',
     '  for (let i = 0; i < 20; i++) {',
@@ -430,6 +437,22 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: proc
     '  process.exit(0);',
     '}).catch((e) => { console.error(e); process.exit(1); });',
   ].join('\n')]);
+  console.log('\nWorking out session figures...');
+  workOutSessionFigures();
+
+  // Files brought into Claude Cowork, on the session records just worked out
+  // (it adds no rows of its own).
+  console.log('\nAdding files brought into Claude Cowork...');
+  try { run('node', [path.join(__dirname, '16-cowork-uploads.cjs')]); }
+  catch { console.error('16-cowork-uploads.cjs failed; continuing with the rest.'); }
+
+  // The quarter before, copied from everything above, files included, then
+  // its session figures worked out the same way.
+  console.log('\nAdding the quarter before...');
+  try { run('node', [path.join(__dirname, '15-earlier-quarter.cjs')]); }
+  catch { console.error('15-earlier-quarter.cjs failed; continuing with the rest.'); }
+  console.log('\nWorking out the quarter before\'s session figures...');
+  workOutSessionFigures();
 
   // On a real installation every session the Hub counts was built from the
   // prompts it received. Remove any sample session left with no prompt behind
