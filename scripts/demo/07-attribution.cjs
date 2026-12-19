@@ -340,14 +340,36 @@ async function seedDrilldown(c) {
   // three biggest spenders in every activity, and since the drill-down shows
   // the top five by spend, skills were pushed to the edge and subagents off the
   // list entirely — the panel technically had data and still answered nothing.
+  // Skills and subagents go to turns that fit them: a commit or an explore is a small turn, deep
+  // research or a general-purpose agent a large one. Handed out at random instead, every skill and
+  // subagent cost the same per prompt, which no real organisation shows. Turns are split into
+  // thirds by their tokens, and each third draws from its own list.
+  const bySize = (lists, salt) => `
+    WITH sized AS (
+      SELECT id, ntile(3) OVER (ORDER BY COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) + COALESCE(cache_read_tokens, 0) / 10, id) AS third
+      FROM code_assistant_meta WHERE occurred_at >= $1)
+    SELECT id, CASE third
+      WHEN 1 THEN (${lists[0]})[1 + (abs(hashtext(id || '${salt}')) % array_length(${lists[0]}, 1))]
+      WHEN 2 THEN (${lists[1]})[1 + (abs(hashtext(id || '${salt}')) % array_length(${lists[1]}, 1))]
+      ELSE (${lists[2]})[1 + (abs(hashtext(id || '${salt}')) % array_length(${lists[2]}, 1))] END AS name
+    FROM sized`;
+  const arr = (names) => `ARRAY[${names.map((n) => `'${n}'`).join(', ')}]::text[]`;
   const { rowCount: skilled } = await c.query(`
-    UPDATE code_assistant_meta SET skill_name = ($2::text[])[1 + (abs(hashtext(id)) % array_length($2::text[],1))]
-    WHERE occurred_at >= $1 AND skill_name IS NULL AND abs(hashtext(id)) % 10 < 6`,
-    [monthStart, CODE_SKILLS.map((s) => s.name)]);
+    UPDATE code_assistant_meta a SET skill_name = s.name FROM (${bySize([
+      arr(['commit', 'commit', 'writing-plans']),
+      arr(['code-review', 'systematic-debugging', 'writing-plans', 'commit']),
+      arr(['deep-research', 'frontend-design', 'systematic-debugging', 'code-review']),
+    ], '')}) s
+    WHERE a.id = s.id AND a.skill_name IS NULL AND abs(hashtext(a.id)) % 10 < 6`,
+    [monthStart]);
   const { rowCount: agented } = await c.query(`
-    UPDATE code_assistant_meta SET agent_name = ($2::text[])[1 + (abs(hashtext(id || 'a')) % array_length($2::text[],1))]
-    WHERE occurred_at >= $1 AND agent_name IS NULL AND abs(hashtext(id || 'a')) % 10 < 5`,
-    [monthStart, CODE_AGENTS]);
+    UPDATE code_assistant_meta a SET agent_name = s.name FROM (${bySize([
+      arr(['explore', 'explore', 'plan']),
+      arr(['plan', 'code-reviewer', 'explore']),
+      arr(['general-purpose', 'general-purpose', 'code-reviewer']),
+    ], 'a')}) s
+    WHERE a.id = s.id AND a.agent_name IS NULL AND abs(hashtext(a.id || 'a')) % 10 < 5`,
+    [monthStart]);
   const { rowCount: efforted } = await c.query(`
     UPDATE code_assistant_meta SET effort = ($2::text[])[1 + (abs(hashtext(id || 'e')) % array_length($2::text[],1))]
     WHERE occurred_at >= $1 AND effort IS NULL AND abs(hashtext(id || 'e')) % 10 < 4`,

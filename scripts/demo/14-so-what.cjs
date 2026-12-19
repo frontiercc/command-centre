@@ -148,8 +148,20 @@ async function main() {
       const shallow = [['Rohan', 'Desai'], ['Beatrix', 'Moss'], ['Dmitri', 'Volkov']];
       for (const [i, [f, l]] of deep.entries()) {
         const id = await person(`deep-${i + 1}`, f, l, gapTeam);
-        for (let k = 0; k < 40; k++) {
-          await chat(id, daysAgo(1, 28), [{ tier: 3, kind: 'structured_report' }, { tier: 2, kind: 'analysis' }, { tier: 2, kind: 'structured_report' }], true, rand(240, 600));
+        // Mostly meaningful work, with some quick drafting and summaries between, as real people
+        // do: about four in five of their tasks are meaningful or frontier, not all of them.
+        const conversations = rand(30, 40);
+        for (let k = 0; k < conversations; k++) {
+          const r = Math.random();
+          if (r < 0.5) {
+            await chat(id, daysAgo(1, 28), [{ tier: 3, kind: 'structured_report' }, { tier: 2, kind: 'analysis' }, { tier: 2, kind: 'structured_report' }], true, rand(240, 600));
+          } else if (r < 0.75) {
+            await chat(id, daysAgo(1, 28), [{ tier: 1, kind: 'basic_drafting' }, { tier: 2, kind: 'analysis' }, { tier: 3, kind: 'structured_report' }], true, rand(240, 600));
+          } else if (r < 0.9) {
+            await chat(id, daysAgo(1, 28), [{ tier: 2, kind: 'analysis' }, { tier: 1, kind: 'summarisation' }], false, rand(180, 420));
+          } else {
+            await chat(id, daysAgo(1, 28), [{ tier: 1, kind: 'basic_drafting' }, { tier: 1, kind: 'summarisation' }, { tier: 2, kind: 'structured_report' }], true, rand(180, 420));
+          }
         }
       }
       for (const [i, [f, l]] of shallow.entries()) {

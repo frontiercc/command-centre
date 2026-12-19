@@ -108,6 +108,19 @@ function tierAt(at: number, startS: number, nowS: number): number {
   const prompts = Object.values(stats.prompts as Record<string, number>).reduce((a, b) => a + b, 0);
   console.log(`${files.length} export files, ${prompts} ChatGPT and Codex prompts.`);
 
+  // The two people the export brings that the organisation did not have are created by the sync
+  // with no department, as a real sync does. In the sample they belong to a team, which an admin
+  // would set: without it they sit outside every department page and count as unallocated spend.
+  const newcomers: Array<[string, string]> = [['nadia.okafor@acmecorp.example', 'Finance'], ['tom.brennan@acmecorp.example', 'Engineering']];
+  const clientDept = await getTypedClient();
+  const rawDept = clientDept as unknown as { execute: (q: unknown) => Promise<{ rowCount?: number | null }> };
+  for (const [email, dept] of newcomers) {
+    await rawDept.execute(sql`UPDATE users SET department = ${dept}
+      WHERE lower(email) = ${email} AND (department IS NULL OR TRIM(department) = '')`);
+    await rawDept.execute(sql`UPDATE admin_users SET department = ${dept}
+      WHERE lower(email) = ${email} AND (department IS NULL OR TRIM(department) = '')`);
+  }
+
   // How many files each ChatGPT reply lists, for replies loaded before the sync kept the count:
   // the import skips a reply it already has, so those stay blank otherwise. The generator's ids are
   // fixed, so its replies are the stored ones; a reply with no files field made none, as the sync reads it.
