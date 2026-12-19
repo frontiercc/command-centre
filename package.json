@@ -55,7 +55,7 @@
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "drizzle-kit": "^0.31.10",
-    "eslint": "^8",
+    "eslint": "^10",
     "eslint-config-next": "15.5.29",
     "jose": "^6.2.3",
     "knip": "6.44.1",
