@@ -27,6 +27,11 @@ vi.mock('@/lib/compliance/activity-sync', () => ({
   runActivitySync: (...args: unknown[]) => runActivitySyncMock(...args),
 }));
 
+const runSessionSyncMock = vi.fn();
+vi.mock('@/lib/compliance/session-sync', () => ({
+  runSessionSync: (...args: unknown[]) => runSessionSyncMock(...args),
+}));
+
 let runComplianceSyncJob: typeof import('../lib/compliance/job').runComplianceSyncJob;
 
 beforeEach(async () => {
@@ -40,6 +45,8 @@ beforeEach(async () => {
   runActivitySyncMock.mockReset();
   runChatSyncMock.mockResolvedValue({ chatsProcessed: 3, prompts: 7, assistantMeta: 5, connectors: 2, excluded: 1, errors: [] });
   runActivitySyncMock.mockResolvedValue({ activities: 11, errors: [] });
+  runSessionSyncMock.mockReset();
+  runSessionSyncMock.mockResolvedValue({ sessionsRead: 4, prompts: 2, filled: 3, replies: 5, excluded: 0, errors: [] });
 
   const mod = await import('../lib/compliance/job');
   runComplianceSyncJob = mod.runComplianceSyncJob;
@@ -53,7 +60,7 @@ describe('runComplianceSyncJob', () => {
 
     const result = await runComplianceSyncJob();
 
-    expect(result).toEqual({ skipped: true, chat: null, activity: null });
+    expect(result).toEqual({ skipped: true, chat: null, activity: null, sessions: null });
     expect(runChatSyncMock).not.toHaveBeenCalled();
     expect(runActivitySyncMock).not.toHaveBeenCalled();
   });
@@ -67,7 +74,7 @@ describe('runComplianceSyncJob', () => {
 
     // 90s ago: inside a 2-minute window -> must skip.
     configStore['complianceLastSyncAt'] = String(nowS - 90);
-    expect(await runComplianceSyncJob()).toEqual({ skipped: true, chat: null, activity: null });
+    expect(await runComplianceSyncJob()).toEqual({ skipped: true, chat: null, activity: null, sessions: null });
     expect(runChatSyncMock).not.toHaveBeenCalled();
 
     // 150s ago: past 2 minutes -> must run (would still skip under the old 5).
@@ -106,18 +113,32 @@ describe('runComplianceSyncJob', () => {
     expect(stats.connectors).toBe(2);
     expect(stats.excluded).toBe(1);
     expect(stats.activities).toBe(11);
+    expect(stats.sessionsRead).toBe(4);
+    expect(stats.sessionPrompts).toBe(2);
+    expect(stats.sessionPromptsFilled).toBe(3);
+    expect(stats.sessionReplies).toBe(5);
     expect(stats.errors).toEqual([]);
   });
 
-  it('merges errors from both sub-syncs into the stats', async () => {
+  it('merges errors from every sub-sync into the stats', async () => {
     runChatSyncMock.mockResolvedValue({ chatsProcessed: 0, prompts: 0, assistantMeta: 0, connectors: 0, excluded: 0, errors: ['chat boom'] });
+    runSessionSyncMock.mockResolvedValue({ sessionsRead: 0, prompts: 0, filled: 0, replies: 0, excluded: 0, errors: ['sessions boom'] });
     runActivitySyncMock.mockResolvedValue({ activities: 0, errors: ['activity boom'] });
     configStore['complianceActivitySyncEnabled'] = 'true';
 
     await runComplianceSyncJob({ force: true });
 
     const stats = JSON.parse(configStore['complianceLastSyncStats']);
-    expect(stats.errors).toEqual(['chat boom', 'activity boom']);
+    expect(stats.errors).toEqual(['chat boom', 'sessions boom', 'activity boom']);
+  });
+
+  it('runs the session sync with the chat sync, and not without a key', async () => {
+    await runComplianceSyncJob({ force: true });
+    expect(runSessionSyncMock).toHaveBeenCalledTimes(1);
+    runSessionSyncMock.mockClear();
+    delete configStore['complianceAccessKey'];
+    await runComplianceSyncJob({ force: true });
+    expect(runSessionSyncMock).not.toHaveBeenCalled();
   });
 
   it('returns skipped and writes nothing when no Compliance Access Key is configured', async () => {
@@ -127,7 +148,7 @@ describe('runComplianceSyncJob', () => {
 
     const result = await runComplianceSyncJob();
 
-    expect(result).toEqual({ skipped: true, chat: null, activity: null });
+    expect(result).toEqual({ skipped: true, chat: null, activity: null, sessions: null });
     expect(runChatSyncMock).not.toHaveBeenCalled();
     expect(runActivitySyncMock).not.toHaveBeenCalled();
     expect(configStore['complianceLastSyncAt']).toBeUndefined();
@@ -139,7 +160,7 @@ describe('runComplianceSyncJob', () => {
 
     const result = await runComplianceSyncJob({ force: true });
 
-    expect(result).toEqual({ skipped: true, chat: null, activity: null });
+    expect(result).toEqual({ skipped: true, chat: null, activity: null, sessions: null });
     expect(runChatSyncMock).not.toHaveBeenCalled();
     expect(setConfigValueMock).not.toHaveBeenCalled();
   });

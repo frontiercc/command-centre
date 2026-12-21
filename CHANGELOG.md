@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0 (2026-12-21)
+
+- Claude Cowork and Claude Code from the Compliance API, when a Compliance Access Key is set.
+- The first 50 words of Claude's reply under each Claude Cowork and Claude Code prompt in the Audit Log.
+- FinOps: Anthropic's reported cost by product and by person.
+- Migration 0066.
+
 ## 1.5.1 (2026-12-19)
 
 - Sample data covers two quarters and reads like a real organisation.

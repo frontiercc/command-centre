@@ -8,7 +8,7 @@ import { FAMILY_LABEL, FAMILY_ORDER, PRODUCT_LABEL, PRODUCT_ORDER, productFullNa
 
 /** Product-list values that are Work Pulse apps (sent as ?app=): Cowork alone, a group, or one app. */
 const AUDIT_APP_VALUES = new Set<string>(['office', 'google', ...PRODUCT_ORDER]);
-import { useEffect, useState, useCallback, useMemo, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, useCallback, useMemo, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
@@ -116,6 +116,30 @@ interface CoworkMessage {
   flag_reason: string | null;
   synced_resources: string | null;
   occurred_at: number;
+  /** The opening of Claude's reply to this prompt (first 50 words), with its length and model. */
+  reply_opening?: string | null;
+  reply_words?: number | null;
+  reply_has_code?: number | null;
+  reply_model?: string | null;
+}
+
+/** The opening of Claude's reply under the prompt it answers: only the first 50 words are kept. */
+function ReplyOpening({ msg }: { msg: CoworkMessage }) {
+  if (!msg.reply_opening) return null;
+  const words = msg.reply_words != null ? Number(msg.reply_words) : null;
+  const facts = [
+    words != null ? `${words.toLocaleString('en-GB')} word${words === 1 ? '' : 's'} in full` : null,
+    Number(msg.reply_has_code) === 1 ? 'includes code' : null,
+    msg.reply_model,
+  ].filter(Boolean).join(' · ');
+  return (
+    <Bubble kind="assistant" header={<>Claude · first 50 words</>}>
+      <div className="text-[14px] leading-[1.5] text-[#333333] whitespace-pre-wrap break-words">
+        {msg.reply_opening}{words != null && words > 50 ? ' …' : ''}
+      </div>
+      {facts && <span className="text-[12px] text-[#8F8F8F]">{facts}</span>}
+    </Bubble>
+  );
 }
 
 interface ChatThreadMessage {
@@ -293,8 +317,8 @@ function CoworkThread({ messages }: { messages: CoworkMessage[] }) {
             const label = isUser ? 'User' : isAssistant ? 'Claude' : isTool ? `Tool: ${msg.tool_name || 'unknown'}` : isGitDiff ? 'Git diff' : msg.message_type;
 
             return (
+              <Fragment key={msg.id}>
               <Bubble
-                key={msg.id}
                 kind={isUser ? 'user' : isAssistant ? 'assistant' : 'tool'}
                 header={<>{label} · <span className="tabular-nums">{timeOf(msg.occurred_at)}</span>{msg.flagged ? <FlaggedMark /> : null}</>}
               >
@@ -360,6 +384,8 @@ function CoworkThread({ messages }: { messages: CoworkMessage[] }) {
                   </div>
                 )}
               </Bubble>
+              {isUser && <ReplyOpening msg={msg} />}
+              </Fragment>
             );
           })}
         </div>

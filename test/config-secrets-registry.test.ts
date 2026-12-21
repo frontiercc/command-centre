@@ -25,10 +25,11 @@ describe('config-secrets registry', () => {
     }
   });
 
-  it('compliance key resets all six sync bookmarks', () => {
+  it('compliance key resets all eight sync bookmarks', () => {
     expect(new Set(SECRET_KEYS.complianceAccessKey.associatedKeys)).toEqual(new Set([
       'complianceChatCursor', 'complianceActivityCursorAsc',
       'complianceLastSyncAt', 'complianceLastSyncStats',
+      'complianceSessionRemoteCursor', 'complianceSessionLocalCursor',
       'complianceActivityCursor', 'complianceLastCursor',
     ]));
   });

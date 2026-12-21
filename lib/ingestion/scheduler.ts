@@ -173,7 +173,7 @@ async function runCycle(): Promise<void> {
   await runJob('compliance_sync', 'Compliance sync', async () => {
     const result = await runComplianceSyncJob();
     if (result.skipped) return JOB_SKIPPED;
-    const errs = [...(result.chat?.errors ?? []), ...(result.activity?.errors ?? [])];
+    const errs = [...(result.chat?.errors ?? []), ...(result.sessions?.errors ?? []), ...(result.activity?.errors ?? [])];
     if (errs.length > 0) throw new Error(`Compliance sync errors: ${errs.join('; ')}`);
   });
 

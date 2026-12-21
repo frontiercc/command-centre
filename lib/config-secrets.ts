@@ -32,6 +32,8 @@ export const SECRET_KEYS: Record<string, SecretKeyDef> = {
       'complianceActivityCursorAsc',
       'complianceLastSyncAt',
       'complianceLastSyncStats',
+      'complianceSessionRemoteCursor',
+      'complianceSessionLocalCursor',
       // Legacy orphans from the desc-cursor era — swept for cleanliness.
       'complianceActivityCursor',
       'complianceLastCursor',

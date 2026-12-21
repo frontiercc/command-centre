@@ -38,10 +38,11 @@ export function sanitizeErrors(context: string, errors: readonly string[] | unde
 }
 
 /** A Compliance sync result with its library error text replaced by fixed lines (detail logged). */
-export function safeComplianceResult<T extends { chat: { errors: string[] } | null; activity: { errors: string[] } | null }>(ctx: string, r: T): T {
+export function safeComplianceResult<T extends { chat: { errors: string[] } | null; activity: { errors: string[] } | null; sessions?: { errors: string[] } | null }>(ctx: string, r: T): T {
   return {
     ...r,
     ...(r.chat ? { chat: { ...r.chat, errors: sanitizeErrors(ctx, r.chat.errors) } } : {}),
     ...(r.activity ? { activity: { ...r.activity, errors: sanitizeErrors(ctx, r.activity.errors) } } : {}),
+    ...(r.sessions ? { sessions: { ...r.sessions, errors: sanitizeErrors(ctx, r.sessions.errors) } } : {}),
   };
 }

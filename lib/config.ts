@@ -353,6 +353,8 @@ export interface AppConfig {
   complianceActivityExcludedTypes: string;     // default '["compliance_api_accessed"]' — JSON array of activity `type` values skipped at ingest
   complianceLastSyncAt: string;          // job-written (epoch seconds)
   complianceLastSyncStats: string;       // job-written (JSON)
+  complianceSessionRemoteCursor: string; // job-written — Cowork cloud sessions read up to here (ISO time)
+  complianceSessionLocalCursor: string;  // job-written — Desktop Cowork and Claude Code sessions read up to here (ISO time)
   // OpenAI Compliance API sync (ChatGPT and Codex), dormant until a key and workspace are saved
   openaiAdminApiKey: string;             // OpenAI Admin API key, SENSITIVE
   openaiWorkspaceId: string;             // ChatGPT workspace ID
@@ -610,6 +612,8 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   complianceActivityExcludedTypes: 'compliance_activity_excluded_types',
   complianceLastSyncAt: 'compliance_last_sync_at',
   complianceLastSyncStats: 'compliance_last_sync_stats',
+  complianceSessionRemoteCursor: 'compliance_session_remote_cursor',
+  complianceSessionLocalCursor: 'compliance_session_local_cursor',
   openaiAdminApiKey: 'openai_admin_api_key',
   openaiWorkspaceId: 'openai_workspace_id',
   openaiOrganizationId: 'openai_organization_id',
@@ -1044,6 +1048,8 @@ export async function getAllConfig(): Promise<AppConfig> {
     complianceActivityExcludedTypes: resolve('complianceActivityExcludedTypes', '["compliance_api_accessed"]'),
     complianceLastSyncAt: resolve('complianceLastSyncAt'),
     complianceLastSyncStats: resolve('complianceLastSyncStats'),
+    complianceSessionRemoteCursor: resolve('complianceSessionRemoteCursor'),
+    complianceSessionLocalCursor: resolve('complianceSessionLocalCursor'),
     openaiAdminApiKey: resolve('openaiAdminApiKey'),
     openaiWorkspaceId: resolve('openaiWorkspaceId'),
     openaiOrganizationId: resolve('openaiOrganizationId'),
