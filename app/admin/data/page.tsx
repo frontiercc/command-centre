@@ -210,8 +210,8 @@ export default function AdminDataPage() {
             <Field
               label={openaiOnly ? 'ChatGPT retention (days)' : 'Cowork content retention (days)'}
               hint={openaiConnected ? (openaiOnly
-                ? 'ChatGPT Chat and ChatGPT Work prompts, attached file names, reply times and spend. No replies are stored, only your prompts and metadata.'
-                : 'Claude Cowork prompts and attached file names, plus ChatGPT Chat and ChatGPT Work prompts, attached file names, reply times and spend.') : 'Claude Cowork prompts and attached file names.'}
+                ? 'ChatGPT Chat and ChatGPT Work prompts, attached file names, the first 50 words of each reply, reply times and spend.'
+                : 'Claude Cowork prompts and attached file names, plus ChatGPT Chat and ChatGPT Work prompts, attached file names, the first 50 words of each reply, reply times and spend.') : 'Claude Cowork prompts, attached file names and the first 50 words of each reply.'}
             >
               <input
                 type="number"

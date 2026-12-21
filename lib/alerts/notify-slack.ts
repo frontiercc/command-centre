@@ -15,22 +15,26 @@ import { severityAtLeast } from '@/lib/alerts/severity';
 import { renderAlertSlack } from '@/lib/alerts/render-slack';
 import { postToSlackWebhook } from '@/lib/slack/webhook';
 
-export async function notifyAlertSlack(alert: Alert): Promise<void> {
-  if (!severityAtLeast(alert.severity, 'high')) return;
+/** Null when posted or not wanted; the reason when the post failed, for the sweep to retry and report. */
+export async function notifyAlertSlack(alert: Alert): Promise<string | null> {
+  if (!severityAtLeast(alert.severity, 'high')) return null;
 
   try {
-    if ((await getConfigValue('alertsSlackEnabled')) !== 'true') return;
+    if ((await getConfigValue('alertsSlackEnabled')) !== 'true') return null;
 
     const webhookUrl = (await getConfigValue('alertsSlackWebhookUrl')) || '';
-    if (!webhookUrl) return;
+    if (!webhookUrl) return null;
 
     const hubUrl = (await getConfigValue('digestHubUrl')) || 'http://localhost:3001';
     const payload = renderAlertSlack(alert, hubUrl);
     const result = await postToSlackWebhook(webhookUrl, payload);
     if (!result.ok) {
       console.error(`[alerts-slack] failed to notify Slack for alert ${alert.id}: ${result.error}`);
+      return result.error ?? 'failed';
     }
+    return null;
   } catch (err) {
     console.error(`[alerts-slack] unexpected error notifying Slack for alert ${alert.id}: ${err instanceof Error ? err.message : String(err)}`);
+    return err instanceof Error ? err.message : String(err);
   }
 }

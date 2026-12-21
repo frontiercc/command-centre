@@ -187,7 +187,7 @@ export default function SystemHealthCard() {
       {alertsOn !== null && (
         <ToggleRow
           label="Raise alerts for system health problems"
-          hint="When on, a failing job, a rejected key, stalled retention or a surface that has gone quiet raises one alert per failure, which also goes to Slack if Slack alerts are on. It repeats only after the job has succeeded and then failed again. When off, these problems show only here."
+          hint="When on, a failing job, a rejected key, stalled retention or a surface that has gone quiet raises one alert per failure, which also goes to Slack or Teams if those alerts are on. It repeats only after the job has succeeded and then failed again. When off, these problems show only here."
           checked={alertsOn}
           onChange={toggleAlerts}
         >

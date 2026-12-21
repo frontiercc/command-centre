@@ -21,8 +21,9 @@ import { getConfigValue, setConfigValue } from '@/lib/config';
 import { requireAdmin, getAdminSession } from '@/lib/auth/admin-auth';
 import { isSmtpConfigured } from '@/lib/email/smtp';
 import { weekStart } from '@/lib/pulse/period';
+import { getWeekState } from '@/lib/digest/schedule';
 
-const MASKED_KEYS = ['digestSlackWebhookUrl'] as const;
+const MASKED_KEYS = ['digestSlackWebhookUrl', 'digestTeamsWebhookUrl'] as const;
 
 // Match existing masking pattern from app/api/config/route.ts / app/api/archive/config/route.ts
 function maskValue(value: string): string {
@@ -42,7 +43,7 @@ function isValidWebhookUrl(url: string): boolean {
 async function nextSendPreview(now: number): Promise<string> {
   if ((await getConfigValue('digestEnabled')) !== 'true') return 'disabled';
 
-  const slackConfigured = !!(await getConfigValue('digestSlackWebhookUrl'));
+  const slackConfigured = !!(await getConfigValue('digestSlackWebhookUrl')) || !!(await getConfigValue('digestTeamsWebhookUrl'));
   const emailConfigured = (await isSmtpConfigured()) && !!(await getConfigValue('digestRecipients'));
   if (!slackConfigured && !emailConfigured) return 'no delivery channel configured';
 
@@ -51,6 +52,9 @@ async function nextSendPreview(now: number): Promise<string> {
   const hourLabel = String(sendHour).padStart(2, '0');
 
   const currentWeek = weekStart(now);
+  const state = await getWeekState(now);
+  if (state.gaveUp) return `not delivered to ${state.failed.join(' or ')} this week, after three tries`;
+  if (state.lastTry > 0 && (await getConfigValue('digestLastSentWeek')) !== String(currentWeek)) return 'last try failed, trying again within the hour';
   const lastSentWeek = await getConfigValue('digestLastSentWeek');
   if (lastSentWeek === String(currentWeek)) return 'already sent this week';
 
@@ -73,18 +77,22 @@ export async function GET(request: NextRequest) {
     const now = Math.floor(Date.now() / 1000);
     const recipients = await getConfigValue('digestRecipients');
     const webhookUrl = await getConfigValue('digestSlackWebhookUrl');
+    const teamsUrl = await getConfigValue('digestTeamsWebhookUrl');
+    const hour = parseInt(await getConfigValue('digestSendHourUtc'), 10);
 
     const config = {
       digestEnabled: (await getConfigValue('digestEnabled')) === 'true',
-      digestSendHourUtc: parseInt(await getConfigValue('digestSendHourUtc'), 10) || 7,
+      digestSendHourUtc: Number.isNaN(hour) ? 7 : hour, // 0 is midnight
       digestRecipients: recipients,
       digestSlackWebhookUrl: maskValue(webhookUrl),
+      digestTeamsWebhookUrl: maskValue(teamsUrl),
       digestHubUrl: (await getConfigValue('digestHubUrl')) || 'http://localhost:3001',
       digestLastSentWeek: (await getConfigValue('digestLastSentWeek')) || null,
       nextSendPreview: await nextSendPreview(now),
       channels: {
         email: (await isSmtpConfigured()) && !!recipients,
         slack: !!webhookUrl,
+        teams: !!teamsUrl,
       },
     };
 
@@ -117,15 +125,16 @@ export async function PUT(request: NextRequest) {
 
   // Validate Slack webhook URL (https-only) unless it's the masked placeholder
   // (user left the field untouched) or blank (see Remove-only note below).
-  if (body.digestSlackWebhookUrl !== undefined) {
-    const raw = String(body.digestSlackWebhookUrl);
+  for (const key of MASKED_KEYS) {
+    if (body[key] === undefined) continue;
+    const raw = String(body[key]);
     if (raw !== '' && !raw.includes('••••••••') && !isValidWebhookUrl(raw)) {
-      return NextResponse.json({ error: 'digestSlackWebhookUrl must be a valid https URL' }, { status: 400 });
+      return NextResponse.json({ error: `${key} must be a valid https URL` }, { status: 400 });
     }
   }
 
   try {
-    const fields = ['digestEnabled', 'digestSendHourUtc', 'digestRecipients', 'digestSlackWebhookUrl', 'digestHubUrl'] as const;
+    const fields = ['digestEnabled', 'digestSendHourUtc', 'digestRecipients', 'digestSlackWebhookUrl', 'digestTeamsWebhookUrl', 'digestHubUrl'] as const;
 
     for (const field of fields) {
       if (body[field] === undefined) continue;
@@ -139,7 +148,7 @@ export async function PUT(request: NextRequest) {
       // is never treated as an intentional clear — blanking the field + Save
       // must never clear a stored secret. DELETE /api/config/secret is the
       // only clear path for this key.
-      if (field === 'digestSlackWebhookUrl' && value.trim() === '') {
+      if ((field === 'digestSlackWebhookUrl' || field === 'digestTeamsWebhookUrl') && value.trim() === '') {
         continue;
       }
       await setConfigValue(field, value);

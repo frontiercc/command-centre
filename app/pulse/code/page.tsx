@@ -15,9 +15,11 @@ import RepoCoverageList, { type ActiveRepo, type DarkRepo } from '@/components/p
 import CodeBriefingCard from '@/components/pulse/code/CodeBriefingCard';
 import ShippingAlignmentChart from '@/components/pulse/code/ShippingAlignmentChart';
 import GithubRepoCards from '@/components/pulse/code/GithubRepoCards';
+import PrAssistPanel from '@/components/pulse/code/PrAssistPanel';
 import Sparkline from '@/components/pulse/Sparkline';
 import PriorPeriodBadge, { priorPeriodChange } from '@/components/pulse/code/PriorPeriodBadge';
 import HumanTimeCard, { type HumanTimeSummary } from '@/components/pulse/HumanTimeCard';
+import ReplyOutcomesPanel from '@/components/pulse/ReplyOutcomesPanel';
 import { displayDefinition } from '@/lib/pulse/code/work-type-labels';
 import { MIN_SPENDERS_FOR_CONCENTRATION } from '@/lib/pulse/code/concentration';
 import { useVendor, useOpenAiOnly, VendorSwitch, formatSplit } from '@/components/shared/VendorSwitch';
@@ -482,6 +484,8 @@ export default function CodePulseOverviewPage() {
               </ShippingAlignmentChart>
             )}
 
+            {data?.githubOverlay && <PrAssistPanel view={codexPresent || openaiOnly ? vendor : 'claude'} />}
+
             {data && data.unpricedModels.length > 0 && (
               <Notice
                 tone="warn"
@@ -539,6 +543,8 @@ export default function CodePulseOverviewPage() {
                 ? <ModelMixBar items={data?.modelMix ?? []} />
                 : repoOrLanguage}
             </div>
+
+            <ReplyOutcomesPanel surface="code" scope="org" vendor={view} />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {hasWorkMix && repoOrLanguage}

@@ -45,6 +45,8 @@ export const SECRET_KEYS: Record<string, SecretKeyDef> = {
   smtpPassword: { label: 'SMTP password', associatedKeys: [] },
   digestSlackWebhookUrl: { label: 'Digest Slack webhook', associatedKeys: [] },
   alertsSlackWebhookUrl: { label: 'High-priority alerts Slack webhook', associatedKeys: [] },
+  digestTeamsWebhookUrl: { label: 'Digest Microsoft Teams webhook', associatedKeys: [] },
+  alertsTeamsWebhookUrl: { label: 'High-priority alerts Microsoft Teams webhook', associatedKeys: [] },
   ssoClientSecret: { label: 'SSO client secret', associatedKeys: [] },
   dxApiKey: { label: 'DX API token', associatedKeys: [] },
   githubToken: { label: 'GitHub API token', associatedKeys: ['githubSyncLastRun'] },

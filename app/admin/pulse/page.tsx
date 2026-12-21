@@ -37,6 +37,7 @@ interface ModuleConfig {
   /** '' = follow the Core AI model. */
   pulseUserBriefingModel: string;
   pulseSessionDescriptionsEnabled: string;
+  replyOutcomesEnabled: string;
   pulseClassifyChatgpt: string;
   claudeInOfficeShown: string;
   humanTimeEnabled: string;
@@ -67,6 +68,7 @@ export default function AdminPulsePage() {
     pulseBriefingModel: BRIEFING_DEFAULT_MODEL,
     pulseUserBriefingModel: '',
     pulseSessionDescriptionsEnabled: 'true',
+    replyOutcomesEnabled: 'true',
     pulseClassifyChatgpt: 'true',
     claudeInOfficeShown: 'true',
     humanTimeEnabled: 'false',
@@ -98,6 +100,7 @@ export default function AdminPulsePage() {
         pulseBriefingModel: String(configData.pulseBriefingModel ?? BRIEFING_DEFAULT_MODEL),
         pulseUserBriefingModel: String(configData.pulseUserBriefingModel ?? ''),
         pulseSessionDescriptionsEnabled: String(configData.pulseSessionDescriptionsEnabled ?? 'true'),
+        replyOutcomesEnabled: String(configData.replyOutcomesEnabled ?? 'true'),
         pulseClassifyChatgpt: String(configData.pulseClassifyChatgpt ?? 'true'),
         claudeInOfficeShown: String(configData.claudeInOfficeShown ?? 'true'),
         humanTimeEnabled: String(configData.humanTimeEnabled ?? 'false'),
@@ -121,6 +124,7 @@ export default function AdminPulsePage() {
           pulseBriefingModel: config.pulseBriefingModel,
           pulseUserBriefingModel: config.pulseUserBriefingModel,
           pulseSessionDescriptionsEnabled: config.pulseSessionDescriptionsEnabled,
+          replyOutcomesEnabled: config.replyOutcomesEnabled,
           pulseClassifyChatgpt: config.pulseClassifyChatgpt,
           claudeInOfficeShown: config.claudeInOfficeShown,
           humanTimeEnabled: config.humanTimeEnabled,

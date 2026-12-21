@@ -239,21 +239,32 @@ export interface AppConfig {
   // Weekly Exec Digest
   digestEnabled: boolean;
   digestSlackWebhookUrl: string;
+  // Microsoft Teams Workflows webhook for the digest (lib/teams/), beside Slack.
+  digestTeamsWebhookUrl: string;
   digestRecipients: string;
   digestSendHourUtc: number;
   digestHubUrl: string;
   digestLastSentWeek: string;
+  digestWeekState: string;
   // High-Priority Alerts -> Slack
   alertsSlackEnabled: boolean;
   alertsSlackWebhookUrl: string;
   alertsSlackSweepLastRun: string;
   alertsSlackSweepCursor: string;
+  alertsSweepRetry: string;
+  // High-Priority Alerts -> Microsoft Teams (same hourly sweep as Slack)
+  alertsTeamsEnabled: boolean;
+  alertsTeamsWebhookUrl: string;
   // Licensed seats (dashboard Active Users denominator)
   licensedSeats: string;
   // Department adoption target for the dashboard, a percentage as a string; blank = 50, 0 = none.
   targetDeptAdoptionPct: string;
   // Work Pulse floor for each department's share of real work, a percentage as a string; blank = 33, 0 = none.
   targetDeptRealWorkPct: string;
+  // Targets read by Team coaching and So What (lib/pulse/targets-core.ts); blank or 0 = none.
+  targetCodeDeepPct: string;
+  targetHardlyUsedPct: string;
+  targetFirstTimePct: string;
   // OIDC SSO
   ssoEnabled: boolean;
   ssoIssuerUrl: string;
@@ -322,6 +333,12 @@ export interface AppConfig {
   skillDraftModel: string;
   useCaseJudgeModel: string;
   useCaseJudgeLastRun: string;
+  // Did the AI's answers work first time (lib/pulse/reply-outcomes.ts): 'false' stops the judge and hides the panels.
+  replyOutcomesEnabled: string;
+  replyOutcomesLastRun: string;
+  // Agent actions in the Audit Log (lib/agent-actions/): off until an admin turns it on.
+  agentActionsEnabled: string;
+  agentActionsSince: string; // job-written: when it was last turned on (epoch seconds)
   // Use Cases tracking (Phase 2) — internal only, never exposed via /api/config
   useCasesTrackerCursors: string;
   useCasesTrackerLastRun: string;
@@ -538,17 +555,25 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   otelExcludedEmails: 'otel_excluded_emails',
   digestEnabled: 'digest_enabled',
   digestSlackWebhookUrl: 'digest_slack_webhook_url',
+  digestTeamsWebhookUrl: 'digest_teams_webhook_url',
   digestRecipients: 'digest_recipients',
   digestSendHourUtc: 'digest_send_hour_utc',
   digestHubUrl: 'digest_hub_url',
   digestLastSentWeek: 'digest_last_sent_week',
+  digestWeekState: 'digest_week_state',
   alertsSlackEnabled: 'alerts_slack_enabled',
   alertsSlackWebhookUrl: 'alerts_slack_webhook_url',
   alertsSlackSweepLastRun: 'alerts_slack_sweep_last_run',
   alertsSlackSweepCursor: 'alerts_slack_sweep_cursor',
+  alertsSweepRetry: 'alerts_sweep_retry',
+  alertsTeamsEnabled: 'alerts_teams_enabled',
+  alertsTeamsWebhookUrl: 'alerts_teams_webhook_url',
   licensedSeats: 'licensed_seats',
   targetDeptAdoptionPct: 'target_dept_adoption_pct',
   targetDeptRealWorkPct: 'target_dept_real_work_pct',
+  targetCodeDeepPct: 'target_code_deep_pct',
+  targetHardlyUsedPct: 'target_hardly_used_pct',
+  targetFirstTimePct: 'target_first_time_pct',
   ssoEnabled: 'sso_enabled',
   ssoIssuerUrl: 'sso_issuer_url',
   ssoClientId: 'sso_client_id',
@@ -591,6 +616,10 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   skillDraftModel: 'skill_draft_model',
   useCaseJudgeModel: 'use_case_judge_model',
   useCaseJudgeLastRun: 'use_case_judge_last_run',
+  replyOutcomesEnabled: 'reply_outcomes_enabled',
+  replyOutcomesLastRun: 'reply_outcomes_last_run',
+  agentActionsEnabled: 'agent_actions_enabled',
+  agentActionsSince: 'agent_actions_since',
   useCasesTrackerCursors: 'use_cases_tracker_cursors',
   useCasesTrackerLastRun: 'use_cases_tracker_last_run',
   useCasesTrackerIntervalHours: 'use_cases_tracker_interval_hours',
@@ -660,6 +689,8 @@ const SENSITIVE_KEYS = new Set<keyof AppConfig>([
   'complianceAccessKey',
   'alertsSlackWebhookUrl',
   'openaiAdminApiKey',
+  'digestTeamsWebhookUrl',
+  'alertsTeamsWebhookUrl',
 ]);
 
 export const ENCRYPTED_CONFIG_KEYS: ReadonlySet<keyof AppConfig> = SENSITIVE_KEYS;
@@ -965,6 +996,7 @@ export async function getAllConfig(): Promise<AppConfig> {
     // Weekly Exec Digest
     digestEnabled: resolve('digestEnabled') === 'true',
     digestSlackWebhookUrl: resolve('digestSlackWebhookUrl'),
+    digestTeamsWebhookUrl: resolve('digestTeamsWebhookUrl'),
     digestRecipients: resolve('digestRecipients'),
     // Default 7 matches DEFAULT_SEND_HOUR_UTC in lib/digest/schedule.ts —
     // keep these in sync so the admin card never displays a send hour the
@@ -972,15 +1004,22 @@ export async function getAllConfig(): Promise<AppConfig> {
     digestSendHourUtc: parseInt(resolve('digestSendHourUtc', '7'), 10),
     digestHubUrl: resolve('digestHubUrl', 'http://localhost:3001'),
     digestLastSentWeek: resolve('digestLastSentWeek'),
+    digestWeekState: resolve('digestWeekState'),
     // High-Priority Alerts -> Slack
     alertsSlackEnabled: resolve('alertsSlackEnabled', 'false') === 'true',
     alertsSlackWebhookUrl: resolve('alertsSlackWebhookUrl'),
     alertsSlackSweepLastRun: resolve('alertsSlackSweepLastRun'),
     alertsSlackSweepCursor: resolve('alertsSlackSweepCursor'),
+    alertsSweepRetry: resolve('alertsSweepRetry'),
+    alertsTeamsEnabled: resolve('alertsTeamsEnabled', 'false') === 'true',
+    alertsTeamsWebhookUrl: resolve('alertsTeamsWebhookUrl'),
     // Licensed seats
     licensedSeats: resolve('licensedSeats'),
     targetDeptAdoptionPct: resolve('targetDeptAdoptionPct'),
     targetDeptRealWorkPct: resolve('targetDeptRealWorkPct'),
+    targetCodeDeepPct: resolve('targetCodeDeepPct'),
+    targetHardlyUsedPct: resolve('targetHardlyUsedPct'),
+    targetFirstTimePct: resolve('targetFirstTimePct'),
     // OIDC SSO
     ssoEnabled: resolve('ssoEnabled', 'false') === 'true',
     ssoIssuerUrl: resolve('ssoIssuerUrl'),
@@ -1027,6 +1066,10 @@ export async function getAllConfig(): Promise<AppConfig> {
     skillDraftModel: resolve('skillDraftModel', 'claude-sonnet-5'),
     useCaseJudgeModel: resolve('useCaseJudgeModel', 'claude-sonnet-5'),
     useCaseJudgeLastRun: resolve('useCaseJudgeLastRun', ''),
+    replyOutcomesEnabled: resolve('replyOutcomesEnabled', 'true'),
+    replyOutcomesLastRun: resolve('replyOutcomesLastRun', ''),
+    agentActionsEnabled: resolve('agentActionsEnabled', 'false'),
+    agentActionsSince: resolve('agentActionsSince'),
     useCasesTrackerCursors: resolve('useCasesTrackerCursors', ''),
     useCasesTrackerLastRun: resolve('useCasesTrackerLastRun', ''),
     useCasesTrackerIntervalHours: resolve('useCasesTrackerIntervalHours', '1'),

@@ -53,9 +53,11 @@ Set delta explicitly, even where it is already the client's default, so that no 
 
 ## Optional and privacy-relevant settings
 
-`OTEL_LOG_USER_PROMPTS` is the most important choice here. Without it, prompts arrive redacted: Command Centre still counts them, but the Audit Log, PII and intent detection, use case judging and process suggestions cannot work on them, and the Code session classifier works from metadata alone. Decide it with your data protection officer, alongside the retention periods and the switches that control which features read prompt text.
+`OTEL_LOG_USER_PROMPTS` is the most important choice here. Without it, prompts arrive redacted: Command Centre still counts them, but the Audit Log, PII and intent detection, use case judging and process suggestions cannot work on them, and the Code session classifier works from metadata alone. It also counts the notes Claude Code writes to itself when a helper agent finishes, because it recognises those by their text. Decide it with your data protection officer, alongside the retention periods and the switches that control which features read prompt text.
 
-`OTEL_LOG_TOOL_DETAILS` sends tool parameters and the names of your organisation's own skills. Command Centre keeps from the parameters only a connector's name and the name of the connector tool used, and the fact of a commit (never its identifier); it never stores the content of tool inputs. You can leave it unset at the cost of connector and organisation skill names in Claude Code and AI-assisted commit counts.
+`OTEL_LOG_TOOL_DETAILS` sends tool parameters and the names of your organisation's own skills. Command Centre keeps from the parameters only a connector's name and the name of the connector tool used, and the fact of a commit (never its identifier). While an administrator has [Agent actions](configure-command-centre.md#agent-actions) switched on, it also keeps the command, file or web address of each action, with the passwords, keys and personal data it recognises hidden. It never stores file contents. You can leave it unset at the cost of connector and organisation skill names in Claude Code, AI-assisted commit counts, and the commands in Agent actions.
+
+`OTEL_RESOURCE_INCLUDE_HOST` set to `1` makes Claude Code (2.1.326 or later) send the name and identifier of the machine it runs on. Command Centre uses it only in Agent actions, to show where a command ran. Leave it out if you do not use Agent actions.
 
 `OTEL_LOG_ASSISTANT_RESPONSES` controls whether Claude Code sends the text of Claude's replies. When it is unset, Claude Code follows `OTEL_LOG_USER_PROMPTS`, so with the settings above replies are sent. Command Centre keeps only the first 50 words of the final reply to each prompt, with its word count, whether it contains code and the model, and shows them under the prompt in the Audit Log; it discards the rest of the text and a helper agent's replies. Set `OTEL_LOG_ASSISTANT_RESPONSES` to `0` to keep prompts but send no reply text. Do not turn on tool-content logging or tracing for Claude Code; Command Centre reads traces only from Claude in Office/Google and ignores Claude Code's.
 
@@ -129,12 +131,10 @@ Claude Cowork and Claude Code send their activity through OpenTelemetry to a col
 
 Claude Chat does not send OpenTelemetry, so Command Centre reads Claude Chat prompts through Anthropic's Compliance API, on Claude for Enterprise.
 
-Anthropic's Compliance API can also return Claude Cowork and Claude Code sessions for Claude for Enterprise organisations. Command Centre could be developed to use it, so that nothing needs setting up on people's machines. Using it in place of OpenTelemetry loses:
+Anthropic's Compliance API can also return Claude Cowork and Claude Code sessions for Claude for Enterprise organisations. With a Compliance Access Key set, Command Centre reads them beside OpenTelemetry, to add replies' first 50 words and prompts telemetry did not send. Keep OpenTelemetry on as well: relying on the Compliance API alone loses:
 
 - what each session cost, and the split by model;
 - lines of code, commits, pull requests and edits accepted;
 - Claude Code used through Amazon Bedrock, Google Cloud or a Console API key, which the Compliance API does not cover.
 
 Spend per person per day could come from Anthropic's Analytics API instead, but its figures arrive about a day late, and costs can be revised for up to 30 days. The Compliance API also only allows 600 requests per minute, shared with every other tool the organisation connects to it.
-
-If you would like to build this, see [CONTRIBUTING.md](../CONTRIBUTING.md).

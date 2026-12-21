@@ -17,6 +17,7 @@ interface ModuleConfig {
   /** '' = follow the Core AI model. */
   pulseUserBriefingModel: string;
   pulseSessionDescriptionsEnabled: string;
+  replyOutcomesEnabled: string;
   pulseClassifyChatgpt: string;
   claudeInOfficeShown: string;
   humanTimeEnabled: string;
@@ -149,6 +150,12 @@ export default function OverviewTab({
           hint={<>One AI-written sentence on the frontier boxes saying what a piece of work was, written by the Core AI model from the session&apos;s scrubbed prompts. Admins and managers see everyone&apos;s; each person sees their own. Off stops new descriptions and hides existing ones.</>}
           checked={config.pulseSessionDescriptionsEnabled !== 'false'}
           onChange={on => onConfigChange({ pulseSessionDescriptionsEnabled: on ? 'true' : 'false' })}
+        />
+        <ToggleRow
+          label="Did the AI's answers work first time?"
+          hint={<>The Core AI model reads the start of each Claude Code, Claude Cowork, ChatGPT and Codex answer and what the person asked next. It says whether the answer worked first time and, if not, why. Shown on the Work Pulse and Developer Pulse overviews and on each person&apos;s page. Turning it off stops new judgements and hides the panels.</>}
+          checked={config.replyOutcomesEnabled !== 'false'}
+          onChange={on => onConfigChange({ replyOutcomesEnabled: on ? 'true' : 'false' })}
         />
         <ToggleRow
           label="Classify ChatGPT prompts"

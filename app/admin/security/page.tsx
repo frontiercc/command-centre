@@ -1518,9 +1518,9 @@ export default function SecurityPage() {
                 onChange={setComplianceAccessKey}
                 testStatus={testStatuses.complianceAccessKey ?? 'idle'}
                 onTest={() => testConnection('complianceAccessKey', complianceAccessKey)}
-                hint="Compliance Access Key (sk-ant-api01), created in claude.ai under Organization settings → API. Enterprise plan only. Needs the scopes read:compliance_user_data and read:compliance_activities. Powers Chat capture and the organisation activity feed."
+                hint="Compliance Access Key (sk-ant-api01), created in claude.ai under Organization settings → API. Enterprise plan only. Needs the scopes read:compliance_user_data and read:compliance_activities. Reads Claude Chat, Claude Cowork and Claude Code sessions, and the organisation activity feed."
                 configKey="complianceAccessKey"
-                resetsNote="chat cursor, activity cursor, last-sync status"
+                resetsNote="chat, session and activity cursors, last-sync status"
                 onRemoved={() => {
                   setComplianceAccessKey('');
                   setTestStatuses(s => ({ ...s, complianceAccessKey: 'idle' }));

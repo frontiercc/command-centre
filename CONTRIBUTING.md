@@ -101,4 +101,6 @@ Fill in the pull request template: what the change does, why, and how you tested
 
 Command Centre is maintained by Lee James, on a best-effort basis with no service level. Ask questions and share ideas in [Discussions](https://github.com/frontiercc/command-centre/discussions); report bugs and request features in Issues. Issues stay open until they are fixed, answered or declined with a reason. Requests we are unlikely to build soon are labelled "help wanted", so anyone can pick them up.
 
+Before each release, several independent AI agents try to break it and a separate one judges whether it can go out. [The release review](.github/RELEASE-REVIEW.md) sets out how.
+
 To report a security issue, follow [SECURITY.md](SECURITY.md). Do not open a public issue.

@@ -9,11 +9,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { logAccess } from '@/lib/audit/log';
 import { errorResponse } from '@/lib/api/errors';
-import { parseVendor } from '@/lib/dashboard/vendor';
+import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { getCoachingFigures } from '@/lib/pulse/code/coaching-figures';
 import { buildCoachingPlan, CHECK_AFTER_DAYS } from '@/lib/pulse/code/team-coaching';
 import { listDoneActions } from '@/lib/pulse/coaching-store';
 import { coachingScope } from '@/lib/pulse/coaching-scope';
+import { targetRowsFor } from '@/lib/pulse/targets';
 import { humanTimeOn } from '@/lib/pulse/human-time-flags';
 
 export const dynamic = 'force-dynamic';
@@ -31,7 +32,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   try {
-    const vendor = parseVendor(request.nextUrl.searchParams.get('vendor'));
+    // Claude's alone while ChatGPT and Codex are hidden.
+    const vendor = await visibleVendor(request.nextUrl.searchParams.get('vendor'));
     const figures = await getCoachingFigures(vendor);
     const all = figures.teams.map(t => t.department).sort((a, b) => a.localeCompare(b));
     const scope = coachingScope(session, all, request.nextUrl.searchParams.get('department'));
@@ -43,7 +45,8 @@ export async function GET(request: NextRequest) {
     const plan = scope.department
       ? buildCoachingPlan(scope.department, figures, await listDoneActions('code', scope.department), Math.floor(Date.now() / 1000))
       : null;
-    return NextResponse.json({ teams: scope.teams, department: scope.department, plan, checkAfterDays: CHECK_AFTER_DAYS, humanTimeOn: await humanTimeOn('code') });
+    return NextResponse.json({ teams: scope.teams, department: scope.department, plan, checkAfterDays: CHECK_AFTER_DAYS, humanTimeOn: await humanTimeOn('code'),
+      targets: scope.department ? await targetRowsFor('code', figures, scope.department, vendor) : [] });
   } catch (err) {
     return errorResponse('pulse/code/coaching', err);
   }

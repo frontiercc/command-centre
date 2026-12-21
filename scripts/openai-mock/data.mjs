@@ -239,6 +239,10 @@ const CHAT_REPLIES = [
   'I have summarised the key points and flagged two items that need a decision.',
 ];
 
+/** What Codex runs in a shell and calls its commits. Chosen without the random generator, so the ids and times stay the same. */
+const SHELL_COMMANDS = [['npm', 'test', '--', '--run'], ['npm', 'run', 'lint'], ['git', 'diff', '--stat'], ['npx', 'tsc', '--noEmit'], ['npm', 'run', 'build']];
+const COMMIT_MESSAGES = ['Handle empty values in the import', 'Add tests for the orders endpoint', 'Tidy the invoice generator', 'Retry failed webhook calls', 'Show the team name in the usage report'];
+
 const CODEX_REPLIES = [
   'I updated the handler and added tests. All tests pass locally.',
   'The cause is the file being read fully into memory. I switched it to a stream and added a test.',
@@ -507,7 +511,7 @@ export function buildEvents({ nowMs, days = 14, horizonHours = 24, seed = 42 }) 
             const fails = kind === 'shell' && rng.chance(0.15);
             if (fails) failed++;
             const input = kind === 'shell'
-              ? { command: ['npm', 'test', '--', '--run'] }
+              ? { command: SHELL_COMMANDS[(k + prompt.length) % SHELL_COMMANDS.length] }
               : { path: rng.pick(['src/api/orders.ts', 'src/jobs/import.ts', 'src/billing/invoice-pdf.ts', 'test/orders.test.ts']) };
             push('CODEX_LOG', t, {
               ...envelope('CODEX_LOG', rng, t, actor),
@@ -526,7 +530,7 @@ export function buildEvents({ nowMs, days = 14, horizonHours = 24, seed = 42 }) 
               event_type: 'TOOL_CALL_COMPLETED', client_id: client, workspace_id: WORKSPACE_ID,
               event_details: {
                 detail_type: 'TOOL_CALL_COMPLETED', session_id: sessionId, tool_name: 'shell', tool_type: 'function',
-                tool_input: JSON.stringify({ command: ['git', 'commit', '-m', 'Mock commit message'] }),
+                tool_input: JSON.stringify({ command: ['git', 'commit', '-m', COMMIT_MESSAGES[prompt.length % COMMIT_MESSAGES.length]] }),
                 turn_id: turnId, call_id: callId, tool_call_id: rng.id('call_', 20), status: 'completed', model, environment_id: null,
               },
             });

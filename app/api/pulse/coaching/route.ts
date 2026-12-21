@@ -20,6 +20,7 @@ import { visibleOpenAi, visibleVendor } from '@/lib/sources/openai-visibility';
 import { hasOpenAiData } from '@/lib/dashboard/queries';
 import { humanTimeOn } from '@/lib/pulse/human-time-flags';
 import { keptFigures } from '@/lib/kept-figures';
+import { targetRowsFor } from '@/lib/pulse/targets';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,6 +56,7 @@ export async function GET(request: NextRequest) {
       teams: scope.teams, department: scope.department, plan, checkAfterDays: CHECK_AFTER_DAYS,
       openaiPresent: await visibleOpenAi(hasOpenAiData()),
       humanTimeOn: await humanTimeOn('cowork'),
+      targets: scope.department ? await targetRowsFor('cowork', figures, scope.department, vendor) : [],
     });
   } catch (err) {
     return errorResponse('pulse/coaching', err);

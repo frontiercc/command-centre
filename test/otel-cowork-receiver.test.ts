@@ -298,6 +298,13 @@ describe('processOtlpLogs', () => {
     expect(row.content_preview).toBe('short prompt');
     expect(row.content_full).toBe('short prompt');
   });
+
+  it("does not store Claude's own note about a finished helper as a prompt", async () => {
+    const result = await processOtlpLogs(makePayload('user_prompt', { prompt: '<task-notification>\n<task-id>x</task-id>\n</task-notification>' }));
+    expect(result.errors).toEqual([]);
+    expect(result.skipped).toBe(1);
+    expect(await sql.get("SELECT id FROM cowork_messages WHERE session_id = 'sess_001' AND message_type = 'cowork_user_message'")).toBeFalsy();
+  });
 });
 
 describe('displayNameFromEmail', () => {

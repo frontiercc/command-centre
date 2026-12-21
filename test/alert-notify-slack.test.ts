@@ -75,22 +75,22 @@ describe('notifyAlertSlack', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('never throws when the webhook POST fails', async () => {
+  it('says why, and never throws, when the webhook POST fails', async () => {
     enable();
     fetchMock.mockResolvedValue({ ok: false, status: 500, text: async () => 'server error' });
-    await expect(notifyAlertSlack(makeAlert({ severity: 'critical' }))).resolves.toBeUndefined();
+    await expect(notifyAlertSlack(makeAlert({ severity: 'critical' }))).resolves.toBe('webhook responded 500: server error');
   });
 
-  it('never throws on a network error', async () => {
+  it('says why, and never throws, on a network error', async () => {
     enable();
     fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
-    await expect(notifyAlertSlack(makeAlert({ severity: 'critical' }))).resolves.toBeUndefined();
+    await expect(notifyAlertSlack(makeAlert({ severity: 'critical' }))).resolves.toBe('ECONNREFUSED');
   });
 
-  it('never throws when getConfigValue fails', async () => {
+  it('says why, and never throws, when getConfigValue fails', async () => {
     enable();
     const { getConfigValue } = await import('@/lib/config');
     vi.mocked(getConfigValue).mockRejectedValueOnce(new Error('DB connection failed'));
-    await expect(notifyAlertSlack(makeAlert({ severity: 'critical' }))).resolves.toBeUndefined();
+    await expect(notifyAlertSlack(makeAlert({ severity: 'critical' }))).resolves.toBe('DB connection failed');
   });
 });

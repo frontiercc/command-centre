@@ -45,23 +45,23 @@ export function escapeMrkdwn(input: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function formatUsd(value: number | null): string {
+export function formatUsd(value: number | null): string {
   if (value === null) return 'not priced';
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function formatDeltaPhrase(pct: number | null): string {
+export function formatDeltaPhrase(pct: number | null): string {
   if (pct === null) return '';
   const arrow = pct >= 0 ? '↑' : '↓';
   const displayPct = Math.round(Math.abs(pct) * 100);
   return ` (${arrow} ${displayPct}% vs last completed week (Mon–Sun))`;
 }
 
-function formatNumber(value: number): string {
+export function formatNumber(value: number): string {
   return value.toLocaleString('en-US');
 }
 
-function formatDateRange(weekStart: number, weekEnd: number): string {
+export function formatDateRange(weekStart: number, weekEnd: number): string {
   const start = new Date(weekStart * 1000);
   const end = new Date((weekEnd - DAY) * 1000); // weekEnd is exclusive; last day is Sunday
   const fmt = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -69,13 +69,13 @@ function formatDateRange(weekStart: number, weekEnd: number): string {
 }
 
 /** "Claude Code $X · Codex $Y" when both tools had spend in the week, else null. */
-function spendSplitText(code: NonNullable<DigestData['code']>): string | null {
+export function spendSplitText(code: NonNullable<DigestData['code']>): string | null {
   const split = code.spendByProduct;
   if (!split) return null;
   return `Claude Code ${formatUsd(split.claudeCodeUsd)} · Codex ${formatUsd(split.codexUsd)}`;
 }
 
-function estimateCaveatLines(code: NonNullable<DigestData['code']>): string[] {
+export function estimateCaveatLines(code: NonNullable<DigestData['code']>): string[] {
   const lines: string[] = [];
   if (code.spendIsPartlyEstimated) {
     lines.push('includes provider-routed usage estimated at list pricing.');
@@ -339,6 +339,20 @@ function slackAnomalyBlock(anomaly: DigestData['anomaly']): SlackBlock[] {
   ];
 }
 
+/** Lines a digest list shows before "and N more": Slack refuses a section over 3,000 characters, and Teams a large card. */
+export const DIGEST_LIST_MAX = 20;
+/** Pure: the first lines of a long list, and how many are left out. */
+export function digestList(lines: string[], maxChars = 2800): string[] {
+  const out: string[] = [];
+  let chars = 0;
+  for (const l of lines) {
+    if (out.length === DIGEST_LIST_MAX || chars + l.length + 1 > maxChars) break;
+    out.push(l);
+    chars += l.length + 1;
+  }
+  return out.length < lines.length ? [...out, `and ${lines.length - out.length} more in Command Centre`] : out;
+}
+
 function slackUseCasesBlock(useCases: DigestData['useCases']): SlackBlock[] {
   if (!useCases) return [];
 
@@ -357,7 +371,7 @@ function slackUseCasesBlock(useCases: DigestData['useCases']): SlackBlock[] {
   return [
     {
       type: 'section',
-      text: { type: 'mrkdwn', text: `*Use cases needing attention*\n${lines.join('\n')}` },
+      text: { type: 'mrkdwn', text: `*Use cases needing attention*\n${digestList(lines).join('\n')}` },
     },
   ];
 }
@@ -379,7 +393,7 @@ function slackCoachingBlock(coaching: DigestData['coaching']): SlackBlock[] {
   return [
     {
       type: 'section',
-      text: { type: 'mrkdwn', text: `*Coaching opportunities*\n${lines.join('\n')}` },
+      text: { type: 'mrkdwn', text: `*Coaching opportunities*\n${digestList(lines).join('\n')}` },
     },
   ];
 }

@@ -22,6 +22,7 @@ import Sparkline from '@/components/pulse/Sparkline';
 import PriorPeriodBadge, { priorPeriodChange } from '@/components/pulse/code/PriorPeriodBadge';
 import { PageBody, Toolbar, Panel, Tag, Empty, Muted, Notice, B, LOAD_FAILED } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
+import ReplyOutcomesPanel from '@/components/pulse/ReplyOutcomesPanel';
 import { DEVELOPER_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 import { UNLINKED_TITLE } from '@/lib/pulse/unlinked';
 
@@ -271,6 +272,8 @@ function MyCodePulseContent() {
               <ModelMixBar items={data.modelMix} title="Your model mix" />
               <RecentSessions sessions={data.sessions} />
             </div>
+
+            <ReplyOutcomesPanel surface="code" scope="me" userId={viewUserId} vendor={codexView ? vendor : 'claude'} />
           </>
         )}
       </PageBody>

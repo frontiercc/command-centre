@@ -10,6 +10,8 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
+import TargetsBlock from '@/components/pulse/TargetsBlock';
+import type { TargetRow } from '@/lib/pulse/targets-core';
 import { useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
@@ -31,6 +33,7 @@ interface Data {
   checkAfterDays: number;
   /** Admin → Work Pulse "Human time": off hides What it freed. */
   humanTimeOn?: boolean;
+  targets?: TargetRow[];
   /** Whether ChatGPT is connected and shown, so the page names what its figures cover. */
   openaiPresent: boolean;
 }
@@ -196,6 +199,7 @@ function TeamCoaching() {
                   )}
                 </div>
               )}
+              {(data?.targets?.length ?? 0) > 0 && <div className="mt-2 pt-2 border-t border-[#EAEAEA]"><TargetsBlock rows={data!.targets} /></div>}
             </Frame>
 
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">

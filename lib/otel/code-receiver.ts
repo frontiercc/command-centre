@@ -6,6 +6,9 @@
 // with the per-record try/catch OUTSIDE so a failed record is recorded and the
 // loop continues (each record's transaction rolls back independently —
 // no cross-record poisoning, so no savepointEach is needed at this granularity).
+import { isClaudeNote } from './claude-notes';
+import { parseJson } from '@/lib/api/json';
+import { syncErrorText } from '@/lib/db/bad-record';
 import { adoptComplianceTwin, storeOtelReply } from '@/lib/otel/compliance-link';
 import { v4 as uuidv4 } from 'uuid';
 import { isBoardHiddenConnector } from '@/lib/library/built-in-connectors';
@@ -25,6 +28,8 @@ import { CONTENT_PREVIEW_CHARS, CONTENT_FULL_CHARS } from '@/lib/otel/content-li
 import { resolveOtelUser } from '@/lib/otel/resolve-user';
 import { recordIngestFailure } from '@/lib/otel/ingest-failure';
 import { otelEventKey, claimOtelEvent } from '@/lib/otel/event-key';
+import { agentActionsOn, storeAgentAction } from '@/lib/agent-actions/store';
+import { otelAction } from '@/lib/agent-actions/from-otel';
 
 /** OTLP key-value attribute as it arrives in JSON payloads. */
 interface OtlpAttr {
@@ -188,6 +193,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
   // now async — await once, before the resourceLogs loop below,
   // preserving the existing "fetched once per payload" behaviour.
   const customCategories = await getCustomCategories();
+  const recordActions = await agentActionsOn();
 
   // Load excluded emails once per payload — avoids a DB query on every resource iteration
   const excludedRows = await client
@@ -276,7 +282,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
           .where(eq(schema.adminUsers.email, email.toLowerCase()));
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = syncErrorText(err);
       result.errors.push(`Identity resolution failed, resource skipped: ${message}`);
       await recordIngestFailure('otel-ingest-identity', message, { surface: 'code', records: (resourceLog.scopeLogs ?? []).reduce((n, s) => n + (s.logRecords?.length ?? 0), 0) });
       continue;
@@ -332,6 +338,16 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
             // A re-delivered record (collector retry) was stored the first time:
             // skip it whole, so nothing is inserted or counted twice.
             if (!(await claimOtelEvent(tx, eventKey, nowS))) { result.skipped++; return; }
+            // Which agent ran what, for the Audit Log's Agent actions tab (off unless an admin turned it on).
+            if (recordActions && (eventName === 'claude_code.tool_result' || eventName === 'claude_code.tool_decision')) {
+              const action = otelAction({
+                event: eventName === 'claude_code.tool_result' ? 'tool_result' : 'tool_decision',
+                attr: k => getAttr(attrs, k) ?? undefined, resource: k => getAttr(resAttrs, k) ?? undefined,
+                surface: 'code', userId: resolvedUserId, sessionId, promptId, occurredAt, eventKey, service: serviceName,
+                occurredMs: record.timeUnixNano ? Math.floor(Number(record.timeUnixNano) / 1_000_000) : null,
+              });
+              if (action) await storeAgentAction(tx, action);
+            }
             switch (eventName) {
               case 'claude_code.user_prompt': {
                 // PII and intent detection on the prompt text.
@@ -339,6 +355,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                 // CONTENT_PREVIEW_CHARS/CONTENT_FULL_CHARS (lib/otel/content-limits.ts).
                 // Claude's replies are kept only as their opening (assistant_response below).
                 const prompt = getAttr(attrs, 'prompt') ?? '';
+                if (isClaudeNote(prompt)) { result.skipped++; break; } // Claude Code's own note, not a prompt
                 const isRedacted = prompt === '<REDACTED>';
                 // Already stored from the Compliance API (lib/otel/compliance-link.ts):
                 // take that row over rather than write the prompt twice.
@@ -452,7 +469,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                 const success = successStr === 'true' || successStr === '1';
                 const toolParamsStr = getAttr(attrs, 'tool_parameters');
                 const toolParams = toolParamsStr
-                  ? (() => { try { return JSON.parse(toolParamsStr); } catch { return null; } })()
+                  ? (() => { try { return parseJson(toolParamsStr); } catch { return null; } })()
                   : null;
                 const mcpScope = getAttr(attrs, 'mcp_server_scope');
                 const durationMs = getNumericAttr(attrs, 'duration_ms');
@@ -653,7 +670,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
             console.error('[code-otel-receiver] intent alert error:', e.message);
           });
         } catch (e) {
-          result.errors.push(`Event ${eventName}: ${e instanceof Error ? e.message : String(e)}`);
+          result.errors.push(`Event ${eventName}: ${syncErrorText(e)}`);
         }
       }
     }

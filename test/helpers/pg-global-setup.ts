@@ -33,9 +33,12 @@ async function dropLeftovers(serverUrl: string): Promise<number> {
       assertTestDbName(datname);
       const createdAt = testDbCreatedAt(datname);
       if (!datistemplate && createdAt !== null && createdAt > cutoff) continue;
+      // Several runs can start together and find the same leftovers: whichever gets there first drops it.
+      try {
       if (datistemplate) await admin.query(`ALTER DATABASE "${datname}" WITH IS_TEMPLATE false`);
       await admin.query(`DROP DATABASE IF EXISTS "${datname}" WITH (FORCE)`);
       dropped++;
+      } catch { /* another run is dropping it */ }
     }
     return dropped;
   } finally {

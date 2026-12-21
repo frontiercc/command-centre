@@ -15,18 +15,21 @@
  *     and checked for personal data and intent as if they had arrived with it.
  *   - OTel never saw the session: the prompt is inserted as a Compliance API
  *     row, with the names of the tools Claude used.
- * In a session OTel saw, a Compliance API prompt that matches no OTel prompt is
- * dropped: OTel sends a prompt event only when a person submits one, so it
- * decides what counts, and text Claude's apps add (lib/compliance/session-turns.ts)
- * can never get in there.
+ * Where OTel is known to have reported the session, a Compliance API prompt that
+ * matches no OTel prompt is dropped: OTel sends a prompt event only when a person
+ * submits one, so from its first prompt on it decides what counts, and text
+ * Claude's apps add (lib/compliance/session-turns.ts) stays out. A prompt from
+ * before telemetry was on is inserted.
  *
- * Matching is by person and time (MATCH_WINDOW_S), with the words when OTel
- * has them. Session ids are opaque, so the Claude Code session id read from a
- * local session id is used only as a preference between candidates. A session
- * is read once it has been quiet for SETTLE_S, so OTel's rows for it are in.
+ * Matching is by session, never by single prompts (matchTurns): one person can
+ * have several sessions open at once, some of them on machines that send no
+ * telemetry. A Claude Code transcript names its session, so that match is
+ * certain. A Cowork one does not, so it is matched only on strong evidence;
+ * without it the prompt is kept, so the most that can go wrong is a prompt
+ * counted twice, not one lost. A session is read once it has been quiet for SETTLE_S, so OTel's
+ * rows for it are in.
  */
-import { and, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
-import { v4 as uuidv4 } from 'uuid';
+import { and, asc, eq, gte, inArray, isNull, like, lte, or, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
@@ -43,6 +46,8 @@ import { CONTENT_FULL_CHARS, CONTENT_PREVIEW_CHARS } from '@/lib/otel/content-li
 import { STRIPPED_MARKER } from '@/lib/retention/marker';
 import { noteFirstTelemetry } from '@/lib/setup/first-telemetry';
 import { loadExcludedEmails } from '@/lib/ingestion/excluded-emails';
+import { sameWords } from '@/lib/otel/compliance-link';
+import { badRecordReason, syncErrorText } from '@/lib/db/bad-record';
 import { extractSyncSources, stripSyncSources } from '@/lib/otel/cowork-receiver';
 import { resolveUserByEmail } from './chat-sync';
 import { getSessionMessages, listSessions, ComplianceApiError, type ComplianceSession, type ComplianceSessionMessage, type SessionFamily } from './client';
@@ -103,50 +108,126 @@ export function hasNoWords(row: Pick<OtelPromptRow, 'content_full' | 'content_pr
   return text === '' || text === '<REDACTED>';
 }
 
-const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** Two clocks reading the same prompts differ by a steady amount; two unrelated sessions do not. */
+const STEADY_S = 15;
+/** One prompt on its own is the same prompt only this close in time: without its words, and with them. */
+const ALONE_S = 5;
+const ALONE_WITH_WORDS_S = 30;
 
-/** OTel's words and the Compliance API's are the same prompt (OTel caps at 4,000 characters). */
-function sameWords(otel: string, api: string): boolean {
-  const a = norm(otel);
-  const b = norm(api);
-  if (!a || !b) return false;
-  const n = Math.min(a.length, b.length, 500);
-  return a.slice(0, n) === b.slice(0, n);
+interface Pair { turn: SessionTurn; row: OtelPromptRow; linked: boolean; words: boolean }
+const at = (row: OtelPromptRow) => Number(row.occurred_at);
+
+/**
+ * The best way to pair a transcript's prompts with one OTel session's, both in
+ * order, so pairs never cross. A pair needs times within MATCH_WINDOW_S of each
+ * other, after `offset` (the difference between the two clocks), and, when OTel
+ * has the words, the same words. As many pairs as possible, then those with
+ * matching words, then the smallest time gaps.
+ */
+function pairInOrder(turns: SessionTurn[], rows: OtelPromptRow[], offset = 0): Pair[] {
+  const linkedTurns = new Set(rows.map(r => r.compliance_message_id).filter(Boolean));
+  const weigh = (turn: SessionTurn, row: OtelPromptRow): { score: number; linked: boolean; words: boolean } | null => {
+    // Paired on an earlier read of the session: that pair stands.
+    if (row.compliance_message_id === turn.messageId) return { score: 1e6, linked: true, words: false };
+    if (row.compliance_message_id || linkedTurns.has(turn.messageId)) return null;
+    const gap = Math.abs(at(row) - offset - turn.occurredAt);
+    if (gap > MATCH_WINDOW_S) return null;
+    if (row.content_preview === STRIPPED_MARKER || hasNoWords(row)) return { score: 1000 - gap, linked: false, words: false };
+    return sameWords(row.content_full ?? row.content_preview ?? '', turn.text) ? { score: 1500 - gap, linked: false, words: true } : null;
+  };
+  const best: number[][] = Array.from({ length: turns.length + 1 }, () => new Array<number>(rows.length + 1).fill(0));
+  for (let t = turns.length - 1; t >= 0; t--) {
+    for (let r = rows.length - 1; r >= 0; r--) {
+      const w = weigh(turns[t], rows[r]);
+      best[t][r] = Math.max(best[t + 1][r], best[t][r + 1], w ? w.score + best[t + 1][r + 1] : 0);
+    }
+  }
+  const out: Pair[] = [];
+  for (let t = 0, r = 0; t < turns.length && r < rows.length;) {
+    const w = weigh(turns[t], rows[r]);
+    if (w && best[t][r] === w.score + best[t + 1][r + 1]) { out.push({ turn: turns[t], row: rows[r], linked: w.linked, words: w.words }); t++; r++; }
+    else if (best[t][r] === best[t + 1][r]) t++;
+    else r++;
+  }
+  return out;
+}
+
+const middle = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+
+export interface TurnMatches {
+  /** The OTel prompt for each Compliance API prompt that has one, by message id. */
+  byTurn: Map<string, OtelPromptRow>;
+  /** OTel's prompts in the sessions known to be this one: where telemetry was reporting it. */
+  covered: OtelPromptRow[];
 }
 
 /**
- * Pairs each Compliance API prompt with at most one OTel prompt and the other
- * way round. A pair needs times within MATCH_WINDOW_S (the rows are already
- * the same person's); when OTel has the words they must match. Best pairs
- * first: a row already linked to the message, then matching words, then the
- * hinted Claude Code session, then the smallest time gap.
+ * Finds the OTel session a transcript is a copy of, and pairs their prompts.
+ *
+ * A Claude Code transcript names its session (`sessionHint`): that session, or
+ * none. Its clock can be minutes out, so the difference is worked out first.
+ *
+ * A Cowork transcript does not, so an OTel session is taken only when the two
+ * agree: two or more prompts line up at a steady distance in time, and nearly
+ * all OTel sent in that time is among them. One prompt alone is paired only when
+ * the two times all but coincide, and nothing else is concluded from it. A
+ * conversation can go on under a second OTel session, so what is left is tried
+ * again.
  */
-export function matchTurns(turns: SessionTurn[], rows: OtelPromptRow[], sessionHint: string | null): Map<string, OtelPromptRow> {
-  const pairs: Array<{ turn: SessionTurn; row: OtelPromptRow; score: number }> = [];
-  for (const turn of turns) {
-    for (const row of rows) {
-      if (row.compliance_message_id === turn.messageId) { pairs.push({ turn, row, score: -1e9 }); continue; }
-      if (row.compliance_message_id) continue; // linked to another message
-      const gap = Math.abs(Number(row.occurred_at) - turn.occurredAt);
-      if (gap > MATCH_WINDOW_S) continue;
-      const stripped = row.content_preview === STRIPPED_MARKER;
-      const words = stripped || hasNoWords(row) ? null : (row.content_full ?? row.content_preview ?? '');
-      if (words !== null && !sameWords(words, turn.text)) continue;
-      let score = gap;
-      if (words !== null) score -= 1e6;
-      if (sessionHint && row.session_id === sessionHint) score -= 1e5;
-      pairs.push({ turn, row, score });
+export function matchTurns(turns: SessionTurn[], rows: OtelPromptRow[], sessionHint: string | null): TurnMatches {
+  const out: TurnMatches = { byTurn: new Map(), covered: [] };
+  const take = (pairs: Pair[]) => { for (const p of pairs) out.byTurn.set(p.turn.messageId, p.row); };
+
+  if (sessionHint) {
+    const own = rows.filter(r => r.session_id === sessionHint);
+    if (own.length === 0) return out;
+    let pairs = pairInOrder(turns, own);
+    if (pairs.length < Math.min(turns.length, own.length)) {
+      const offsets = new Set<number>();
+      for (const t of [...turns.slice(0, 4), ...turns.slice(-2)]) for (const r of [...own.slice(0, 4), ...own.slice(-2)]) offsets.add(at(r) - t.occurredAt);
+      for (const o of [...offsets].sort((a, b) => Math.abs(a) - Math.abs(b))) {
+        const tried = pairInOrder(turns, own, o);
+        if (tried.length > pairs.length) pairs = tried;
+      }
     }
+    take(pairs);
+    out.covered = own;
+    return out;
   }
-  pairs.sort((a, b) => a.score - b.score);
-  const byTurn = new Map<string, OtelPromptRow>();
-  const usedRows = new Set<string>();
-  for (const p of pairs) {
-    if (byTurn.has(p.turn.messageId) || usedRows.has(p.row.id)) continue;
-    byTurn.set(p.turn.messageId, p.row);
-    usedRows.add(p.row.id);
+
+  const bySession = new Map<string, OtelPromptRow[]>();
+  for (const row of rows) bySession.set(row.session_id, [...(bySession.get(row.session_id) ?? []), row]);
+  let left = turns;
+  let known: number | null = null; // the steady difference already found
+  while (left.length > 0 && bySession.size > 0) {
+    const tries = [...bySession].map(([id, sent]) => {
+      const pairs = pairInOrder(left, sent);
+      if (pairs.length === 0) return null;
+      const offset = middle(pairs.map(p => at(p.row) - p.turn.occurredAt));
+      const near = (p: Pair) => Math.abs(at(p.row) - p.turn.occurredAt - offset);
+      const steady = pairs.filter(p => p.linked || near(p) <= STEADY_S).length;
+      // What OTel sent while this transcript was going on and the transcript does not have.
+      const during = sent.filter(r => at(r) >= turns[0].occurredAt + offset - STEADY_S && at(r) <= turns[turns.length - 1].occurredAt + offset + STEADY_S);
+      const agrees = pairs.length >= 0.8 * during.length;
+      const sure = pairs.some(p => p.linked) || (pairs.length >= 2 && agrees && steady >= 0.7 * pairs.length);
+      const gap = Math.abs(offset - (known ?? 0));
+      const alone = pairs.length === 1 && sent.length === 1 && gap <= (pairs[0].words ? ALONE_WITH_WORDS_S : ALONE_S);
+      return { id, sent, pairs, sure, alone, offset, gap };
+    }).filter(t => t !== null && (t.sure || t.alone)) as Array<{ id: string; sent: OtelPromptRow[]; pairs: Pair[]; sure: boolean; alone: boolean; offset: number; gap: number }>;
+    tries.sort((a, b) => Number(b.sure) - Number(a.sure) || b.pairs.filter(p => p.words).length - a.pairs.filter(p => p.words).length || b.pairs.length - a.pairs.length || a.gap - b.gap);
+    const pick = tries[0];
+    if (!pick) break;
+    take(pick.pairs);
+    if (pick.sure) { out.covered.push(...pick.sent); known ??= pick.offset; }
+    bySession.delete(pick.id);
+    left = left.filter(t => !out.byTurn.has(t.messageId));
   }
-  return byTurn;
+  return out;
+}
+
+/** Whether telemetry was already reporting the session when a prompt was sent: OTel has a prompt before it, or close to it. */
+function wasCovered(turn: SessionTurn, covered: OtelPromptRow[]): boolean {
+  return covered.some(r => at(r) - turn.occurredAt <= MATCH_WINDOW_S);
 }
 
 function flagFor(text: string, customCategories: Awaited<ReturnType<typeof getCustomCategories>>) {
@@ -158,9 +239,9 @@ function flagFor(text: string, customCategories: Awaited<ReturnType<typeof getCu
   return { pii, intent, flagReason: reasons.length > 0 ? reasons.join(' | ') : null };
 }
 
-function replyColumns(reply: ReplySummary | null) {
+function replyColumns({ reply, replyAt }: Pick<SessionTurn, 'reply' | 'replyAt'>) {
   return reply
-    ? { reply_opening: reply.opening, reply_words: reply.words, reply_has_code: reply.hasCode ? 1 : 0, reply_model: reply.model }
+    ? { reply_at: replyAt, reply_opening: reply.opening, reply_words: reply.words, reply_has_code: reply.hasCode ? 1 : 0, reply_model: reply.model }
     : {};
 }
 
@@ -229,32 +310,36 @@ export async function syncSession(
       eq(cm.user_id, userId), eq(cm.message_type, PROMPT_TYPE[surface]), eq(cm.source, 'otel'),
       eq(cm.surface, surface), isNull(cm.product),
       gte(cm.occurred_at, lo), lte(cm.occurred_at, hi),
-    ))) as OtelPromptRow[];
-  // Rows this sync inserted on an earlier read of the session.
-  const own = new Set((await client.select({ id: cm.id }).from(cm)
-    .where(and(eq(cm.source, 'compliance'), inArray(cm.id, turns.map(t => t.messageId))))).map(r => r.id));
+    ))
+    .orderBy(asc(cm.occurred_at), asc(cm.seq))) as OtelPromptRow[];
+  // Rows this sync inserted on an earlier read of the session, with the reply each had.
+  const own = new Map((await client.select({ id: cm.id, reply: cm.reply_opening }).from(cm)
+    .where(and(eq(cm.source, 'compliance'), inArray(cm.id, turns.map(t => t.messageId))))).map(r => [r.id, r.reply]));
 
-  const matched = matchTurns(turns, rows, sessionHint);
-  out.otelSeen = matched.size > 0 || (sessionHint !== null && rows.some(r => r.session_id === sessionHint));
+  const { byTurn: matched, covered } = matchTurns(turns, rows, sessionHint);
+  out.otelSeen = matched.size > 0 || covered.length > 0;
 
   const pending: PendingAlerts = { pii: [], intent: [] };
-  const sessionId = sessionHint ?? session.id;
+  // A prompt from before or after telemetry joins OTel's session, so the conversation stays one.
+  const sessionId = sessionHint ?? covered[0]?.session_id ?? session.id;
   await withTx(client, async (tx) => {
     for (const turn of turns) {
       const row = matched.get(turn.messageId);
       const text = turn.text.slice(0, CONTENT_FULL_CHARS);
 
       if (row) {
+        // Stored from here on an earlier read, before OTel's copy could be recognised: OTel's stays.
+        if (own.has(turn.messageId) && row.id !== turn.messageId) await removeOwn(tx, turn.messageId);
         // OTel saw this prompt: link it, fill its words if OTel had none, add the reply.
-        const set: Record<string, unknown> = { compliance_message_id: turn.messageId, ...replyColumns(turn.reply) };
+        const set: Record<string, unknown> = { compliance_message_id: turn.messageId, ...replyColumns(turn) };
         if (hasNoWords(row)) {
-          const f = flagFor(text, customCategories);
+          const f = flagFor(turn.text, customCategories);
           Object.assign(set, {
             content_preview: text.slice(0, CONTENT_PREVIEW_CHARS), content_full: text,
             flagged: f.flagReason ? 1 : 0, flag_reason: f.flagReason,
           });
-          if (f.pii.length > 0) pending.pii.push({ messageId: row.id, text, matches: f.pii, via: 'the Compliance API' });
-          if (f.intent.length > 0) pending.intent.push({ messageId: row.id, text, matches: f.intent });
+          if (f.pii.length > 0) pending.pii.push({ messageId: row.id, text: turn.text, matches: f.pii, via: 'the Compliance API' });
+          if (f.intent.length > 0) pending.intent.push({ messageId: row.id, text: turn.text, matches: f.intent });
           out.filled++;
         }
         await tx.update(cm).set(set).where(eq(cm.id, row.id));
@@ -266,13 +351,18 @@ export async function syncSession(
       }
 
       if (own.has(turn.messageId)) {
-        // Inserted on an earlier read: only the reply can have changed.
-        if (turn.reply) await tx.update(cm).set(replyColumns(turn.reply)).where(eq(cm.id, turn.messageId));
+        // Inserted on an earlier read: a turn that carried on since has a later reply and more tools.
+        if (turn.reply) {
+          await tx.update(cm).set(replyColumns(turn)).where(eq(cm.id, turn.messageId));
+          if (turn.reply.opening !== own.get(turn.messageId)) queueReplyAlert(pending, turn.messageId, turn.reply);
+        }
+        await writeTools(tx, turn, surface, sessionId, userId, nowS);
         continue;
       }
-      if (out.otelSeen) continue; // OTel saw the session and not this prompt: not typed by a person
+      // OTel was reporting the session and did not send this prompt: not typed by a person.
+      if (wasCovered(turn, covered)) continue;
 
-      const f = flagFor(text, customCategories);
+      const f = flagFor(turn.text, customCategories);
       await tx.insert(cm).values({
         id: turn.messageId, compliance_message_id: turn.messageId,
         session_id: sessionId, user_id: userId,
@@ -282,12 +372,12 @@ export async function syncSession(
         session_location: surface === 'cowork' ? family : null,
         synced_resources: turn.synced.length > 0 ? JSON.stringify(turn.synced) : null,
         occurred_at: turn.occurredAt,
-        ...replyColumns(turn.reply),
+        ...replyColumns(turn),
       }).onConflictDoNothing();
       out.prompts++;
       if (turn.reply) { out.replies++; queueReplyAlert(pending, turn.messageId, turn.reply); }
-      if (f.pii.length > 0) pending.pii.push({ messageId: turn.messageId, text, matches: f.pii, via: 'the Compliance API' });
-      if (f.intent.length > 0) pending.intent.push({ messageId: turn.messageId, text, matches: f.intent });
+      if (f.pii.length > 0) pending.pii.push({ messageId: turn.messageId, text: turn.text, matches: f.pii, via: 'the Compliance API' });
+      if (f.intent.length > 0) pending.intent.push({ messageId: turn.messageId, text: turn.text, matches: f.intent });
 
       await tx.insert(schema.coworkSessions).values({
         id: sessionId, conversation_id: sessionId, user_id: userId, source: 'compliance',
@@ -296,10 +386,15 @@ export async function syncSession(
       await tx.update(schema.coworkSessions)
         .set({ started_at: sql`LEAST(COALESCE(${schema.coworkSessions.started_at}, ${turn.occurredAt}), ${turn.occurredAt})` })
         .where(eq(schema.coworkSessions.id, sessionId));
-      if (surface === 'cowork') await mergeUploadedFiles(tx, sessionId, extractUploadedFilenames(text));
+      if (surface === 'cowork') await mergeUploadedFiles(tx, sessionId, extractUploadedFilenames(turn.text));
       await writeTools(tx, turn, surface, sessionId, userId, nowS);
     }
   });
+
+  // Words or prompts were added to sessions the "worked first time" judge may have read: it reads them again.
+  if (out.filled > 0 || out.prompts > 0) {
+    await client.delete(schema.replyOutcomeSessions).where(inArray(schema.replyOutcomeSessions.session_id, [...new Set([sessionId, ...[...matched.values()].map(r => r.session_id)])]));
+  }
 
   // Alerts after the commit, as in the Chat sync: an alert written for a row
   // that rolled back would point at nothing.
@@ -312,6 +407,14 @@ export async function syncSession(
     createIntentAlerts(userId, surface, p.messageId, p.text, p.matches).catch(() => { /* must not break the sync */ });
   }
   return out;
+}
+
+/** Removes a prompt this sync stored, with its tools, connector calls and gradings. */
+async function removeOwn(tx: TypedClient, id: string) {
+  const cm = schema.coworkMessages, mcp = schema.coworkMcpInvocations;
+  for (const t of [schema.pulseClassifications, schema.pulseEvents, schema.pulseSkillRuns]) await tx.delete(t).where(eq(t.cowork_message_id, id));
+  await tx.delete(cm).where(and(eq(cm.source, 'compliance'), or(eq(cm.id, id), like(cm.id, `${id}:tool:%`))));
+  await tx.delete(mcp).where(and(eq(mcp.source, 'compliance'), like(mcp.id, `${id}:mcp:%`)));
 }
 
 async function mergeUploadedFiles(tx: TypedClient, sessionId: string, names: string[]) {
@@ -327,8 +430,11 @@ async function mergeUploadedFiles(tx: TypedClient, sessionId: string, names: str
  * The tools Claude used in a turn, for a session OTel never saw: names and
  * whether each worked, never their inputs or results. Cowork keeps a row per
  * tool call (as its OTel receiver does); both surfaces record connector calls.
+ * Each row's id is fixed by its message and place in the turn, so writing a
+ * turn again adds only what is new.
  */
 async function writeTools(tx: TypedClient, turn: SessionTurn, surface: Surface, sessionId: string, userId: string, nowS: number) {
+  const mcp = schema.coworkMcpInvocations;
   for (const [i, tool] of turn.tools.entries()) {
     if (surface === 'cowork') {
       await tx.insert(schema.coworkMessages).values({
@@ -342,8 +448,8 @@ async function writeTools(tx: TypedClient, turn: SessionTurn, surface: Surface, 
     const connector = connectorOf(tool.name);
     // A connector named by an id (a marketplace connector) is left out until it can be named.
     if (!connector || /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(connector.server)) continue;
-    await tx.insert(schema.coworkMcpInvocations).values({
-      id: uuidv4(), user_id: userId, session_id: sessionId,
+    await tx.insert(mcp).values({
+      id: `${turn.messageId}:mcp:${i}`, user_id: userId, session_id: sessionId,
       mcp_server: connector.server, mcp_tool: connector.tool,
       success: tool.success === false ? 0 : 1,
       source: 'compliance', surface, occurred_at: turn.occurredAt,
@@ -412,7 +518,15 @@ export async function runSessionFamily(
             prompts = r.prompts + r.filled;
             if (r.prompts > 0) await noteFirstTelemetry(surface);
           } catch (err) {
-            if (!(err instanceof ComplianceApiError && err.status === 404)) throw err;
+            if (/\(23/.test(badRecordReason(err) ?? '')) {
+              // Two records at odds, which a later read can settle: not marked as read.
+              result.errors.push(`a session could not be stored: ${syncErrorText(err)}`);
+              continue;
+            }
+            if (badRecordReason(err)) {
+              // It would be refused again every run: leave this session, say so, and go on to the next.
+              result.errors.push(`a session could not be stored: ${syncErrorText(err)}`);
+            } else if (!(err instanceof ComplianceApiError && err.status === 404)) throw err;
             // Pending or deleted between list and read: comes round again if it changes.
           }
         }
@@ -426,7 +540,7 @@ export async function runSessionFamily(
     } while (page);
   } catch (err) {
     complete = false;
-    result.errors.push(err instanceof Error ? err.message : String(err));
+    result.errors.push(syncErrorText(err));
   }
 
   if (complete) {

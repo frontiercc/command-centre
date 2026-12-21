@@ -11,6 +11,7 @@ import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import Link from 'next/link';
 import CapabilityLog from '@/components/pulse/CapabilityLog';
+import ReplyOutcomesPanel from '@/components/pulse/ReplyOutcomesPanel';
 import GenerateBriefingButton from '@/components/pulse/GenerateBriefingButton';
 import type { BandSegment, PersonDelegation } from '@/components/pulse/DelegationBands';
 import type { ActNextItem, DeptProcessBoxItem } from '@/components/pulse/ActNextPanel';
@@ -218,6 +219,9 @@ export default function CioPulsePage() {
             <NewWaysOfWorking confirmedTotal={data.signalCards.psr} confirmedRecent={orgMonth?.dashboard?.capabilitiesRecent ?? 0} vendor={vendor} />
           </div>
         </div>
+
+        {/* Did the AI's answers work first time, judged from what was asked next */}
+        <ReplyOutcomesPanel surface="cowork" scope="org" vendor={data.openaiPresent || openaiOnly ? vendor : 'claude'} />
 
         {/* 8. Monthly briefing */}
         <Panel

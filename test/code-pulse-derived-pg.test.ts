@@ -130,7 +130,8 @@ async function runSpec(): Promise<void> {
     const originalFetch = global.fetch;
     global.fetch = mockFetchSequence([
       { ok: true, json: [{ commit: { committer: { date: commitIso } } }] }, // commits page 1
-      { ok: true, json: [{ merged_at: commitIso }] }, // merged PRs
+      { ok: true, json: [{ number: 1, created_at: commitIso, closed_at: commitIso, merged_at: commitIso, body: null, user: { login: 'dev' } }] }, // merged PRs
+      { ok: true, json: [] }, // that pull request's commits
     ]) as unknown as typeof fetch;
     try {
       const result1 = await githubSync.runGithubSync();

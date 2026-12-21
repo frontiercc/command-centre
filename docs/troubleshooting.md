@@ -126,6 +126,22 @@ Back up the database, and keep a copy of `.env` with it: stored secrets, such as
 docker compose exec -T postgres pg_dump -U ccc -d ccc > command-centre-backup.sql
 ```
 
+### Upgrading from 1.6.0 to 1.8.0
+
+There is no 1.7.0.
+
+- **Back up first.** On its first start, 1.8.0 adds three tables and a few columns to the database (migrations 0067 to 0071). Your data is not rewritten, but updates go forward only, so going back means restoring the backup.
+- **A new AI check is on.** Once an hour, Claude reads finished sessions to say whether each answer worked first time. It sends prompts and the first 50 words of replies, masked, with your Claude API key. Turn it off under **Admin → Work Pulse → Did the AI's answers work first time?**
+- **Agent actions is off.** Turn it on under **Admin → Ingestion** if you want it.
+- **Prompts from the Compliance API may rise.** 1.6.0 kept only the first of a prompt typed twice, and could lose prompts when someone had two sessions open at once. Sessions it has already read are corrected only if they get new activity.
+- **Connector counts will rise.** Calls to the same connector tool in the same second used to count as one. New calls are counted in full.
+- **Claude Code prompt counts may drop a little.** When a helper agent or background command finished, Claude Code's own note about it was counted as a person's prompt. New ones are left out; those already stored stay.
+
+### Upgrading from 1.5.1 to 1.6.0
+
+- **Back up first.** On its first start, 1.6.0 adds one table and a few columns to the database (migration 0066).
+- **With a Compliance Access Key set, it starts reading Claude Cowork and Claude Code sessions** from the Compliance API, and keeps the first 50 words of each reply. Claude Code's telemetry can send reply text too; set `OTEL_LOG_ASSISTANT_RESPONSES` to `0` to stop it.
+
 ### Upgrading from 1.4.1 to 1.4.2
 
 - **Back up first.** On its first start, 1.4.2 adds two indexes and one small table to the database (migrations 0056 and 0057). Nothing existing is rewritten, but updates go forward only, so going back means restoring the backup.

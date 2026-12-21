@@ -37,7 +37,8 @@ export function derivedUserId(email: string): string {
   return createHash('sha256').update('otel:' + email.trim().toLowerCase()).digest('hex');
 }
 
-async function aliasUserId(client: Client, lowerEmail: string): Promise<string | null> {
+/** The main person of an email an admin merged into another's (otel_identity_aliases), or null. */
+export async function aliasUserId(client: Client, lowerEmail: string): Promise<string | null> {
   const rows = await client
     .select({ user_id: schema.otelIdentityAliases.user_id })
     .from(schema.otelIdentityAliases)

@@ -10,6 +10,7 @@ import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
 import IdentityConflictsCard from '@/components/admin/IdentityConflictsCard';
 import CollectorConnection from '@/components/setup/CollectorConnection';
+import { ToggleRow } from '@/components/admin/precision-admin';
 import { PageBody, Panel, Muted, T, B, C, Tag, cx } from '@/components/precision/ui';
 import { firstSeenLabel } from '@/lib/sources/first-seen';
 
@@ -47,6 +48,8 @@ export default function IngestionPage() {
   const [prepopulating, setPrepopulating] = useState(false);
   const [prepopulateResult, setPrepopulateResult] = useState<{ created: number; skipped: number } | null>(null);
   const [excludedEmailsInput, setExcludedEmailsInput] = useState('');
+  const [agentActions, setAgentActions] = useState(false);
+  const [agentActionsSaving, setAgentActionsSaving] = useState(false);
   const [excludedEmailsSaving, setExcludedEmailsSaving] = useState(false);
 
   const fetchOtelStatus = () => {
@@ -64,6 +67,7 @@ export default function IngestionPage() {
     Promise.all([
       fetchOtelStatus(),
       fetch('/api/config').then(r => r.json()).then(d => {
+        setAgentActions(String(d.agentActionsEnabled) === 'true');
         if (d.otelExcludedEmails) {
           try {
             const list: string[] = JSON.parse(String(d.otelExcludedEmails));
@@ -154,6 +158,22 @@ export default function IngestionPage() {
       showToast('Failed to save exclusion list', 'error');
     } finally {
       setExcludedEmailsSaving(false);
+    }
+  };
+
+  const handleAgentActions = async (on: boolean) => {
+    setAgentActionsSaving(true);
+    try {
+      const res = await fetch('/api/config', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentActionsEnabled: String(on) }),
+      });
+      if (!res.ok) throw new Error('Request failed');
+      setAgentActions(on);
+      showToast(on ? 'Recording what AI agents do' : 'Stopped recording what AI agents do', 'success');
+    } catch {
+      showToast('The change was not saved. Try again.', 'error');
+    } finally {
+      setAgentActionsSaving(false);
     }
   };
 
@@ -320,6 +340,17 @@ export default function IngestionPage() {
                   )}
                 </div>
               </div>
+            </Panel>
+
+            <Panel title="Agent actions" subtitle="For the Audit Log's Agent actions tab" flush>
+              <ToggleRow
+                first
+                label="Record what AI agents do"
+                hint={<>Saves each command, file and web address that Claude Code, Claude Cowork and Codex act on, with the reason Claude gave and whether it ran, so you can look into an incident. Commands are kept as they were run, with the passwords, keys and personal data that are recognised hidden, so treat them like prompts. Command output, and what file tools and connectors handle, are not saved. Admins see everyone, managers their own department. Deleted when the prompts are. Only covers what happens after you turn it on. To see which machine a command ran on, also set <code className="font-mono text-[12px]">OTEL_RESOURCE_INCLUDE_HOST=1</code> for Claude Code.</>}
+                checked={agentActions}
+                onChange={handleAgentActions}
+                disabled={agentActionsSaving}
+              />
             </Panel>
 
             {/* Exclude OTel Users */}

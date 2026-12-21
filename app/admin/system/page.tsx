@@ -153,15 +153,17 @@ interface DigestConfig {
   digestSendHourUtc: number;
   digestRecipients: string;
   digestSlackWebhookUrl: string;
+  digestTeamsWebhookUrl: string;
   digestHubUrl: string;
   digestLastSentWeek: string | null;
   nextSendPreview: string;
-  channels: { email: boolean; slack: boolean };
+  channels: { email: boolean; slack: boolean; teams?: boolean };
 }
 
 interface DigestTestResult {
   email: 'sent' | 'skipped' | 'failed';
   slack: 'sent' | 'skipped' | 'failed';
+  teams?: 'sent' | 'skipped' | 'failed';
   errors: string[];
   isSample: boolean;
 }
@@ -188,6 +190,9 @@ export default function SystemPage() {
   const [licensedSeats, setLicensedSeats] = useState('');
   const [targetDeptAdoptionPct, setTargetDeptAdoptionPct] = useState('');
   const [targetDeptRealWorkPct, setTargetDeptRealWorkPct] = useState('');
+  const [targetCodeDeepPct, setTargetCodeDeepPct] = useState('');
+  const [targetHardlyUsedPct, setTargetHardlyUsedPct] = useState('');
+  const [targetFirstTimePct, setTargetFirstTimePct] = useState('');
   const [dbStats, setDbStats] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -220,10 +225,11 @@ export default function SystemPage() {
   const [digestSendHourUtc, setDigestSendHourUtc] = useState('7');
   const [digestRecipients, setDigestRecipients] = useState('');
   const [digestSlackWebhookUrl, setDigestSlackWebhookUrl] = useState('');
+  const [digestTeamsWebhookUrl, setDigestTeamsWebhookUrl] = useState('');
   const [digestHubUrl, setDigestHubUrl] = useState('');
   const [digestLastSentWeek, setDigestLastSentWeek] = useState<string | null>(null);
   const [digestNextSendPreview, setDigestNextSendPreview] = useState('');
-  const [digestChannels, setDigestChannels] = useState({ email: false, slack: false });
+  const [digestChannels, setDigestChannels] = useState<{ email: boolean; slack: boolean; teams?: boolean }>({ email: false, slack: false, teams: false });
   const [digestSaving, setDigestSaving] = useState(false);
   const [digestTesting, setDigestTesting] = useState(false);
   const [digestTestResult, setDigestTestResult] = useState<DigestTestResult | null>(null);
@@ -246,10 +252,11 @@ export default function SystemPage() {
         setDigestSendHourUtc(String(data.digestSendHourUtc ?? 7));
         setDigestRecipients(data.digestRecipients || '');
         setDigestSlackWebhookUrl(data.digestSlackWebhookUrl || '');
+        setDigestTeamsWebhookUrl(data.digestTeamsWebhookUrl || '');
         setDigestHubUrl(data.digestHubUrl || '');
         setDigestLastSentWeek(data.digestLastSentWeek);
         setDigestNextSendPreview(data.nextSendPreview || '');
-        setDigestChannels(data.channels || { email: false, slack: false });
+        setDigestChannels(data.channels || { email: false, slack: false, teams: false });
       })
       .catch(console.error);
   };
@@ -278,6 +285,9 @@ export default function SystemPage() {
         if (configData.licensedSeats) setLicensedSeats(String(configData.licensedSeats));
         if (configData.targetDeptAdoptionPct) setTargetDeptAdoptionPct(String(configData.targetDeptAdoptionPct));
         if (configData.targetDeptRealWorkPct) setTargetDeptRealWorkPct(String(configData.targetDeptRealWorkPct));
+        if (configData.targetCodeDeepPct) setTargetCodeDeepPct(String(configData.targetCodeDeepPct));
+        if (configData.targetHardlyUsedPct) setTargetHardlyUsedPct(String(configData.targetHardlyUsedPct));
+        if (configData.targetFirstTimePct) setTargetFirstTimePct(String(configData.targetFirstTimePct));
         setFinanceModelEfficiencyEnabled(
           configData.financeModelEfficiencyEnabled === true || configData.financeModelEfficiencyEnabled === 'true'
         );
@@ -373,6 +383,7 @@ export default function SystemPage() {
           digestSendHourUtc,
           digestRecipients,
           digestSlackWebhookUrl,
+          digestTeamsWebhookUrl,
           digestHubUrl,
         }),
       });
@@ -415,7 +426,7 @@ export default function SystemPage() {
       const res = await fetch('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ organisationName, ingestIntervalSeconds, acceptableUsePolicy, licensedSeats, targetDeptAdoptionPct, targetDeptRealWorkPct }),
+        body: JSON.stringify({ organisationName, ingestIntervalSeconds, acceptableUsePolicy, licensedSeats, targetDeptAdoptionPct, targetDeptRealWorkPct, targetCodeDeepPct, targetHardlyUsedPct, targetFirstTimePct }),
       });
       if (res.ok) {
         showToast('Settings saved successfully', 'success');
@@ -678,6 +689,15 @@ export default function SystemPage() {
                 placeholder="33"
               />
             </Field>
+            <Field label="Multi-step work target (%)" hint="The smallest share of a team's Claude Code and Codex sessions that should be multi-step work, not one quick question. Shown on Developer Pulse's Team Coaching and So What. Blank or 0 for no target.">
+              <input type="number" value={targetCodeDeepPct} onChange={e => setTargetCodeDeepPct(e.target.value)} className={cx(B.input, 'w-full')} min={0} max={100} placeholder="none" />
+            </Field>
+            <Field label="Used only once limit (%)" hint="The largest share of a team's AI users who should have used it only once in the last 30 days. Shown on Team Coaching and So What. Blank or 0 for no target.">
+              <input type="number" value={targetHardlyUsedPct} onChange={e => setTargetHardlyUsedPct(e.target.value)} className={cx(B.input, 'w-full')} min={0} max={100} placeholder="none" />
+            </Field>
+            <Field label="Worked first time target (%)" hint="The smallest share of the AI's answers that should work first time, without the person correcting them. Shown on Team Coaching and So What. Blank or 0 for no target.">
+              <input type="number" value={targetFirstTimePct} onChange={e => setTargetFirstTimePct(e.target.value)} className={cx(B.input, 'w-full')} min={0} max={100} placeholder="none" />
+            </Field>
             <Field label="Acceptable use policy" className="md:col-span-3">
               <textarea
                 value={acceptableUsePolicy}
@@ -788,6 +808,7 @@ export default function SystemPage() {
             <>
               <Pill tone={digestChannels.email ? 'good' : 'neutral'}>Email: {digestChannels.email ? 'configured' : 'not configured'}</Pill>
               <Pill tone={digestChannels.slack ? 'good' : 'neutral'}>Slack: {digestChannels.slack ? 'configured' : 'not configured'}</Pill>
+              <Pill tone={digestChannels.teams ? 'good' : 'neutral'}>Teams: {digestChannels.teams ? 'configured' : 'not configured'}</Pill>
             </>
           }
         >
@@ -852,6 +873,28 @@ export default function SystemPage() {
                 />
               </div>
             </div>
+
+            <div className="flex flex-col gap-1.5 md:col-span-2 min-w-0">
+              <label htmlFor="digest-teams-webhook" className="text-[14px] font-medium text-[#0A0A0A]">Microsoft Teams webhook URL</label>
+              <div className="flex gap-2">
+                <input
+                  id="digest-teams-webhook"
+                  type="password"
+                  autoComplete="new-password"
+                  value={digestTeamsWebhookUrl}
+                  onChange={(e) => setDigestTeamsWebhookUrl(e.target.value)}
+                  className={cx(B.input, 'flex-1 min-w-0 font-mono')}
+                  placeholder="https://....logic.azure.com/workflows/..."
+                />
+                <SecretRemoveButton
+                  configKey="digestTeamsWebhookUrl"
+                  label="Digest Microsoft Teams webhook"
+                  hasValue={digestTeamsWebhookUrl.length > 0}
+                  onRemoved={() => setDigestTeamsWebhookUrl('')}
+                />
+              </div>
+              <span className="text-[13px] text-[#8F8F8F]">From the &quot;Send webhook alerts to a channel&quot; workflow in the Teams channel.</span>
+            </div>
           </div>
 
           <div className="px-4 py-3 border-t border-[#F2F2F2] flex flex-wrap gap-x-6 gap-y-1 text-[13px] text-[#666666]">
@@ -861,9 +904,9 @@ export default function SystemPage() {
 
           {digestTestResult && (
             <div className="px-4 pb-3">
-              <Notice tone={digestTestResult.email === 'failed' || digestTestResult.slack === 'failed' ? 'error' : 'success'}>
+              <Notice tone={digestTestResult.email === 'failed' || digestTestResult.slack === 'failed' || digestTestResult.teams === 'failed' ? 'error' : 'success'}>
                 {digestTestResult.isSample && <p className="m-0 mb-1 font-semibold">Sample data: no completed week yet</p>}
-                <p className="m-0 font-mono text-[13px]">Email: {digestTestResult.email} &nbsp;|&nbsp; Slack: {digestTestResult.slack}</p>
+                <p className="m-0 font-mono text-[13px]">Email: {digestTestResult.email} &nbsp;|&nbsp; Slack: {digestTestResult.slack}{digestTestResult.teams ? <> &nbsp;|&nbsp; Teams: {digestTestResult.teams}</> : null}</p>
                 {digestTestResult.errors.length > 0 && (
                   <p className="m-0 mt-1 font-mono text-[13px]">{digestTestResult.errors.join('; ')}</p>
                 )}

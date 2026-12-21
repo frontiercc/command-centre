@@ -11,7 +11,7 @@ import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { logAccess } from '@/lib/audit/log';
 import { errorResponse } from '@/lib/api/errors';
 import { OPEN_ROUTE_BODY_LIMIT, readJsonLimited } from '@/lib/api/body';
-import { parseVendor } from '@/lib/dashboard/vendor';
+import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { getOutputGroups } from '@/lib/pulse/code/output-groups';
 import { getFinds } from '@/lib/pulse/code/so-what-finds';
 import { recordDecision, undoDecision, listDecisions } from '@/lib/pulse/code/decision-log';
@@ -64,7 +64,7 @@ async function handle(request: NextRequest, session: Session, mode: 'decide' | '
   if (!body) return NextResponse.json({ error: 'card, department and chosen are required' }, { status: 400 });
   const where = `${mode} card=${body.card} department=${body.department}`;
   try {
-    const vendor = parseVendor(request.nextUrl.searchParams.get('vendor'));
+    const vendor = await visibleVendor(request.nextUrl.searchParams.get('vendor'));
     const groups = await getOutputGroups(vendor);
     // An admin decides for any team and for the cards about the whole organisation; a manager only
     // for their own team.

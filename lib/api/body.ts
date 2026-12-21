@@ -17,6 +17,8 @@
 // truncated and fails to parse (400). readJsonLimited() stopping at the limit is
 // the backstop for any path that does not go through middleware.
 
+import { parseJson } from '@/lib/api/json';
+
 export const OPEN_ROUTE_BODY_LIMIT = 1024 * 1024; // 1 MB
 export const INGEST_BODY_LIMIT = 50 * 1024 * 1024; // 50 MB
 /** Ingest requests above this are logged, to learn the real size distribution. */
@@ -73,5 +75,5 @@ export async function readTextLimited(request: Request, limit: number): Promise<
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function readJsonLimited<T = any>(request: Request, limit: number): Promise<{ value: T; bytes: number }> {
   const { text, bytes } = await readTextLimited(request, limit);
-  return { value: JSON.parse(text) as T, bytes };
+  return { value: parseJson<T>(text), bytes };
 }

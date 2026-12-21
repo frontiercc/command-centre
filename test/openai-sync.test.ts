@@ -5,7 +5,7 @@
 // become prompts, which surface and source each takes, and the ids that make a
 // repeated delivery a no-op. The end-to-end run is in openai-sync-pg.test.ts.
 import { describe, it, expect } from 'vitest';
-import { interpretRecord, interpretActivity } from '@/lib/openai/sync';
+import { interpretRecord, interpretActivity, interpretReply } from '@/lib/openai/sync';
 import { parseJsonl } from '@/lib/openai/client';
 import { isOpenAiSource, OPENAI_SOURCE_LABELS } from '@/lib/openai/sources';
 import { productOf } from '@/lib/dashboard/vendor';
@@ -126,6 +126,22 @@ describe('interpretRecord', () => {
   it('ignores record types this phase does not read', () => {
     expect(interpretRecord({ type: 'COSTS', event_id: 'x' }, FLOORS).kind).toBe('skip');
     expect(interpretRecord(null, FLOORS).kind).toBe('skip');
+  });
+});
+
+describe('interpretReply', () => {
+  it('reads a ChatGPT reply and a Codex response for the prompt they answer', () => {
+    const chat = chatMessage({ message: { id: 'msg-2', created_at: '2026-10-20T10:00:09.000000Z', author: { type: 'assistant', model: 'gpt-5.5' }, content: { type: 'text', value: 'Here is a summary.' } } });
+    expect(interpretReply(chat, FLOORS)).toMatchObject({ platform: 'chatgpt', sessionId: 'chatgpt:conv-1', text: 'Here is a summary.', model: 'gpt-5.5' });
+    const codex = codexLog({ event_type: 'PROMPT_RESPONSE_RECEIVED', event_details: { session_id: 'sess-1', response_text: 'Added pagination and tests.', model: 'gpt-5.5-codex' } });
+    expect(interpretReply(codex, FLOORS)).toMatchObject({ platform: 'codex', sessionId: 'codex:sess-1', text: 'Added pagination and tests.' });
+  });
+  it('ignores prompts, ChatGPT Work in the Codex log, empty replies and replies with no person', () => {
+    expect(interpretReply(chatMessage(), FLOORS)).toBeNull();
+    expect(interpretReply(codexLog(), FLOORS)).toBeNull();
+    expect(interpretReply(codexLog({ event_type: 'PROMPT_RESPONSE_RECEIVED', client_id: 'CODEX_WORK_WEB', event_details: { session_id: 's', response_text: 'x' } }), FLOORS)).toBeNull();
+    expect(interpretReply(codexLog({ event_type: 'PROMPT_RESPONSE_RECEIVED', event_details: { session_id: 's', response_text: '  ' } }), FLOORS)).toBeNull();
+    expect(interpretReply(chatMessage({ actor: { type: 'ACCOUNT_USER', user_email: '' }, message: { id: 'm', author: { type: 'assistant' }, content: { type: 'text', value: 'hi' } } }), FLOORS)).toBeNull();
   });
 });
 
