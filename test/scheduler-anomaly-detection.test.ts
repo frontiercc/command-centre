@@ -77,7 +77,7 @@ describe('daily anomaly detection', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     runAnomalyDetectionMock.mockReset().mockResolvedValue([]);
     slackSweepMock.mockClear();
-    setConfigValueMock.mockClear();
+    setConfigValueMock.mockReset().mockImplementation((key: string, value: string) => { configStore[key] = value; return Promise.resolve(); });
     for (const key of Object.keys(outcomes)) delete outcomes[key];
     for (const key of Object.keys(configStore)) delete configStore[key];
     stopScheduler();
@@ -112,6 +112,19 @@ describe('daily anomaly detection', () => {
   it('runs again once a day has passed', async () => {
     configStore.anthropicAiApiKey = 'sk-test';
     configStore.anomalyDetectionLastRun = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+    await runOneCycle();
+    await vi.waitFor(() => expect(runAnomalyDetectionMock).toHaveBeenCalledTimes(1));
+  });
+
+  it('runs on the next cycle after the write that marks it started has failed', async () => {
+    configStore.anthropicAiApiKey = 'sk-test';
+    setConfigValueMock.mockImplementation((key: string, value: string) => {
+      if (key === 'anomalyDetectionLastRun' && !configStore.failedOnce) { configStore.failedOnce = '1'; return Promise.reject(new Error('connection lost')); }
+      configStore[key] = value;
+      return Promise.resolve();
+    });
+    await runOneCycle();
+    expect(runAnomalyDetectionMock).not.toHaveBeenCalled();
     await runOneCycle();
     await vi.waitFor(() => expect(runAnomalyDetectionMock).toHaveBeenCalledTimes(1));
   });

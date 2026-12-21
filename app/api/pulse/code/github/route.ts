@@ -7,7 +7,7 @@
 // (withTx) — the only write path in this route group
 // that needed one.
 import { NextRequest, NextResponse } from 'next/server';
-import { isNotNull } from 'drizzle-orm';
+import { eq, isNotNull } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 import { getTypedClient } from '@/lib/db/client';
 import { withTx } from '@/lib/db/with-tx';
@@ -69,8 +69,11 @@ export async function PUT(request: NextRequest) {
     // withTx (not a bare client.transaction()) — it adds the nested-transaction
     // guard (see lib/db/with-tx.ts's header).
     await withTx(client, async (tx) => {
+      const before = new Map((await tx.select({ repo: grm.repo, github: grm.github_repo }).from(grm)).map(r => [r.repo, r.github]));
       await tx.delete(grm);
       const toInsert = body.mappings!.filter(m => m.github_repo).map(m => ({ repo: m.repo, github_repo: m.github_repo }));
+      // A name now pointing at another repository keeps none of the last one's pull requests.
+      for (const m of toInsert) if (before.has(m.repo) && before.get(m.repo) !== m.github_repo) await tx.delete(schema.githubPrStats).where(eq(schema.githubPrStats.repo, m.repo));
       if (toInsert.length > 0) await tx.insert(grm).values(toInsert);
     });
   }

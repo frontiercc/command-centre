@@ -61,6 +61,7 @@ describe('OpenAI sync against the stand-in export', () => {
       const windowDays = weekday === 0 ? 3 : weekday === 1 ? 4 : 2;
       await setConfigValue('retentionCoworkDays', String(windowDays));
 
+      await setConfigValue('agentActionsEnabled', 'true');
       const syncStartS = Math.floor(Date.now() / 1000);
       const first = await runOpenAiSync({ downloadGapMs: 0, filesPerRun: 100_000 });
       expect(first.errors).toEqual([]);
@@ -83,6 +84,24 @@ describe('OpenAI sync against the stand-in export', () => {
         { source: 'chatgpt_work', surface: 'cowork', message_type: 'cowork_user_message', n: first.prompts.chatgpt_work },
         { source: 'codex', surface: 'code', message_type: 'code_user_message', n: first.prompts.codex },
       ]);
+
+      // The first 50 words of ChatGPT's and Codex's replies are kept on the prompts they answered,
+      // as for Claude's (lib/compliance/session-turns.ts summariseReply).
+      expect(first.replyOpenings).toBeGreaterThan(0);
+      const openings = await sql.all<{ source: string; n: number; longest: number }>(
+        `SELECT source, COUNT(*) AS n, MAX(array_length(regexp_split_to_array(reply_opening, '\\s+'), 1)) AS longest
+         FROM cowork_messages WHERE reply_opening IS NOT NULL GROUP BY source ORDER BY source`,
+      );
+      expect(openings.map(r => r.source)).toEqual(['chatgpt_chat', 'chatgpt_work', 'codex']);
+      expect(openings.every(r => r.longest <= 50)).toBe(true);
+
+      // With recording on, each Codex tool call is an agent action with the command or file it acted on.
+      const actions = await sql.all<{ tool_name: string; command: string | null; outcome: string; n: number }>(
+        `SELECT tool_name, command, outcome, COUNT(*) AS n FROM agent_actions WHERE source = 'codex' GROUP BY 1, 2, 3`,
+      );
+      expect(actions.reduce((n, r) => n + r.n, 0)).toBe(first.codexActions);
+      expect(actions.some(r => r.command === 'npm test -- --run' && r.outcome === 'failed')).toBe(true);
+      expect(actions.some(r => r.tool_name === 'read_file' && r.command === 'src/api/orders.ts')).toBe(true);
 
       // Skills ChatGPT replies used, and connector calls from the Codex log,
       // join the skill and connector tables under their OpenAI source.

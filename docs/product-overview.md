@@ -61,7 +61,7 @@ Administrators can ask a question about their organisation's AI use in their own
 
 Work Pulse shows how deeply people hand work to AI, from routine tasks to whole pieces of work. A Claude model grades everyday work in Claude and ChatGPT (Claude Chat, Claude Cowork, Claude in Office/Google, ChatGPT Chat and ChatGPT Work) against three tiers you can name and edit. The Overview answers plain questions: how many people do meaningful or frontier work, whether people are handing over bigger jobs, which departments and products do the deepest work, what the work produced and which new ways of working are waiting for review. My Pulse, Users and Departments show the same picture for one person or one department.
 
-Two pages are for administrators and managers. **So What** compares the people who get the most from AI with everyone else doing the same work, and turns the gap into a decision: hire or hold, replace or not, roll a way of working out to more teams. It records each decision and comes back 30 days later to say what has changed since. **Team Coaching** gives one team a plan: where it stands, what to work on, who to learn from and what to try, and checks 30 days later whether the figure each action aimed at moved. Every AI-judged figure carries an AI-judged tag, and estimates of time by hand are labelled as estimates.
+Two pages are for administrators and managers. **So What** compares the people who get the most from AI with everyone else doing the same work, and turns the gap into a decision: hire or hold, replace or not, roll a way of working out to more teams. It records each decision and comes back 30 days later to say what has changed since. **Team Coaching** gives one team a plan: where it stands, what to work on, who to learn from and what to try, and checks 30 days later whether the figure each action aimed at moved. Both pages show each team against the targets an administrator sets, and So What prints a **board pack**: one printable summary of both Pulses. The Overview also says how often the AI's answers worked first time and, when they didn't, why. Every AI-judged figure carries an AI-judged tag, and estimates of time by hand are labelled as estimates.
 
 ![Work Pulse Overview: what the signals are telling you, with people doing meaningful or frontier work, the share of tasks, new ways of working and who frontier work rests on, then the use cases to act on next](images/work-pulse-overview.png)
 
@@ -71,11 +71,13 @@ Two pages are for administrators and managers. **So What** compares the people w
 
 ![Team Coaching for Customer Success: where the team is against the organisation and the floor, what to work on and who to learn from](images/team-coaching.png)
 
+![Work Pulse Overview: the share of answers that worked first time, by product, and why the others did not](images/work-pulse-first-time.png)
+
 *Sample data from Acme Corp, a fictional company.*
 
 **Developer Pulse**
 
-Developer Pulse shows how Claude Code and Codex are changing engineering work. The Overview answers four questions for the last 30 days: what AI coding costs, whether developers are delegating, whether the work ships, and how much of the codebase it reaches. Engaged time, code output, pull requests and edit acceptance come from Claude Code's own telemetry; commits come from both tools and are checked against GitHub. Each person and each department has a page showing their coding work, their deepest session of the week and whether their work is getting deeper.
+Developer Pulse shows how Claude Code and Codex are changing engineering work. The Overview answers four questions for the last 30 days: what AI coding costs, whether developers are delegating, whether the work ships, and how much of the codebase it reaches. Engaged time, code output, pull requests and edit acceptance come from Claude Code's own telemetry; commits come from both tools and are checked against GitHub, which also shows the pull requests AI helped write, by team. Each person and each department has a page showing their coding work, their deepest session of the week and whether their work is getting deeper.
 
 **So What**, for administrators and managers, compares the people who hand whole pieces of work to AI with those who do not, prices the gap in commits, and answers two questions a leader asks: should this team hire, and should we replace someone who left. It also finds choices on its own, and records what was decided so it can say 30 days later what happened since. **Team Coaching** gives a manager a plan for one team: where it is, what to work on, who to learn from, and actions to mark done, checked later against the organisation's own movement. **Value** sets an estimate of value, based on an industry benchmark, beside measured spend and the measured cost of each commit, pull request and session.
 
@@ -86,6 +88,8 @@ Tiers, kinds of work and the weekly summary are AI-judged; by-hand hours, the Va
 ![Developer Pulse So What: a team and a question at the top, then cards that recommend making a kind of work a standard skill and giving AI coding to the next wave of people, each with two buttons to decide](images/developer-pulse-so-what.png)
 
 ![Developer Pulse Team Coaching for one team: where it is against the organisation, the kinds of work it spends sessions on, and the people to learn from](images/developer-team-coaching.png)
+
+![Developer Pulse Overview: pull requests AI helped write, by team, beside the answers that worked first time](images/developer-pulse-pull-requests.png)
 
 ![Value: the industry benchmark estimate, time saved from pull requests and commits, the observed signal, and the measured figures behind them](images/developer-pulse-value.png)
 
@@ -123,7 +127,7 @@ The Skills and Connectors Board lists the skills and connectors people use in Cl
 
 **FinOps**
 
-FinOps is for administrators and managers. It shows the month's AI spend across Claude, ChatGPT and Codex by cost centre: spend so far, an estimate of where the month will end, spend with no department, and an estimate of what prompt caching saved. One bar shows where the spend goes by product, and each cost centre opens on its people. The detail is folded below: the 12-month trend and projection, model efficiency and cost drivers, the Claude in Office and Google estimate, the month in plain words with spend concentration, top spenders, and seats and licences.
+FinOps is for administrators and managers. It shows the month's AI spend across Claude, ChatGPT and Codex by cost centre: spend so far, an estimate of where the month will end, spend with no department, and an estimate of what prompt caching saved. One bar shows where the spend goes by product, and each cost centre opens on its people. The detail is folded below: the 12-month trend and projection, model efficiency and cost drivers, the Claude in Office and Google estimate, the month in plain words with spend concentration, top spenders, Anthropic's own reported cost by product and by person, and seats and licences.
 
 ![FinOps: spend so far, the month-end estimate, unallocated spend and caching saved, where the spend goes by product, and spend by cost centre](images/finops-overview.png)
 
@@ -147,15 +151,17 @@ Spend Review shows what each person's AI spend goes on and whether colleagues do
 
 **Audit Log**
 
-Command Centre brings supported Claude, ChatGPT and Codex activity into a searchable audit trail, with role-based access to prompt content and logging of who reads it. Retention, erasure, departmental access, single sign-on and encrypted stored secrets support organisational controls.
+Command Centre brings supported Claude, ChatGPT and Codex activity into a searchable audit trail, with role-based access to prompt content and logging of who reads it. Retention, erasure, departmental access, single sign-on and encrypted stored secrets support organisational controls. The **Agent actions** tab, off until an administrator turns it on, shows what AI agents did: which command, for whom, on which machine and after which prompt.
 
-**Operational boundary:** Command Centre sees activity only after prompts reach Claude, ChatGPT or Codex, so it cannot block or change a prompt. It stores people's prompts, never the replies of Claude, ChatGPT or Codex.
+**Operational boundary:** Command Centre sees activity only after prompts reach Claude, ChatGPT or Codex, so it cannot block or change a prompt. It stores people's prompts and at most the first 50 words of each reply, where the platform sends them.
 
 ![The Audit Log filtered to Claude in Google, each prompt labelled with its app](images/audit-log.png)
 
 ![The Audit Log filtered to flagged prompts, with their product, source and severity](images/audit-log-flagged.png)
 
 ![A flagged Codex prompt opened in the Audit Log, with the flag reason, the session's cost and the conversation](images/audit-log-conversation.png)
+
+![The Agent actions tab: an incident opened on its steps, showing the prompt, each command, the reason Claude gave, whether it ran and who allowed it](images/audit-agent-actions.png)
 
 *Sample data from Acme Corp, a fictional company.*
 
@@ -408,6 +414,7 @@ Below it:
 - **What did the work produce?**, over the last quarter: the share of sessions that produced a file, measured. A session counts when Claude saved, sent or published a file; in Claude Chat when a reply made an artifact or a file; in ChatGPT when a reply listed a file. Edits to existing files do not count, and a session that could not be read is left out rather than counted as producing nothing. It also breaks the rate down by kind of work. When human time is switched on, it sets the measured time with AI beside Claude's estimate of the time by hand, and the panel is tagged as including an estimate (see Human time and AI time below).
 - **Which products are people using?**, tagged partly AI-judged, over the last 30 days. For Claude Chat, Claude Cowork, each Claude in Office and Google app, and ChatGPT, it shows people and sessions (measured), the share of tasks in the top two tiers (AI-judged) and the share of sessions that produced something (measured). A share shows once a product has five graded prompts or five sessions; until then it reads "Not judged" or "Not measured". Every Office and Google app is listed from the start. An administrator can hide them with **Show Claude in Office and Google** under **Admin → Work Pulse**. Spend for each product is on FinOps, not here.
 - **New ways of working**: candidates waiting for review, oldest first, with Confirm and Dismiss, and a link to every confirmed one. Administrators see every candidate; everyone else sees their own.
+- **Did the AI's answers work first time?**, AI-judged, over the last 30 days, for Claude Cowork and ChatGPT, following the All, Claude and ChatGPT switch: the share of answers that worked first time, needed correcting, came back as a question or were given up on, judged from what the person asked next, and why the others didn't work. In the All view each product's own figures show under the total. It needs the opening of each reply, which Anthropic's and OpenAI's Compliance API syncs store. Percentages show once there are 20 judged answers. Each person's page shows their own figures and the answers that didn't work, with what went wrong. An administrator can switch it off with **Did the AI's answers work first time?** under **Admin → Work Pulse**.
 - **Monthly briefing**, tagged AI summary (see Briefings below).
 
 **Pulse settings** opens **Admin → Work Pulse**.
@@ -464,6 +471,21 @@ When the classifier judges a piece of work to be new to the organisation, it rai
 
 So What answers a leader's question with a recommendation, the figures behind it and two buttons. It reads the last 30 days of Claude Cowork, Claude in Office and Google, Claude Chat and ChatGPT, leaving out any product an administrator has hidden. It names nobody, but because it is built from each person's figures and recommends decisions about headcount, only administrators and managers can open it, and every read is recorded in the access audit log.
 
+When an administrator has set targets under **Admin → System**, the page opens with the team, or the organisation for an administrator, against each target: on track or behind. The targets are:
+
+- **Department depth floor**, for everyday work;
+- **Multi-step work target**: the smallest share of a team's Claude Code and Codex sessions that should be multi-step work, on the Developer Pulse pages;
+- **Used only once limit**: the largest share of a team's AI users who should have used it only once in the last 30 days;
+- **Worked first time target**: the smallest share of the AI's answers that should work first time.
+
+The last three show nothing until an administrator sets them. Team Coaching shows the same targets for the team it is about.
+
+**Print a board pack**, at the top of the page, opens one printable summary of Work Pulse and Developer Pulse: the organisation, or the manager's department, against its targets, how often the AI's answers worked first time, the pull requests AI helped write, the recommendations, and each team's targets with whether its coaching actions moved the figure they aimed at. It names no person.
+
+![The board pack: the period, the organisation against its targets, and how often the AI's answers worked first time](images/board-pack.png)
+
+*Sample data from Acme Corp, a fictional company.*
+
 **Asking a question.** Choose a team and the question: **They want to hire**, with the number of people asked for, or **Someone has left**. The answer compares two groups in that team over the last 30 days:
 
 - people who do mostly meaningful work: at least 10 graded prompts, more than half of them in the top two tiers;
@@ -493,7 +515,7 @@ Team Coaching gives one team a coaching plan, written in code from the team's fi
 
 The plan has these panels:
 
-- **Where the team is**, AI-judged. How many pieces of work, from how many people, and the share that was meaningful or frontier against the organisation and the department floor. How many people use it regularly, who uses it a lot but still gets single answers, and who started in the last six weeks.
+- **Where the team is**, AI-judged. How many pieces of work, from how many people, and the share that was meaningful or frontier against the organisation and the department floor. How many people use it regularly, who uses it a lot but still gets single answers, and who started in the last six weeks. Below it, **Against your targets** marks each target an administrator set under **Admin → System** (depth, the share who used it only once, and the share of the AI's answers that worked first time) on track or behind for the team.
 - **What to work on**, AI-judged: the kinds of work the team handed over, commonest first; work several people repeat with no shared skill behind it; kinds of work only one person does; and new ways of working that came up. How a session ran, through a skill or a connector, is not counted as a kind of work.
 - **Who to learn from**, AI-judged: up to three people with at least 10 pieces of work, more than half of it meaningful or frontier.
 - **What it freed**, an AI estimate, when human time is on: Claude's estimate of the time by hand against measured active time, for Claude Cowork, Claude in Office/Google and ChatGPT. Claude Chat sessions carry no estimate.
@@ -591,6 +613,7 @@ Until Claude Code's metrics arrive, each reads "Awaiting metrics".
 - Leverage: Claude Code spend and prompts by the skill or subagent active at the time.
 - Efficiency: lines per engaged hour and tokens per accepted edit, from Claude Code only. Cost per commit and per pull request are on Value.
 - Spend concentration: the share of spend held by the top 1, 5 and 10 spenders.
+- Did the AI's answers work first time?, AI-judged, for Claude Code and Codex, following the switch: as on the Work Pulse Overview, from the reply openings that Claude Code's telemetry and the Compliance API syncs store. My Developer Pulse shows each developer's own figures and the answers that didn't work.
 - High-friction sessions: sessions in the last 7 days where over a quarter of tool actions failed, as a coaching signal.
 
 A model with no price set is named in a notice, which points to **Admin → Developer Pulse → Rates**; its tokens are counted but left out of spend.
@@ -631,7 +654,7 @@ A Members table lists each person with their spend over 30 days, automation, ses
 
 ### Developer Pulse So What
 
-Developer Pulse So What is for administrators and managers. It shows the gap between the people who get the most from AI and everyone else doing the same work, and what closing it is worth. It is built from figures Command Centre already holds. No model writes it.
+Developer Pulse So What is for administrators and managers. It shows the gap between the people who get the most from AI and everyone else doing the same work, and what closing it is worth. It is built from figures Command Centre already holds. No model writes it. When targets are set under **Admin → System**, it opens with the team, or engineering as a whole, against each one, as on Work Pulse, and Developer Pulse Team Coaching marks the same targets for the team.
 
 **The two groups.** Within a team, over the last 30 days, a person with fewer than two sessions has hardly used it and is in neither group. Anyone else is in the first group if more than half their sessions reached the top two tiers ("multi-step work"), and in the second if not. Output is commits per person from GitHub, counting commits made with Claude Code, with Codex and with no AI tool. Commits are measured; which group a person is in comes from the AI-judged tiers, and the chart says so. The chart shows a dot per person and never a name.
 
@@ -687,7 +710,7 @@ Pages show tiers by the names set under **Admin → Developer Pulse → Tiers**:
 
 The GitHub overlay, connected with a read-only GitHub token, adds daily commit and merged pull request counts for repositories an administrator selects. It attributes commits to people by matching commit author emails to Command Centre users, with an administrator's identity map for exceptions. A GitHub commit counts as made with Claude Code or Codex when its author email belongs to a Command Centre person and that person's Claude Code or Codex activity recorded a commit within 15 minutes of it. Anything else counts as no AI tool recorded.
 
-On the Overview, Shipping alignment draws 30 days of GitHub commits beside the commits Claude Code and Codex recorded. In the All view GitHub's commits are stacked by tool; on the Claude and Codex views each tool is compared with its own matched commits. A card per repository gives commits in the last 7 days against the week before, and commits and merged pull requests over 30 days. Each person's and department's repository count covers the last 30 days and follows the same matching, because Codex does not report which repository it worked in. The overlay never reads commit messages and stores daily counts only, never commit identifiers.
+On the Overview, Shipping alignment draws 30 days of GitHub commits beside the commits Claude Code and Codex recorded. In the All view GitHub's commits are stacked by tool; on the Claude and Codex views each tool is compared with its own matched commits. A card per repository gives commits in the last 7 days against the week before, and commits and merged pull requests over 30 days. Each person's and department's repository count covers the last 30 days and follows the same matching, because Codex does not report which repository it worked in. Below it, **Pull requests AI helped write** (named for Claude or Codex when the switch picks one) gives the share of merged pull requests in tracked repositories over 30 days that Claude or Codex helped with, against those with no AI recorded: how many were merged, the share closed without merging, the typical time from opening to merging, and the share by team (the author's department). A pull request counts for Claude when its description or a commit message carries Claude Code's attribution, or one of its commits matches a commit Claude Code recorded; for Codex when a commit carries a "Co-authored-by: Codex" trailer (which third-party reports say recent Codex versions add; OpenAI's documentation does not describe it) or matches a commit Codex recorded. Attribution can be switched off, so the figure is a minimum. Commit messages and pull request descriptions are read only to spot that attribution and are never stored; the overlay stores daily counts, and for each pull request only its opening, closing and merge times, who helped and its author's department, never commit identifiers, titles or authors.
 
 ### Developer Pulse alerts
 
@@ -826,6 +849,7 @@ The folded sections are:
 - **Claude in Office and Google (estimate):** app users, model calls, tokens and estimated spend for Excel, Word, PowerPoint, Outlook, Google Sheets, Docs and Slides, not included in the totals.
 - **This month in cost and spend concentration:** a plain-language summary of the month, built in code from the figures with no model involved, and the share of spend in the top cost centres, split by product.
 - **Top spenders.**
+- **Anthropic's reported cost** (with an Analytics API key): what Anthropic says the month cost, by product and by person, including Claude Chat. It is not included in the totals above it.
 - **Seats and licences** (current month): unused Claude seats with an estimated monthly cost, and the ChatGPT licence on its own line, where seat counts and prices are recorded.
 
 With only OpenAI connected, the page shows no Claude figures.
@@ -885,17 +909,18 @@ A message raises at most one alert for each intent category, however often it is
 
 Alerts from detection, Developer Pulse, at-risk use cases and system health appear on one Alerts page. A status switch (All, Open, Acknowledged, Resolved and Dismissed, each with its count) and a category (Security, Compliance & Risk; Cost & Efficiency; Adoption & Use Cases) filter the list. Each alert shows its severity, a plain explanation, the person, the time, its type in words, such as Sensitive data or Risky request, and its category, with its evidence under **Detail** and a link to the prompt in the Audit Log where there is one. Administrators, managers and viewers can read alerts. Only administrators see the buttons to acknowledge, resolve or dismiss them, one at a time or all at once, and to clear closed ones. A prompt quoted in an alert's evidence is shown only to someone who may read that person's prompts in the Audit Log; for anyone else the quote is removed, and an intent alert's reasoning is withheld.
 
-- **High-priority alerts to Slack.** Switched off until an administrator turns it on and saves a webhook under **Admin → Risk Scoring**. An hourly job then sends every high or critical alert, from any source, to a Slack channel you choose, carrying the title, explanation, type, severity and time; the evidence stored with the alert is removed before sending. Alerts refer to a person by display name, or by email where no name is set, never by an internal user ID, both in Slack and on the Alerts page. For an intent alert the explanation is Claude's assessment of the prompt and can quote it.
+- **High-priority alerts to Slack and Microsoft Teams.** Switched off until an administrator turns it on and saves a webhook under **Admin → Risk Scoring**. An hourly job then sends every high or critical alert, from any source, to a Slack or Teams channel you choose, or both, carrying the title, explanation, category, severity and time (and, in Slack, the alert type); the evidence stored with the alert is removed before sending. Alerts refer to a person by display name, or by email where no name is set, never by an internal user ID, both in Slack and on the Alerts page. For an intent alert the explanation is Claude's assessment of the prompt and can quote it.
 - **Anomaly detection.** Once a day, while a Claude API key is set and at least one of its alert types is on under **Admin → Risk Scoring**, a Claude model reviews recent activity for unusual patterns. It reads activity metadata, flag reasons and per-person counts, including Codex turns and tokens and ChatGPT replies, but no prompt text. It takes your acceptable use policy into account where one is set.
 - **Telemetry-silence alerts.** When system-health alerting is on, Command Centre raises a high-severity alert if a connected source sends nothing for a set number of working hours (three by default, Monday to Friday within a working day and time zone you configure). The sources watched are Claude Cowork, Claude Code, Claude Code metrics, ChatGPT and Codex, each on its own, and a source that has never sent anything is never raised; ChatGPT and Codex are not watched while the OpenAI sync is paused. This catches a client configuration change, collector fault or sync failure that stops activity arriving. A rejected OpenAI Admin API key raises its own alert, as a rejected Anthropic key does.
 
 ### The Audit Log
 
-The Audit Log is where people's prompt text is browsed. It opens with a short note of what Command Centre stores from each product, and that replies from Claude, ChatGPT and Codex are never stored. It lists each captured message with:
+The Audit Log is where people's prompt text is browsed. It opens with a short note of what Command Centre stores from each product. It lists each captured message with:
 
 - its product: Claude Chat, Claude Cowork, the Claude in Office/Google app such as Excel or Google Sheets, Claude Code, ChatGPT Chat, ChatGPT Work or Codex;
 - its source: OpenTelemetry, Anthropic Compliance API or OpenAI Compliance API;
 - the person's department, a preview and its flag severity;
+- the first 50 words of the AI's reply, for Claude Code, Claude Cowork, ChatGPT and Codex, where the platform sends the text, with the reply's length and whether it contains code;
 - a conversation thread view, and the reason for any dismissed match.
 
 It can be searched, and filtered by product, source, person, department and date, and to flagged prompts only. The product filter takes Claude Chat, Cowork alone, all of Claude in Office or one Office app, all of Claude in Google or one Google app, Claude Code, ChatGPT Chat, ChatGPT Work or Codex. A prompt removed under the retention policy reads "Content removed under the retention policy".
@@ -903,6 +928,15 @@ It can be searched, and filtered by product, source, person, department and date
 Opening a prompt shows the flag reason, the session's cost, tokens, tool calls, duration and model, and where the money went: the prompt's own share and the split by model. For ChatGPT and Codex, each reply or turn counts towards the prompt before it; a ChatGPT figure is an estimate, because OpenAI reports cost per hour and each hour's cost is shared across the replies in it, so the cost reads "Estimated cost". A conversation that used one model reads as one line, such as "This conversation: $0.15, all on gpt-6.1-sol".
 
 The Audit Log is restricted to administrators, who see everyone, and managers, who see their own department (and no prompt text until a department is set for them). Reads of prompt text, here and on the few other pages that show prompts or short quotes from them, are recorded in an access audit log whose database triggers reject updates and deletes. Administrators review that log on its own page.
+
+**Agent actions.** When something goes wrong, this tab answers which AI agent did it, for whom, on which machine and why. It is off until an administrator turns on **Record what AI agents do** under **Admin → Ingestion**, and covers only what happens after that. Search by time, and if you like by person, machine or server, words in the command, or tool, or show only actions that failed or did not run. Each session opens to its steps in order, under the prompt that led to them:
+
+- the command, file or web address the agent acted on, or the connector it called;
+- the reason Claude gave for the step, where it sent one;
+- whether it ran, failed, was not run or has sent no result yet, and whether a person or a rule decided;
+- the helper agent that did it, when it was not the main one.
+
+It covers Claude Code, Claude Cowork and Codex. Commands are kept as they were run, up to 4,000 characters, with the passwords, keys and personal data Command Centre recognises hidden; no tool recognises them all, so treat these records like prompts. Command output, and what file tools and connectors read or write, are never saved; text typed into a command itself is part of the command. Claude Code sends the commands only with `OTEL_LOG_TOOL_DETAILS=1`, and the machine only with `OTEL_RESOURCE_INCLUDE_HOST=1` ([Connect Claude](connect-claude.md#optional-and-privacy-relevant-settings)); Codex's log does not say which machine it ran on. Administrators see everyone and managers their own department, and every search is recorded in the access audit log.
 
 ### Retention and data-subject rights
 
@@ -912,6 +946,7 @@ Each surface has its own retention window under one organisation-wide mode that 
 - Claude Cowork and Claude Code prompts and activity messages;
 - Claude Chat prompts and reply metadata;
 - ChatGPT and Codex prompts with their reply records, conversation times, Codex turns, tool calls and hourly costs;
+- agent actions, where they were recorded;
 - telemetry events, Compliance activity, usage snapshots and alerts.
 
 An administrator can also erase the person. That deletes their monitoring record and the records keyed to it, including the OpenAI account identifier stored for them. Their sign-in account is removed separately, in user administration.
@@ -920,7 +955,7 @@ An administrator can also erase the person. That deletes their monitoring record
 
 **Reports.** Administrators, managers and viewers can generate reports for any period from a choice of sections. Compliance sections cover GDPR, LGPD, the EU AI Act, ISO/IEC 27001, ISO/IEC 42001 and open compliance gaps, combining evidence from live data with declarations administrators complete. Analytics sections cover Work Pulse, Developer Pulse, the Board, use cases, human time against AI time and, for administrators and managers only, chargeback and Spend Review, each with the Claude in Office/Google spend estimate on its own line. The compliance and analytics sections are built in code from live data and passed to Claude with an instruction to include them exactly as provided, without restating or recalculating any figure; Claude writes the remaining sections, such as the executive summary, usage, alerts and recommendations. The reports evidence alignment with these frameworks and do not certify compliance. Every section reports each connected product on its own line. The data sources table lists each source, and usage and adoption are reported per product from Command Centre's own counts. The audit sections give each product its own figures, Developer Pulse shows Claude Code and Codex in separate tables, the Board names each tool's product, and alerts name the product they came from. The human time section counts ChatGPT conversations and Codex sessions while they are shown, with Claude Cowork's and ChatGPT's parts on their own lines, and the Spend Review section carries the Claude and OpenAI efficiency boards, with the top tier named as in the rubric. A missing value reads in words, such as "not measured" or "not priced", never as a dash.
 
-**Weekly Digest.** Every Monday Command Centre can send a digest of the last completed week by email and Slack, built from stored weekly figures with no model involved, including use cases needing attention and coaching counts by department. Its coding figures cover Claude Code and Codex, with spend split between them. Its "By hand vs with Claude" line is an estimate and counts ChatGPT conversations and Codex sessions while they are shown. Engaged hours that were not measured read "not measured", and spend with no price reads "not priced".
+**Weekly Digest.** Every Monday Command Centre can send a digest of the last completed week by email, Slack and Microsoft Teams, built from stored weekly figures with no model involved, including use cases needing attention and coaching counts by department. Its coding figures cover Claude Code and Codex, with spend split between them. Its "By hand vs with Claude" line is an estimate and counts ChatGPT conversations and Codex sessions while they are shown. Engaged hours that were not measured read "not measured", and spend with no price reads "not priced".
 
 **Weekly Highlights.** Switched off until an administrator turns it on from its card under **Admin → System**. An administrator can then generate a draft "what the week produced" post from the last completed week's top-tier work (Frontier, unless renamed), with personal data and identifying paths removed. Claude writes the descriptive sentences, each checked against a real work item; figures are inserted from measured data. Weekly Highlights names Claude Code on its code-output line, which only Claude Code reports. The administrator edits the draft, then copies it or sends it to Slack. The post is never scheduled or sent unreviewed, and names people only if the organisation allows it.
 
@@ -963,9 +998,9 @@ Administrators reach these from **Admin** in the sidebar, listed here in the men
 |---|---|---|
 | **Overview** | Shows the health of the installation at a glance: people, database size, open alerts, events in the last 24 hours, archive status and compliance progress, so administrators can spot problems early. | |
 | **User Insights** | Lists everyone whose Claude, ChatGPT or Codex activity has been seen, with each person's main product and how active they are, and lets administrators deactivate people who should no longer be monitored. | [How accounts come to exist](security-and-data-protection.md#how-accounts-come-to-exist) |
-| **Ingestion** | Connects each product and confirms its activity is arriving: the Claude collector's address, bearer token and settings to copy for Claude Code, Claude Cowork and Claude in Office/Google, and the sync status for ChatGPT and Codex. Recent users shows the product each person was first seen in, identity conflicts catch one Claude installation or one OpenAI account arriving under two emails, and people can be excluded from monitoring here, in every product. | [Connect Claude](connect-claude.md) · [Troubleshooting](troubleshooting.md#connecting-claude) |
+| **Ingestion** | Connects each product and confirms its activity is arriving: the Claude collector's address, bearer token and settings to copy for Claude Code, Claude Cowork and Claude in Office/Google, and the sync status for ChatGPT and Codex. Recent users shows the product each person was first seen in, identity conflicts catch one Claude installation or one OpenAI account arriving under two emails, and people can be excluded from monitoring here, in every product. **Record what AI agents do** turns on the Audit Log's Agent actions tab. | [Connect Claude](connect-claude.md) · [Troubleshooting](troubleshooting.md#connecting-claude) |
 | **Access & Keys** | Holds the Claude API key and the keys that connect Claude Chat, ChatGPT and Codex, with a switch to show or hide ChatGPT and Codex on the pages while collection carries on. It controls who can sign in: accounts, roles, departments, single sign-on, two-factor authentication and active sessions, so each person sees only what their role allows. With single sign-on through Microsoft Entra ID, department sync keeps everyone's department in step with the directory, at sign-in and in a daily lookup, after an administrator has previewed and applied it. It also holds the email (SMTP) settings the Weekly Digest uses. | [Roles](security-and-data-protection.md#roles) · [Sign-in methods](security-and-data-protection.md#sign-in-methods) |
-| **Risk Scoring** | Tunes how alerts are raised: anomaly detection sensitivity and thresholds, which alert types are on, Claude Code alerts for a daily spend limit, unapproved models and sensitive repositories, a separate daily spend limit for Codex, file-name patterns for files uploaded to Claude Cowork or attached in ChatGPT, and the Slack channel that receives high-priority alerts. | [Alerts](#alerts) |
+| **Risk Scoring** | Tunes how alerts are raised: anomaly detection sensitivity and thresholds, which alert types are on, Claude Code alerts for a daily spend limit, unapproved models and sensitive repositories, a separate daily spend limit for Codex, file-name patterns for files uploaded to Claude Cowork or attached in ChatGPT, and the Slack and Teams channels that receive high-priority alerts. | [Alerts](#alerts) |
 | **Claude Sub Agents** | Shows every subagent people ran in Claude Code and Claude Cowork in the last 30 days, built-in or custom, who ran each one and what it cost, with new custom subagents marked. Hidden when only ChatGPT and Codex are connected. | |
 | **Intent Detection** | Controls which kinds of risky intent are flagged in prompts: twelve built-in categories that can be switched on or off, and your own categories written as plain phrases. | [Personal data, secrets and intent](#personal-data-secrets-and-intent) |
 | **Work Pulse** | Configures how everyday work in Claude and ChatGPT is graded: the AI models, the tiers and their names (which every Pulse page uses), whether ChatGPT prompts are graded, and optional features, with drill-downs by person and department, classifier health, and a monthly audit an administrator can run against the AI's grades. Managers can open this page. | [Work Pulse](#work-pulse) · [Measured and AI-judged](ai-data-flow.md#measured-and-ai-judged) |
@@ -977,12 +1012,12 @@ Administrators reach these from **Admin** in the sidebar, listed here in the men
 | **Access Audit** | Keeps an unalterable record of who read what and when, including prompt text, exports and reports, as evidence for security reviews and audits. | [Audit logging](security-and-data-protection.md#audit-logging) |
 | **Files** | Lists the files people attached in Claude Cowork, Claude Chat and ChatGPT across the organisation, with the product each came from, a product filter and a breakdown by kind of document. | |
 | **Data** | Sets how long each kind of data is kept, exports the audit trail as CSV for any date range and product, and archives data to your own storage before it is removed. | [Retention and deletion](security-and-data-protection.md#retention-and-deletion) |
-| **System** | Sets the organisation name, the ingest interval, licensed seats and seat prices, the department adoption target (50% unless changed) and depth floor (33% unless changed), the acceptable use policy and the Core AI model. It switches on FinOps, Weekly Digest and Weekly Highlights, issues read-only Metrics Connector tokens for BI tools, and shows whether every scheduled job and the database are healthy. The Claude seat price also prices So What's estimate for people who hardly use their seat. | [Reporting and outputs](#reporting-and-outputs) |
+| **System** | Sets the organisation name, the ingest interval, licensed seats and seat prices, the department adoption target (50% unless changed) and depth floor (33% unless changed), the targets for multi-step work, people who used AI only once and answers that worked first time (none unless set), the acceptable use policy and the Core AI model. It switches on FinOps, Weekly Digest and Weekly Highlights, issues read-only Metrics Connector tokens for BI tools, and shows whether every scheduled job and the database are healthy. The Claude seat price also prices So What's estimate for people who hardly use their seat. | [Reporting and outputs](#reporting-and-outputs) |
 
 ## What Command Centre does not do
 
 - **Command Centre does not sit between people and Claude, ChatGPT or Codex.** Activity arrives after a prompt has reached the model, so Command Centre can flag, alert and restrict access to what it stores, but cannot block, alter or delay a prompt.
-- **Command Centre does not store the AI's replies.** For Claude Code, Claude Cowork and Claude in Office/Google, Command Centre stores people's prompts (up to 4,000 characters each) and metadata about Claude's activity: model, tokens, cost, and tool names and outcomes. For Claude Cowork and Claude in Office, it also keeps the file name of an output or document Claude wrote or changed. Claude in Google sends no file name. Command Centre never stores the text of Claude's answers or the contents of files. For Claude Chat it stores prompts and, for replies, only the model, the counts of artifacts and generated files, and their titles and file names. For ChatGPT and Codex it stores prompts up to the same 4,000 characters; for ChatGPT replies it keeps only the model, the time, and how many files are listed on them and their names, and it never stores the commands Codex runs. File names and titles are names only, never a folder, with personal data masked; administrators and managers see them for everyone, and each person for their own work.
+- **Command Centre stores at most the first 50 words of each reply.** It keeps those words, with its word count, whether it contains code and the model, where the platform sends the text: Claude Code (from telemetry, or the Compliance API), Claude Cowork (from the Compliance API), ChatGPT and Codex (from OpenAI's Compliance API). For Claude Code, Claude Cowork and Claude in Office/Google, Command Centre stores people's prompts (up to 4,000 characters each) and metadata about Claude's activity: model, tokens, cost, and tool names and outcomes. For Claude Cowork and Claude in Office, it also keeps the file name of an output or document Claude wrote or changed. Claude in Google sends no file name. Beyond those openings, Command Centre never stores the text of Claude's answers or the contents of files. For Claude Chat it stores prompts and, for replies, only the model, the counts of artifacts and generated files, and their titles and file names. For ChatGPT and Codex it stores prompts up to the same 4,000 characters; for ChatGPT replies it keeps the model, the time, the opening described above, and how many files are listed on them and their names, and it stores the commands Codex runs only while Agent actions is on. File names and titles are names only, never a folder, with personal data masked; administrators and managers see them for everyone, and each person for their own work.
 
 Several features send prompt text from every connected product, Claude and OpenAI alike, to Anthropic's Claude API using your Claude API key, among them the classifiers, use case judging and suggestions, skill drafting, session descriptions, human-time estimates, personal-data confirmation and intent assessment. The [AI Data Flow and Sub-processors](ai-data-flow.md) document lists each feature and what it sends.
 

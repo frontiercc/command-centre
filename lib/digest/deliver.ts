@@ -17,12 +17,19 @@ import { createTransport, isSmtpConfigured } from '@/lib/email/smtp';
 import type { DigestData } from '@/lib/digest/build';
 import { renderDigestHtml, renderDigestSlack } from '@/lib/digest/render';
 import { postToSlackWebhook } from '@/lib/slack/webhook';
+import { renderDigestTeams } from '@/lib/teams/cards';
+import { postToTeamsWebhook } from '@/lib/teams/webhook';
 
 const DAY = 86400;
+
+export type DigestChannel = 'email' | 'slack' | 'teams';
+/** Longer than an alert's: a slow answer to a digest that did arrive would have it sent twice. */
+const DIGEST_TIMEOUT_MS = 20_000;
 
 export interface DeliveryResult {
   email: 'sent' | 'skipped' | 'failed';
   slack: 'sent' | 'skipped' | 'failed';
+  teams: 'sent' | 'skipped' | 'failed';
   errors: string[];
 }
 
@@ -76,7 +83,7 @@ async function deliverSlack(data: DigestData, hubUrl: string, errors: string[]):
 
   try {
     const payload = renderDigestSlack(data, hubUrl);
-    const result = await postToSlackWebhook(webhookUrl, payload);
+    const result = await postToSlackWebhook(webhookUrl, payload, { timeoutMs: DIGEST_TIMEOUT_MS });
     if (!result.ok) {
       errors.push(`slack: ${result.error}`);
       return 'failed';
@@ -88,18 +95,36 @@ async function deliverSlack(data: DigestData, hubUrl: string, errors: string[]):
   }
 }
 
+async function deliverTeams(data: DigestData, hubUrl: string, errors: string[]): Promise<'sent' | 'skipped' | 'failed'> {
+  const webhookUrl = (await getConfigValue('digestTeamsWebhookUrl')) || '';
+  if (!webhookUrl) return 'skipped';
+  try {
+    const result = await postToTeamsWebhook(webhookUrl, renderDigestTeams(data, hubUrl), { timeoutMs: DIGEST_TIMEOUT_MS });
+    if (!result.ok) {
+      errors.push(`teams: ${result.error}`);
+      return 'failed';
+    }
+    return 'sent';
+  } catch (err) {
+    errors.push(`teams: ${err instanceof Error ? err.message : String(err)}`);
+    return 'failed';
+  }
+}
+
 /**
- * Deliver a rendered digest over email and/or Slack. Each channel is
+ * Deliver a rendered digest over email, Slack and/or Microsoft Teams. Each channel is
  * attempted independently and never throws — failures are captured in
- * `errors` and reflected in the per-channel status.
+ * `errors` and reflected in the per-channel status. `already` names channels
+ * that have this week's digest and are left alone.
  */
-export async function sendDigest(data: DigestData, hubUrl: string): Promise<DeliveryResult> {
+export async function sendDigest(data: DigestData, hubUrl: string, already: readonly DigestChannel[] = []): Promise<DeliveryResult> {
   const errors: string[] = [];
 
-  const [email, slack] = await Promise.all([
-    deliverEmail(data, hubUrl, errors),
-    deliverSlack(data, hubUrl, errors),
+  const [email, slack, teams] = await Promise.all([
+    already.includes('email') ? 'skipped' as const : deliverEmail(data, hubUrl, errors),
+    already.includes('slack') ? 'skipped' as const : deliverSlack(data, hubUrl, errors),
+    already.includes('teams') ? 'skipped' as const : deliverTeams(data, hubUrl, errors),
   ]);
 
-  return { email, slack, errors };
+  return { email, slack, teams, errors };
 }

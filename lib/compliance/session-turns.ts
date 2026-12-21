@@ -13,7 +13,9 @@
  *
  *  1. A helper agent's instructions. Claude writes them as the `prompt` of its
  *     own Agent (or Task) tool call, and the helper's transcript then carries
- *     them as a user message. Any user text equal to such a prompt is dropped.
+ *     them as a user message. Any user text after that call and equal to its
+ *     prompt is dropped; before it, it is the person's own request, which
+ *     Claude passed on word for word.
  *  2. Text that Claude's apps add, recognised by how it starts
  *     (BEHIND_THE_SCENES below): CLAUDE.md contents, slash-command wrappers,
  *     skill instructions, conversation summaries, status checks and so on.
@@ -21,23 +23,23 @@
  * Rule 2 is a list kept by hand: a new kind of added text in a later Claude
  * release passes as a prompt until it is added here. That is why the sync uses
  * these prompts only where OTel never saw the session (lib/compliance/session-sync.ts):
- * where OTel saw it, OTel's own prompt events, which Claude Code sends only when
- * a person submits a prompt, decide what counts.
+ * where OTel saw it, OTel's own prompt events decide what counts, less the notes
+ * Claude Code writes to itself (lib/otel/claude-notes.ts).
  */
+import { CLAUDE_NOTES } from '@/lib/otel/claude-notes';
 import type { ComplianceSessionMessage, SessionTextBlock, SessionToolResultBlock, SessionToolUseBlock } from './client';
 
 /** Openings of text that Claude Code or Cowork send in a user turn without the person typing it. */
 export const BEHIND_THE_SCENES: readonly RegExp[] = [
+  ...CLAUDE_NOTES, // notes about finished helpers and background work, left out of telemetry too
   /^The following is the user's CLAUDE\.md/,
   /^<command-name>/, /^<command-message>/, /^<command-args>/, /^<local-command/,
   /^<bash-input>/, /^<bash-stdout>/, /^<bash-stderr>/,
   /^Describe your most recent action/,
   /^<transcript>/, /^<session>/, /^<conversation>/,
   /^\[SUGGESTION MODE:/,
-  /^<task-notification>/,
   /^Caveat: The messages below/,
   /^\[Request interrupted/,
-  /^\[SYSTEM NOTIFICATION - NOT USER INPUT\]/,
   /^The user stepped away and is coming back/,
   /^Tool loaded\.$/,
   /^quota$/,
@@ -47,7 +49,7 @@ export const BEHIND_THE_SCENES: readonly RegExp[] = [
   /^Base directory for this skill:/,
   /^Current state: \w+ \(for /,
   /^Web page content:/,
-  /^\[Image[:#\s]/,
+  /^\[Image: /, // Claude's note on an image's size; "[Image #1]" is one the person pasted
   /^The user declined to install the Claude in Chrome extension/,
   /^Continue from where you left off\.$/,
   /^This session is being continued from a previous conversation/,
@@ -58,6 +60,9 @@ export const REPLY_WORDS = 50;
 
 /** Tool names whose `prompt` argument is a helper agent's instructions. */
 const HELPER_TOOLS = new Set(['Agent', 'Task']);
+
+/** A helper agent's instructions, and where in the transcript Claude sent them. */
+export interface HelperPrompt { prompt: string; partial: boolean; at: number; once?: boolean; used?: boolean }
 
 export interface ReplySummary {
   /** The reply's first REPLY_WORDS words. */
@@ -81,6 +86,8 @@ export interface SessionTurn {
   occurredAt: number;
   text: string;
   reply: ReplySummary | null;
+  /** When that reply was given, epoch seconds. */
+  replyAt: number | null;
   tools: SessionToolUse[];
 }
 
@@ -126,21 +133,21 @@ export function helperPromptOf(block: SessionToolUseBlock): { prompt: string; pa
 }
 
 /** Every helper agent's instructions in the session. */
-export function helperPrompts(messages: ComplianceSessionMessage[]): Array<{ prompt: string; partial: boolean }> {
-  const out: Array<{ prompt: string; partial: boolean }> = [];
-  for (const msg of messages) {
+export function helperPrompts(messages: ComplianceSessionMessage[]): HelperPrompt[] {
+  const out: HelperPrompt[] = [];
+  for (const [at, msg] of messages.entries()) {
     for (const block of msg.content || []) {
       if (block.type !== 'tool_use') continue;
       const h = helperPromptOf(block as SessionToolUseBlock);
-      if (h) out.push(h);
+      if (h) out.push({ ...h, at });
     }
   }
   return out;
 }
 
-function isHelperText(text: string, helpers: Array<{ prompt: string; partial: boolean }>): boolean {
+function isHelperText(text: string, helpers: Array<{ prompt: string; partial: boolean; once?: boolean; used?: boolean }>): boolean {
   for (const h of helpers) {
-    if (h.prompt === text) return true;
+    if (h.prompt === text && !h.used) { h.used = h.once; return true; }
     // A cut-off input gives only the start of the instructions.
     if (h.partial && h.prompt.length >= 40 && text.startsWith(h.prompt)) return true;
   }
@@ -174,14 +181,38 @@ export function connectorOf(toolName: string): { server: string; tool: string } 
 }
 
 /**
+ * How many of a block's prompts are the conversation so far, sent again.
+ *
+ * Claude Code's export sometimes repeats the whole conversation with a call:
+ * every message in the repeat has the same time, and it starts from the top,
+ * with a context message before the first prompt (measured on a real
+ * organisation: 62 of 123 prompts were such repeats, all in Claude Code). A
+ * person typing the same words again arrives as the new message alone. So a
+ * block is a repeat only when it starts with context and its prompts line up
+ * with the conversation: from its first prompt, or from a later one through to
+ * the latest (after Claude shortened a long conversation).
+ */
+function repeatedPrompts(startsFromTop: boolean, block: string[], sofar: string[]): { from: number; count: number } {
+  if (!startsFromTop || block.length === 0) return { from: 0, count: 0 };
+  for (let from = 0; from < sofar.length; from++) {
+    let n = 0;
+    while (n < block.length && from + n < sofar.length && block[n] === sofar[from + n]) n++;
+    if (n > 0 && (from === 0 || from + n === sofar.length)) return { from, count: n };
+  }
+  return { from: 0, count: 0 };
+}
+
+/**
  * The session's turns, in transcript order: each typed prompt with the last
  * text Claude wrote before the next typed prompt (its final reply) and the
  * tools Claude called in between. Messages before the first typed prompt
- * belong to no turn. Repeated identical prompts in one session (the same text
- * sent again by the app) keep only the first.
+ * belong to no turn. A conversation the export sends again is read once
+ * (repeatedPrompts); the same words typed twice are two turns.
  */
 export function buildTurns(messages: ComplianceSessionMessage[]): SessionTurn[] {
   const helpers = helperPrompts(messages);
+  // The person's own words passed on to a helper: the helper's copy is dropped, and theirs counts if they type it again.
+  for (const h of helpers) h.once = messages.slice(0, h.at).some(m => typedPromptText(m, []) === h.prompt);
   const results = new Map<string, boolean>();
   for (const msg of messages) {
     for (const block of msg.content || []) {
@@ -191,39 +222,62 @@ export function buildTurns(messages: ComplianceSessionMessage[]): SessionTurn[] 
     }
   }
 
-  const turns: SessionTurn[] = [];
-  const seen = new Set<string>();
-  let current: (SessionTurn & { replyText: string; replyModel: string | null }) | null = null;
-  const close = () => {
-    if (!current) return;
-    const { replyText, replyModel, ...turn } = current;
-    turns.push({ ...turn, reply: replyText ? summariseReply(replyText, replyModel) : null });
-    current = null;
-  };
+  type Open = SessionTurn & { replyText: string; replyModel: string | null };
+  const turns: Open[] = [];
+  const toolIds = new Set<string>();
+  // Messages with the same time came from one call.
+  for (let start = 0; start < messages.length;) {
+    let end = start + 1;
+    while (end < messages.length && messages[end].created_at === messages[start].created_at) end++;
+    const call = messages.slice(start, end);
+    const texts = call.map((m, i) => typedPromptText(m, helpers.filter(h => h.at < start + i)));
+    start = end;
 
-  for (const msg of messages) {
-    if (msg.role === 'user') {
-      const text = typedPromptText(msg, helpers);
-      if (!text || seen.has(text)) continue;
-      seen.add(text);
-      close();
-      const occurredAt = Math.floor(Date.parse(msg.created_at) / 1000);
-      if (!Number.isFinite(occurredAt)) continue;
-      current = { messageId: msg.id, occurredAt, text, reply: null, tools: [], replyText: '', replyModel: null };
-      continue;
-    }
-    if (msg.role !== 'assistant' || !current || msg.provenance || msg.content_unavailable) continue;
-    const text = textBlocks(msg).trim();
-    if (text) { current.replyText = text; current.replyModel = msg.model ?? null; }
-    for (const block of msg.content || []) {
-      if (block.type !== 'tool_use') continue;
-      const tu = block as SessionToolUseBlock;
-      if (!tu.name) continue;
-      current.tools.push({ name: tu.name, success: tu.id && results.has(tu.id) ? results.get(tu.id)! : null });
-    }
+    const first = call[0];
+    const startsFromTop = first.role === 'user' && !texts[0] && !(first.content || []).some(b => b.type === 'tool_result');
+    const repeat = repeatedPrompts(startsFromTop, texts.filter(Boolean), turns.map(t => t.text));
+
+    let current: Open | null = turns.length ? turns[turns.length - 1] : null;
+    let prompt = 0;
+    // Everything before a repeat's first prompt is old context, not part of the latest turn.
+    let old = repeat.count > 0;
+    call.forEach((msg, i) => {
+      const typed = texts[i];
+      if (typed) {
+        if (prompt < repeat.count) {
+          current = turns[repeat.from + prompt];
+          // An earlier turn's reply is already known; only the latest one can still change.
+          old = current !== turns[turns.length - 1];
+          prompt++;
+          return;
+        }
+        prompt++;
+        old = false;
+        const occurredAt = Math.floor(Date.parse(msg.created_at) / 1000);
+        if (!Number.isFinite(occurredAt)) { current = null; return; }
+        // The same words again within a second, before any answer: one prompt sent twice, not typed twice.
+        const last = turns[turns.length - 1];
+        if (last && last.text === typed && occurredAt - last.occurredAt <= 1 && !last.replyText && last.tools.length === 0) {
+          current = last;
+          return;
+        }
+        current = { messageId: msg.id, occurredAt, text: typed, reply: null, replyAt: null, tools: [], replyText: '', replyModel: null };
+        turns.push(current);
+        return;
+      }
+      if (old || msg.role !== 'assistant' || !current || msg.provenance || msg.content_unavailable) return;
+      const text = textBlocks(msg).trim();
+      if (text) { const said = Math.floor(Date.parse(msg.created_at) / 1000); current.replyAt = Number.isFinite(said) ? said : null; current.replyText = text; current.replyModel = msg.model ?? null; }
+      for (const block of msg.content || []) {
+        if (block.type !== 'tool_use') continue;
+        const tu = block as SessionToolUseBlock;
+        if (!tu.name || (tu.id && toolIds.has(tu.id))) continue;
+        if (tu.id) toolIds.add(tu.id);
+        current.tools.push({ name: tu.name, success: tu.id && results.has(tu.id) ? results.get(tu.id)! : null });
+      }
+    });
   }
-  close();
-  return turns;
+  return turns.map(({ replyText, replyModel, ...turn }) => ({ ...turn, reply: replyText ? summariseReply(replyText, replyModel) : null }));
 }
 
 /**

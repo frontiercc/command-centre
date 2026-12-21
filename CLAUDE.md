@@ -64,4 +64,5 @@ These protect the product's credibility. A change that breaks one will be reject
 - Run the type check, lint, the build, and the tests for every file you touched.
 - Keep the change small and focused on one thing.
 - Tell the person to note in the pull request that an assistant helped.
+- Before any release, patches included, run the review in [.github/RELEASE-REVIEW.md](.github/RELEASE-REVIEW.md): several independent reviewer agents, then a separate judge. Never call a release ready before the judge answers "release".
 - Do not invent behaviour, figures or file paths. Read the code first, and say so when you are unsure.

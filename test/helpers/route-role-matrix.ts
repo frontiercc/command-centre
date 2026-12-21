@@ -43,6 +43,7 @@ const EVERY_ROLE: readonly Role[] = ALL_ROLES; // role-dependent payload, no rol
 export const ROUTE_ROLE_MATRIX: Record<string, MatrixEntry> = {
   'access-audit GET': ADMIN,
   'admin/alerts-slack/test POST': ADMIN,
+  'admin/alerts-teams/test POST': ADMIN,
   'admin/clear-data POST': ADMIN,
   'admin/connector-tokens GET': ADMIN,
   'admin/connector-tokens POST': ADMIN,
@@ -101,6 +102,7 @@ export const ROUTE_ROLE_MATRIX: Record<string, MatrixEntry> = {
   'archive/config GET': ADMIN,
   'archive/config POST': ADMIN,
   'archive/test POST': ADMIN,
+  'audit/agent-actions GET': ADMIN_MANAGER, // + own-department scope for managers
   'audit/session-spend GET': ADMIN_MANAGER,
   'auth/sso/callback GET': 'NON_SESSION',
   'auth/sso/meta GET': 'NON_SESSION',
@@ -198,6 +200,8 @@ export const ROUTE_ROLE_MATRIX: Record<string, MatrixEntry> = {
   'pulse/code/health GET': ADMIN_MANAGER,
   'pulse/code/me GET': CODE_PULSE,
   'pulse/code/org-summary GET': ORG,
+  'pulse/code/github/prs GET': ORG,
+  'pulse/board-pack GET': ADMIN_MANAGER, // + Team coaching's own-department scope for managers
   'pulse/code/rates GET': ADMIN_MANAGER,
   'pulse/code/rates PUT': ADMIN,
   'pulse/code/users GET': CODE_PULSE,
@@ -209,6 +213,8 @@ export const ROUTE_ROLE_MATRIX: Record<string, MatrixEntry> = {
   'pulse/me GET': COWORK_PULSE,
   'pulse/me/tasks GET': COWORK_PULSE, // + same-department check for contributor roles
   'pulse/org-summary GET': ORG,
+  // Validates surface/scope first; with scope=org it admits the overview roles (scope=me: the Pulse page's roles).
+  'pulse/reply-outcomes GET': { roles: ORG, query: 'surface=code&scope=org' },
   'pulse/person/[userId] GET': COWORK_PULSE, // + same-department check for contributor roles
   // Role check now runs before the ?dept/?userId input check (fixed),
   // so the plain request must be refused for roles outside the set.

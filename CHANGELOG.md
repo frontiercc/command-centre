@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.0 (2026-12-21)
+
+- See how often the AI's answers worked first time and, when they didn't, why.
+- See which merged pull requests AI helped write, by team.
+- Set targets for teams, and print a board pack.
+- Send the weekly digest and high-priority alerts to Microsoft Teams.
+- Agent actions in the Audit Log: which AI agent ran which command, for whom and why. Off until an admin turns it on.
+- The first 50 words of ChatGPT and Codex replies in the Audit Log.
+- Fixes to how prompts and connector calls are counted. Connector counts will rise.
+- Migrations 0067 to 0071.
+
 ## 1.6.0 (2026-12-21)
 
 - Claude Cowork and Claude Code from the Compliance API, when a Compliance Access Key is set.

@@ -93,6 +93,10 @@ export default function AdminRiskPage() {
   const [alertsSlackWebhookUrl, setAlertsSlackWebhookUrl] = useState('');
   const [alertsSlackTesting, setAlertsSlackTesting] = useState(false);
   const [alertsSlackTestResult, setAlertsSlackTestResult] = useState<{ ok: boolean; error?: string } | null>(null);
+  const [alertsTeamsEnabled, setAlertsTeamsEnabled] = useState(false);
+  const [alertsTeamsWebhookUrl, setAlertsTeamsWebhookUrl] = useState('');
+  const [alertsTeamsTesting, setAlertsTeamsTesting] = useState(false);
+  const [alertsTeamsTestResult, setAlertsTeamsTestResult] = useState<{ ok: boolean; error?: string } | null>(null);
 
   // Developer Pulse alert thresholds
   const [codeCostFloor, setCodeCostFloor] = useState('100');
@@ -145,6 +149,8 @@ export default function AdminRiskPage() {
         try { if (data.fileUploadAlertPatterns) setFileUploadPatterns((JSON.parse(data.fileUploadAlertPatterns) as string[]).join(', ')); } catch { /* leave blank */ }
         if (data.alertsSlackEnabled !== undefined) setAlertsSlackEnabled(data.alertsSlackEnabled);
         if (data.alertsSlackWebhookUrl) setAlertsSlackWebhookUrl(data.alertsSlackWebhookUrl);
+        if (data.alertsTeamsEnabled !== undefined) setAlertsTeamsEnabled(data.alertsTeamsEnabled);
+        if (data.alertsTeamsWebhookUrl) setAlertsTeamsWebhookUrl(data.alertsTeamsWebhookUrl);
 
         if (data.riskSeverityLowDesc) setSeverityLow(data.riskSeverityLowDesc);
         if (data.riskSeverityMediumDesc) setSeverityMedium(data.riskSeverityMediumDesc);
@@ -189,6 +195,8 @@ export default function AdminRiskPage() {
           fileUploadAlertPatterns: JSON.stringify(fileUploadPatterns.split(',').map(s => s.trim()).filter(Boolean)),
           alertsSlackEnabled: String(alertsSlackEnabled),
           alertsSlackWebhookUrl,
+          alertsTeamsEnabled: String(alertsTeamsEnabled),
+          alertsTeamsWebhookUrl,
           riskSeverityLowDesc: severityLow,
           riskSeverityMediumDesc: severityMedium,
           riskSeverityHighDesc: severityHigh,
@@ -222,6 +230,20 @@ export default function AdminRiskPage() {
       setAlertsSlackTestResult({ ok: false, error: 'Test failed' });
     } finally {
       setAlertsSlackTesting(false);
+    }
+  };
+
+  const handleSendAlertsTeamsTest = async () => {
+    setAlertsTeamsTesting(true);
+    setAlertsTeamsTestResult(null);
+    try {
+      const res = await fetch('/api/admin/alerts-teams/test', { method: 'POST' });
+      const data = await res.json();
+      setAlertsTeamsTestResult(res.ok ? { ok: true } : { ok: false, error: data.error || 'Test failed' });
+    } catch {
+      setAlertsTeamsTestResult({ ok: false, error: 'Test failed' });
+    } finally {
+      setAlertsTeamsTesting(false);
     }
   };
 
@@ -314,8 +336,8 @@ export default function AdminRiskPage() {
               { label: 'Pulse capability confirmations', desc: 'Alert when a Work Pulse capability creation event is confirmed. Off by default, as these are already visible in the Pulse Capability Log.', value: pulseCapabilityEnabled, setter: setPulseCapabilityEnabled },
               { label: 'Finance reconciliation drift', desc: 'Command Centre\'s own spend estimate diverges from Anthropic\'s reported cost by more than the configured threshold (FinOps). Deterministic, no AI judgement.', value: financeDriftEnabled, setter: setFinanceDriftEnabled },
               { label: 'Use case at-risk', desc: 'A tracked use case that was piloting or adopted has gone quiet for several weeks (Use Cases lifecycle tracker). Deterministic, no AI judgement.', value: useCaseAlertEnabled, setter: setUseCaseAlertEnabled },
-              { label: 'Developer Pulse: daily spend limit', desc: 'A user\'s Claude Code spend in the last 24 hours is over the daily limit below. Over twice the limit is high and goes to Slack. Deterministic, no AI judgement.', value: codeCostSpikeEnabled, setter: setCodeCostSpikeEnabled },
-              ...(openaiConnected ? [{ label: 'Developer Pulse: Codex daily spend limit', desc: 'A user\'s Codex spend in the last 24 hours is over the Codex daily limit below. Over twice the limit is high and goes to Slack. Deterministic, no AI judgement.', value: codexSpendEnabled, setter: setCodexSpendEnabled }] : []),
+              { label: 'Developer Pulse: daily spend limit', desc: 'A user\'s Claude Code spend in the last 24 hours is over the daily limit below. Over twice the limit is high and goes to Slack or Teams if those alerts are on. Deterministic, no AI judgement.', value: codeCostSpikeEnabled, setter: setCodeCostSpikeEnabled },
+              ...(openaiConnected ? [{ label: 'Developer Pulse: Codex daily spend limit', desc: 'A user\'s Codex spend in the last 24 hours is over the Codex daily limit below. Over twice the limit is high and goes to Slack or Teams if those alerts are on. Deterministic, no AI judgement.', value: codexSpendEnabled, setter: setCodexSpendEnabled }] : []),
               { label: 'Developer Pulse: model policy', desc: `A model not on the approved list was used in ${openaiConnected ? 'Claude Code or Codex' : 'Claude Code'}. Requires a list of approved models. Off by default.`, value: codeModelPolicyEnabled, setter: setCodeModelPolicyEnabled },
               { label: 'Developer Pulse: sensitive repo', desc: `Claude Code activity in a repo matching a sensitive-path pattern. Off by default.${openaiConnected ? ' Claude Code only: Codex does not report which repository it worked in.' : ''}`, value: codeRepoExposureEnabled, setter: setCodeRepoExposureEnabled },
               { label: 'Developer Pulse: high friction', desc: 'Over a quarter of tool actions failed in a session: a coaching signal. Off by default; visible on the Developer Pulse Overview regardless.', value: codeFrictionEnabled, setter: setCodeFrictionEnabled },
@@ -334,7 +356,7 @@ export default function AdminRiskPage() {
         {/* Section 3b: Developer Pulse Alert Settings */}
         <Panel title="Developer Pulse alert settings" subtitle="Thresholds for the deterministic Developer Pulse alerts. Evaluated hourly. Changes take effect on the next cycle, no restart needed.">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-            <Field label={openaiConnected ? 'Claude Code daily spend limit ($)' : 'Daily spend limit ($)'} hint="Alert when someone's Claude Code spend in the last 24 hours is over this. Over twice this is high and goes to Slack">
+            <Field label={openaiConnected ? 'Claude Code daily spend limit ($)' : 'Daily spend limit ($)'} hint="Alert when someone's Claude Code spend in the last 24 hours is over this. Over twice this is high and goes to Slack or Teams if those alerts are on">
               <input
                 type="number" min="0" step="1" value={codeCostFloor}
                 onChange={e => setCodeCostFloor(e.target.value)}
@@ -342,7 +364,7 @@ export default function AdminRiskPage() {
               />
             </Field>
             {openaiConnected && (
-              <Field label="Codex daily spend limit ($)" hint="Alert when someone's Codex spend in the last 24 hours is over this. Over twice this is high and goes to Slack">
+              <Field label="Codex daily spend limit ($)" hint="Alert when someone's Codex spend in the last 24 hours is over this. Over twice this is high and goes to Slack or Teams if those alerts are on">
                 <input
                   type="number" min="0" step="1" value={codexSpendLimit}
                   onChange={e => setCodexSpendLimit(e.target.value)}
@@ -484,6 +506,60 @@ export default function AdminRiskPage() {
               className={B.secondary}
             >
               {alertsSlackTesting ? 'Sending...' : 'Send test'}
+            </button>
+          </div>
+        </Panel>
+
+        {/* Section 3e: High-Priority Alerts -> Microsoft Teams */}
+        <Panel title="High-priority alerts → Microsoft Teams" flush>
+          <div className="px-4 py-3 flex flex-col gap-2 text-[13px] text-[#666666] leading-5">
+            <p className="m-0">
+              Sends high and critical alerts to a Teams channel, once an hour. In Teams, add the &quot;Send webhook alerts to a channel&quot; workflow to the channel and paste its URL here. Save it, then press &quot;Send test&quot; before switching this on.
+            </p>
+            <p className="m-0">
+              Alerts can name the person concerned, and everyone in the channel will see them.
+            </p>
+          </div>
+
+          <div className="flex items-start gap-4 px-4 py-3 border-t border-[#F2F2F2]">
+            <span className="flex-1 text-[14px] font-medium text-[#0A0A0A]">Enable high-priority Teams alerts</span>
+            <Switch checked={alertsTeamsEnabled} onChange={setAlertsTeamsEnabled} label="Enable high-priority Teams alerts" />
+          </div>
+
+          <div className="px-4 py-3 border-t border-[#F2F2F2]">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="alerts-teams-webhook" className="text-[14px] font-medium text-[#0A0A0A]">Teams webhook URL</label>
+              <div className="flex gap-2">
+                <input
+                  id="alerts-teams-webhook"
+                  type="password"
+                  autoComplete="new-password"
+                  value={alertsTeamsWebhookUrl}
+                  onChange={(e) => setAlertsTeamsWebhookUrl(e.target.value)}
+                  className={cx(B.input, 'flex-1 min-w-0 font-mono')}
+                  placeholder="https://....logic.azure.com/workflows/..."
+                />
+                <SecretRemoveButton
+                  configKey="alertsTeamsWebhookUrl"
+                  label="High-priority alerts Microsoft Teams webhook"
+                  hasValue={alertsTeamsWebhookUrl.length > 0}
+                  onRemoved={() => setAlertsTeamsWebhookUrl('')}
+                />
+              </div>
+            </div>
+
+            {alertsTeamsTestResult && (
+              <div className="mt-3">
+                <Notice tone={alertsTeamsTestResult.ok ? 'success' : 'error'}>
+                  {alertsTeamsTestResult.ok ? 'Test message sent. Check the Teams channel.' : alertsTeamsTestResult.error}
+                </Notice>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 px-4 py-3 border-t border-[#F2F2F2]">
+            <button type="button" onClick={handleSendAlertsTeamsTest} disabled={alertsTeamsTesting} className={B.secondary}>
+              {alertsTeamsTesting ? 'Sending...' : 'Send test'}
             </button>
           </div>
         </Panel>

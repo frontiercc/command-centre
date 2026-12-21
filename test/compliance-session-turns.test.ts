@@ -93,11 +93,59 @@ describe('turns', () => {
     expect(b.tools).toEqual([]);
   });
 
-  it('keeps the first copy of a prompt the export repeats across calls', () => {
-    const msgs = [user('same words'), assistant([{ type: 'text', text: 'one' }]), user('same words'), assistant([{ type: 'text', text: 'two' }])];
-    const turns = buildTurns(msgs);
-    expect(turns).toHaveLength(1);
-    expect(turns[0].reply?.opening).toBe('two');
+  const says = (t: string) => assistant([{ type: 'text', text: t }]);
+  const reminder = () => user('<system-reminder>context</system-reminder>');
+  /** One call: every message in it carries the same time, as Claude Code's export sends them. */
+  const call = (...msgs: ComplianceSessionMessage[]) => msgs.map(m => ({ ...m, created_at: msgs[0].created_at }));
+  const read = (msgs: ComplianceSessionMessage[]) => buildTurns(msgs).map(t => [t.text, t.reply?.opening ?? null]);
+
+  it('keeps the same words typed twice, each with its own reply', () => {
+    expect(read([
+      user('Delete the old logs?'), says('Shall I go ahead?'), user('yes'), says('Deleted. Restart the server too?'), user('yes'), says('Restarted.'),
+    ])).toEqual([['Delete the old logs?', 'Shall I go ahead?'], ['yes', 'Deleted. Restart the server too?'], ['yes', 'Restarted.']]);
+    // Straight after each other, and the very first prompt typed again.
+    expect(read([user('continue'), says('one'), user('continue'), says('two')])).toEqual([['continue', 'one'], ['continue', 'two']]);
+  });
+
+  it('reads a conversation Claude Code sends again only once, and keeps what is new at its end', () => {
+    const msgs = [
+      ...call(reminder(), user('A'), says('a1')),
+      ...call(reminder(), user('A'), says('a1'), user('B'), says('b1')),
+      ...call(reminder(), user('A'), says('a1'), user('B'), says('b1')),
+      ...call(reminder(), user('A'), says('a1'), user('B'), says('b1'), user('C'), says('c1')),
+    ];
+    expect(read(msgs)).toEqual([['A', 'a1'], ['B', 'b1'], ['C', 'c1']]);
+  });
+
+  it('keeps words typed twice when the whole conversation is sent again', () => {
+    const msgs = [
+      ...call(reminder(), user('A'), says('a1'), user('yes'), says('y1')),
+      ...call(reminder(), user('A'), says('a1'), user('yes'), says('y1'), user('B'), says('b1'), user('yes'), says('y2')),
+      ...call(reminder(), user('A'), says('a1'), user('yes'), says('y1'), user('B'), says('b1'), user('yes'), says('y2')),
+    ];
+    expect(read(msgs)).toEqual([['A', 'a1'], ['yes', 'y1'], ['B', 'b1'], ['yes', 'y2']]);
+  });
+
+  it('recognises a repeat that starts later, after a long conversation was shortened', () => {
+    const msgs = [
+      ...call(reminder(), user('A'), says('a1')), ...call(user('B'), says('b1')), ...call(user('C'), says('c1')),
+      ...call(user('This session is being continued from a previous conversation that ran out of context.'), user('B'), says('b1'), user('C'), says('c1'), user('D'), says('d1')),
+    ];
+    expect(read(msgs)).toEqual([['A', 'a1'], ['B', 'b1'], ['C', 'c1'], ['D', 'd1']]);
+  });
+
+  it('reads a prompt sent twice within a second, before any answer, once', () => {
+    const [first, second] = [user('build it'), user('build it')];
+    expect(read([first, { ...second, created_at: first.created_at }, says('built')])).toEqual([['build it', 'built']]);
+    // Longer apart, it was typed twice.
+    expect(read([{ ...first, created_at: at(0) }, { ...second, created_at: at(30) }, says('built')])).toEqual([['build it', null], ['build it', 'built']]);
+  });
+
+  it('counts a tool call once when its conversation is sent again', () => {
+    const use = () => assistant([{ type: 'tool_use', id: 'same-tool', name: 'Bash', input: '{}' }]);
+    const msgs = [...call(reminder(), user('A'), use()), ...call(reminder(), user('A'), use(), says('done'))];
+    expect(buildTurns(msgs)[0].tools).toHaveLength(1);
+    expect(read(msgs)).toEqual([['A', 'done']]);
   });
 
   it('ignores client-asserted assistant history', () => {

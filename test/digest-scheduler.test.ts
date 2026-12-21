@@ -169,7 +169,7 @@ describe('runDigestJob', () => {
     enable();
     configureSlack();
     buildDigestMock.mockReturnValue(fullData());
-    sendDigestMock.mockResolvedValue({ email: 'skipped', slack: 'sent', errors: [] } as DeliveryResult);
+    sendDigestMock.mockResolvedValue({ email: 'skipped', slack: 'sent', teams: 'skipped', errors: [] } as DeliveryResult);
 
     await runDigestJob(MONDAY_0800);
 
@@ -181,12 +181,63 @@ describe('runDigestJob', () => {
     enable();
     configureSlack();
     buildDigestMock.mockReturnValue(fullData());
-    sendDigestMock.mockResolvedValue({ email: 'skipped', slack: 'failed', errors: ['slack: boom'] } as DeliveryResult);
+    sendDigestMock.mockResolvedValue({ email: 'skipped', slack: 'failed', teams: 'skipped', errors: ['slack: boom'] } as DeliveryResult);
 
-    await runDigestJob(MONDAY_0800);
+    await expect(runDigestJob(MONDAY_0800)).rejects.toThrow('Weekly digest not delivered to slack (slack: boom). It will be tried again in an hour.');
 
     expect(sendDigestMock).toHaveBeenCalledTimes(1);
     expect(setConfigValueMock).not.toHaveBeenCalledWith('digestLastSentWeek', expect.anything());
+  });
+
+  it('tries only the failed channel again, an hour later, and then marks the week sent', async () => {
+    enable();
+    configureSlack();
+    buildDigestMock.mockReturnValue(fullData());
+    sendDigestMock.mockResolvedValueOnce({ email: 'skipped', slack: 'sent', teams: 'failed', errors: ['teams: webhook responded 500'] } as DeliveryResult);
+    await expect(runDigestJob(MONDAY_0800)).rejects.toThrow('not delivered to teams');
+    await runDigestJob(MONDAY_0800 + 60); // the next cycle: too soon
+    expect(sendDigestMock).toHaveBeenCalledTimes(1);
+    sendDigestMock.mockResolvedValueOnce({ email: 'skipped', slack: 'skipped', teams: 'sent', errors: [] } as DeliveryResult);
+    await runDigestJob(MONDAY_0800 + 3600);
+    expect(sendDigestMock).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), ['slack']);
+    expect(configStore.digestLastSentWeek).toBe(String(weekStart(MONDAY_0800)));
+  });
+
+  it('gives up after three tries, so a slow webhook is never sent the digest all day', async () => {
+    enable();
+    configureSlack();
+    buildDigestMock.mockReturnValue(fullData());
+    sendDigestMock.mockResolvedValue({ email: 'skipped', slack: 'failed', teams: 'skipped', errors: ['slack: webhook request timed out'] } as DeliveryResult);
+    for (let minute = 0; minute < 15 * 60; minute += 10) await runDigestJob(MONDAY_0800 + minute * 60).catch(() => {});
+    expect(sendDigestMock).toHaveBeenCalledTimes(3);
+    // Nobody was sent it, so it is not recorded as sent.
+    expect(configStore.digestLastSentWeek).toBeUndefined();
+    expect(JSON.parse(configStore.digestWeekState)).toMatchObject({ gaveUp: true, failed: ['slack'] });
+    // Next Monday starts afresh.
+    expect(await shouldSendDigest(MONDAY_0800 + 7 * 86400)).toBe(true);
+  });
+
+  it('carries its retries past midnight when the send hour is late', async () => {
+    enable();
+    configureSlack();
+    configStore['digestSendHourUtc'] = '23';
+    buildDigestMock.mockReturnValue(fullData());
+    sendDigestMock.mockResolvedValue({ email: 'skipped', slack: 'failed', teams: 'skipped', errors: ['slack: boom'] } as DeliveryResult);
+    const monday2300 = Date.UTC(2026, 5, 22, 23, 0, 0) / 1000;
+    for (let h = 0; h < 10; h++) await runDigestJob(monday2300 + h * 3600).catch(() => {});
+    expect(sendDigestMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('is not recorded as sent when it went to nobody, and goes once the address is put right', async () => {
+    enable();
+    configureEmail();
+    buildDigestMock.mockReturnValue(fullData());
+    sendDigestMock.mockResolvedValueOnce({ email: 'skipped', slack: 'skipped', teams: 'skipped', errors: [] } as DeliveryResult);
+    await expect(runDigestJob(MONDAY_0800)).rejects.toThrow('sent to nobody');
+    expect(configStore.digestLastSentWeek).toBeUndefined();
+    sendDigestMock.mockResolvedValueOnce({ email: 'sent', slack: 'skipped', teams: 'skipped', errors: [] } as DeliveryResult);
+    await runDigestJob(MONDAY_0800 + 3600);
+    expect(configStore.digestLastSentWeek).toBe(String(weekStart(MONDAY_0800)));
   });
 
   it('never calls sendDigest when buildDigest returns null', async () => {
@@ -214,11 +265,11 @@ describe('runDigestJob', () => {
     enable();
     configureSlack();
     buildDigestMock.mockReturnValue(fullData());
-    sendDigestMock.mockResolvedValue({ email: 'skipped', slack: 'sent', errors: [] } as DeliveryResult);
+    sendDigestMock.mockResolvedValue({ email: 'skipped', slack: 'sent', teams: 'skipped', errors: [] } as DeliveryResult);
 
     await runDigestJob(MONDAY_0800);
 
-    expect(sendDigestMock).toHaveBeenCalledWith(expect.anything(), 'http://localhost:3001');
+    expect(sendDigestMock).toHaveBeenCalledWith(expect.anything(), 'http://localhost:3001', []);
   });
 
   it('uses digestHubUrl when configured', async () => {
@@ -226,10 +277,10 @@ describe('runDigestJob', () => {
     configureSlack();
     configStore['digestHubUrl'] = 'https://ccc.example.com';
     buildDigestMock.mockReturnValue(fullData());
-    sendDigestMock.mockResolvedValue({ email: 'skipped', slack: 'sent', errors: [] } as DeliveryResult);
+    sendDigestMock.mockResolvedValue({ email: 'skipped', slack: 'sent', teams: 'skipped', errors: [] } as DeliveryResult);
 
     await runDigestJob(MONDAY_0800);
 
-    expect(sendDigestMock).toHaveBeenCalledWith(expect.anything(), 'https://ccc.example.com');
+    expect(sendDigestMock).toHaveBeenCalledWith(expect.anything(), 'https://ccc.example.com', []);
   });
 });

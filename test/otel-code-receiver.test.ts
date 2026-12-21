@@ -577,6 +577,13 @@ it('stores short prompts whole (no padding to the cap)', async () => {
   expect(row.content_full).toBe('short prompt');
 });
 
+it("does not store Claude Code's own note about a finished helper as a prompt", async () => {
+  const result = await processCodeOtlpLogs(
+    makePayload('claude_code.user_prompt', { prompt: '<task-notification>\n<task-id>x</task-id>\n</task-notification>' }));
+  expect(result).toMatchObject({ errors: [], processed: 0, skipped: 1 });
+  expect(await sql.get(`SELECT id FROM cowork_messages WHERE session_id='${TEST_SESSION_ID}'`)).toBeFalsy();
+});
+
 // ─── Structural validation ─────────────────────────────────────────────────────
 describe('payload validation', () => {
   it('returns error and zero processed when resourceLogs is missing', async () => {

@@ -169,6 +169,9 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
       const openaiRowCount = openaiRepliesRows.length + codexActionsRows.length + codexTurnsRows.length
         + openaiCostsRows.length + openaiCostsCodexRows.length + chatgptSessionTimeRows.length;
 
+      const agentCoworkRows = asArchiveRows(await client.select().from(schema.agentActions).where(and(eq(schema.agentActions.surface, 'cowork'), lt(schema.agentActions.occurred_at, coworkCutoff))), 'occurred_at');
+      const agentCodeRows = asArchiveRows(await client.select().from(schema.agentActions).where(and(eq(schema.agentActions.surface, 'code'), lt(schema.agentActions.occurred_at, codeCutoff))), 'occurred_at');
+
       const tableResults: Record<string, { rows: number; file: string | null }> = {};
 
       for (const [name, rows, cutoff] of [
@@ -185,6 +188,8 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
         ['openai_costs', openaiCostsRows, coworkCutoff],
         ['openai_costs_codex', openaiCostsCodexRows, codeCutoff],
         ['chatgpt_session_time', chatgptSessionTimeRows, coworkCutoff],
+        ['agent_actions', agentCoworkRows, coworkCutoff],
+        ['agent_actions_code', agentCodeRows, codeCutoff],
       ] as [string, { occurred_at: number; [key: string]: unknown }[], number][]) {
         if (rows.length > 0) {
           const key = buildArchiveKey(name, rows, cutoff);
@@ -320,6 +325,18 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
     await tx.delete(j).where(and(eq(j.surface, 'cowork'), lt(j.last_event_at, coworkCutoff)));
     await tx.delete(j).where(and(eq(j.surface, 'code'), lt(j.last_event_at, codeCutoff)));
 
+    // Reply-outcome session rows (migration 0067) say only which sessions were
+    // read and when; they go with the session's prompts, each on its surface's window.
+    const ro = schema.replyOutcomeSessions;
+    await tx.delete(ro).where(and(eq(ro.surface, 'cowork'), lt(ro.last_at, coworkCutoff)));
+    await tx.delete(ro).where(and(eq(ro.surface, 'code'), lt(ro.last_at, codeCutoff)));
+
+    // Agent actions (migration 0070) hold masked commands, so they go with the
+    // session's prompts in BOTH modes, each on its own surface's window.
+    const aa = schema.agentActions;
+    coworkAffected += rowsAffected(await tx.delete(aa).where(and(eq(aa.surface, 'cowork'), lt(aa.occurred_at, coworkCutoff))));
+    codeAffected += rowsAffected(await tx.delete(aa).where(and(eq(aa.surface, 'code'), lt(aa.occurred_at, codeCutoff))));
+
     // Attached file names on a session (Claude Cowork, ChatGPT, Claude Chat)
     // are content-derived, so once the session's LAST activity is past its
     // window they are cleared in BOTH modes. The session row stays:
@@ -357,6 +374,8 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
           output_name: null,
           // The opening of Claude's reply is content (migration 0066); its word count and model stay.
           reply_opening: null,
+          // The judge's note on what got in the way describes the content too (migration 0067); the outcome and reason stay.
+          miss_note: null,
         })
         .where(and(
           lt(schema.coworkMessages.occurred_at, coworkCutoff),
@@ -380,6 +399,8 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
           output_name: null,
           // The opening of Claude's reply is content (migration 0066); its word count and model stay.
           reply_opening: null,
+          // The judge's note on what got in the way describes the content too (migration 0067); the outcome and reason stay.
+          miss_note: null,
         })
         .where(and(
           lt(schema.coworkMessages.occurred_at, codeCutoff),
@@ -425,6 +446,8 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
           pii_verdict_reason: null,
           output_name: null,
           reply_opening: null,
+          // The judge's note on what got in the way describes the content too (migration 0067); the outcome and reason stay.
+          miss_note: null,
         })
         .where(and(
           lt(schema.coworkMessages.occurred_at, chatCutoff),
@@ -511,6 +534,9 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
     );
     codeAffected += rowsAffected(
       await tx.delete(schema.githubUserRepoStats).where(lt(schema.githubUserRepoStats.date, codeCutoffDate))
+    );
+    codeAffected += rowsAffected(
+      await tx.delete(schema.githubPrStats).where(lt(schema.githubPrStats.closed_at, codeCutoff))
     );
 
     // ── Skill/connector usage by surface (metadata-only -> delete in BOTH

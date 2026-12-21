@@ -68,7 +68,9 @@ describe('runJob (postgres)', () => {
     const drizzle = new Error('Failed query: select "value" from "config" where "config"."key" = $1 limit $2', { cause: driver });
     await jobs.runJob('db_blip', 'DB blip', async () => { throw drizzle; });
     const r = await job('db_blip');
-    expect(r.last_error).toContain('Failed query');
+    // Not the query itself: its text carries the values being written, which can be people's prompts.
+    expect(r.last_error).toContain('Database query failed');
+    expect(r.last_error).not.toContain('Failed query:');
     expect(r.last_error).toContain('Caused by: Connection terminated unexpectedly');
   });
 

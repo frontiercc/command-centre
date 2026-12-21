@@ -39,11 +39,11 @@ Command Centre works with Claude for Teams, Claude for Enterprise, and ChatGPT E
 | Product | What Command Centre receives |
 |---|---|
 | **Claude Chat** | Every conversation: people's prompts in full, the names of the files they attach, the model, the connectors used, and how many artifacts and files Claude made |
-| **ChatGPT Chat and ChatGPT Work** | Prompts, the names of files people attach, the skills ChatGPT used, the model and time of each reply, and spend from OpenAI's hourly cost records |
-| **Claude Cowork** | Prompts, models, tokens and cost, the tools, skills, connectors and subagents used, and the files people upload and Claude produces |
+| **ChatGPT Chat and ChatGPT Work** | Prompts, the names of files people attach, the skills ChatGPT used, the model, time and first 50 words of each reply, and spend from OpenAI's hourly cost records |
+| **Claude Cowork** | Prompts, models, tokens and cost, the tools, skills, connectors and subagents used, and the files people upload and Claude produces. On Claude for Enterprise, also the first 50 words of each reply. |
 | **Claude in Office and Google apps** | Prompts in Excel, Word, PowerPoint, Outlook, Google Sheets, Docs and Slides, models and tokens, the tools Claude used, and the names of the documents it changed. Spend is estimated from published prices. |
-| **Claude Code** | Prompts, models, tokens and cost, the tools, skills, connectors and subagents used, active time, lines of code, commits, pull requests and accepted edits |
-| **Codex** | Prompts, models, tokens and cost for each turn, the connectors used, and each action's outcome, including commits |
+| **Claude Code** | Prompts, models, tokens and cost, the tools, skills, connectors and subagents used, active time, lines of code, commits, pull requests and accepted edits, and the first 50 words of each reply |
+| **Codex** | Prompts, models, tokens and cost for each turn, the connectors used, each action's outcome, including commits, and the first 50 words of each reply |
 
 ChatGPT and Codex support is in preview, and we are looking for organisations on ChatGPT Enterprise or Edu to test it. To take part, say hello in [Discussions](https://github.com/frontiercc/command-centre/discussions).
 
@@ -61,19 +61,19 @@ ChatGPT and Codex support is in preview, and we are looking for organisations on
 | **Alerts** | Flags personal data, secrets and risky requests in prompts, with the evidence for each. | [Product overview](docs/product-overview.md#alerts) · [Detection](docs/security-and-data-protection.md#pii-and-secret-detection) |
 | **Ask the data** (preview) | Answers an admin's questions in their own words from the pages' own figures, with links to those pages. Off until an admin turns it on. It sends each question and the page figures it needs to Anthropic's Claude API, and does not store the answer. | [AI data flow](docs/ai-data-flow.md#ask-the-data) · [Configure](docs/configure-command-centre.md#ask-the-data-preview) |
 | ***Productivity*** | | |
-| **Work Pulse** | How deeply people hand everyday work to Claude and ChatGPT (Claude Chat, Claude Cowork, Claude in Office and Google apps, ChatGPT Chat and Work), from quick questions to whole processes. Overview, My Pulse, Users and Departments show the organisation, each person and each department. | [Product overview](docs/product-overview.md#work-pulse) · [Measured and AI-judged](docs/ai-data-flow.md#measured-and-ai-judged) |
-| **Work Pulse So What** | Answers a leader's question about one team, such as a request to hire or someone leaving: the gap between the team's best people and everyone else, what closing it is worth, and a decision to record. A decided card comes back after 30 days with what has happened since. For admins and managers. | [Product overview](docs/product-overview.md#so-what) |
-| **Work Pulse Team Coaching** | A coaching plan for one team: where it is, what to work on, who to learn from and what to try, and whether what the team did moved the figure. For admins and managers. | [Product overview](docs/product-overview.md#team-coaching) |
-| **Developer Pulse** | What Claude Code and Codex produce and what they cost, for the organisation, each person and each department. Value estimates what the work is worth, counting time saved from pull requests and commits only. | [Product overview](docs/product-overview.md#developer-pulse) |
+| **Work Pulse** | How deeply people hand everyday work to Claude and ChatGPT (Claude Chat, Claude Cowork, Claude in Office and Google apps, ChatGPT Chat and Work), from quick questions to whole processes, and how often the AI's answers work first time. Overview, My Pulse, Users and Departments show the organisation, each person and each department. | [Product overview](docs/product-overview.md#work-pulse) · [Measured and AI-judged](docs/ai-data-flow.md#measured-and-ai-judged) |
+| **Work Pulse So What** | Answers a leader's question about one team, such as a request to hire or someone leaving: the gap between the team's best people and everyone else, what closing it is worth, and a decision to record. A decided card comes back after 30 days with what has happened since. It also prints a board pack. For admins and managers. | [Product overview](docs/product-overview.md#so-what) |
+| **Work Pulse Team Coaching** | A coaching plan for one team: where it is, what to work on, who to learn from and what to try, how the team compares with targets an admin sets, and whether what the team did moved the figure. For admins and managers. | [Product overview](docs/product-overview.md#team-coaching) |
+| **Developer Pulse** | What Claude Code and Codex produce and what they cost, for the organisation, each person and each department, with the pull requests AI helped write, by team. Value estimates what the work is worth, counting time saved from pull requests and commits only. | [Product overview](docs/product-overview.md#developer-pulse) |
 | **Developer Pulse So What** | The same questions as Work Pulse So What, answered from engineers and their coding work. For admins and managers. | [Product overview](docs/product-overview.md#developer-pulse-so-what) |
 | **Developer Pulse Team Coaching** | A coaching plan for one engineering team, and whether what they did moved the figure. For admins and managers. | [Product overview](docs/product-overview.md#developer-pulse-team-coaching) |
 | **Use Cases** | Finds the work teams repeat with AI, tracks who does each piece of work, and drafts a Claude skill from it so others can use it. Governance shows the use cases you declare and their measured outcomes. | [Product overview](docs/product-overview.md#use-cases) |
 | **S&C Board** | The skills and connectors people use, who owns each one, how widely it has spread and how to install it. | [Product overview](docs/product-overview.md#skills-and-connectors-board) |
 | ***Spend*** | | |
-| **FinOps** | AI spend by person, department, cost centre, product and model, with month-end close for chargeback. For admins and managers only. | [Product overview](docs/product-overview.md#finops) |
+| **FinOps** | AI spend by person, department, cost centre, product and model, with month-end close for chargeback and Anthropic's own reported cost beside it. For admins and managers only. | [Product overview](docs/product-overview.md#finops) |
 | **Spend Review** | What each person's spend goes on, and where colleagues do the same work for less: a skill, a connector or another model. | [Product overview](docs/product-overview.md#spend-review) |
 | ***Governance*** | | |
-| **Audit Log** | Every prompt from Claude, ChatGPT and Codex in one searchable record, with a log of who read which prompt. | [Product overview](docs/product-overview.md#the-audit-log) · [Who can read prompts](docs/security-and-data-protection.md#who-can-read-prompt-text) · [AI data flow](docs/ai-data-flow.md) |
+| **Audit Log** | Every prompt from Claude, ChatGPT and Codex in one searchable record, with a log of who read which prompt. Its Agent actions tab, off until an admin turns it on, shows which AI agent ran which command, for whom and after which prompt. | [Product overview](docs/product-overview.md#the-audit-log) · [Who can read prompts](docs/security-and-data-protection.md#who-can-read-prompt-text) · [AI data flow](docs/ai-data-flow.md) |
 | **Reports** | Briefings, the weekly digest, and reports with evidence for GDPR, the EU AI Act, ISO 27001 and ISO 42001. | [Product overview](docs/product-overview.md#reporting-and-outputs) |
 | **Admin** | Users and roles, keys, alert settings, grading rubrics, cost centres, retention and system health. | [Product overview](docs/product-overview.md#administration) · [Roles](docs/security-and-data-protection.md#roles) |
 
@@ -85,7 +85,7 @@ ChatGPT and Codex support is in preview, and we are looking for organisations on
 
 ## How it works
 
-Command Centre is two parts that you run, plus a **PostgreSQL database**. The **Hub** is the web application you sign in to; it also fetches Claude Chat, ChatGPT and Codex activity from Anthropic's and OpenAI's Compliance APIs. The **collector** receives the activity Claude Code, Claude Cowork and Claude in Office and Google apps send. Where they run depends on how you use it:
+Command Centre is two parts that you run, plus a **PostgreSQL database**. The **Hub** is the web application you sign in to; it also fetches activity from Anthropic's Compliance API (Claude Chat, Claude Cowork and Claude Code) and OpenAI's (ChatGPT and Codex). The **collector** receives the activity Claude Code, Claude Cowork and Claude in Office and Google apps send. Where they run depends on how you use it:
 
 | | On your computer | On one server | On AWS or Azure |
 |---|---|---|---|
@@ -105,12 +105,12 @@ Command Centre is two parts that you run, plus a **PostgreSQL database**. The **
 | **Claude Code** | OpenTelemetry, set up in Claude Code's managed settings in claude.ai Organization settings | Claude for Teams and Enterprise |
 | **Claude Cowork** | OpenTelemetry, set up in the monitoring settings in claude.ai Organization settings | Claude for Teams and Enterprise |
 | **Claude in Office and Google apps** | OpenTelemetry, set up in Office agents → Monitoring in claude.ai Organization settings | Claude for Teams and Enterprise |
-| **Claude Chat** | Anthropic's Compliance API, using a Compliance Access Key | Claude for Enterprise |
+| **Claude Chat** | Anthropic's Compliance API, using a Compliance Access Key. The same key also reads Claude Cowork and Claude Code sessions: it adds replies' first 50 words, fills in prompts that arrived redacted, and brings in sessions telemetry never sent. | Claude for Enterprise |
 | **ChatGPT and Codex** | OpenAI's Compliance API, using an OpenAI Admin API key | ChatGPT Enterprise and Edu |
 
 Command Centre's own AI features, such as grading work, briefings and reports, run on Claude through Anthropic's API, using the Claude API key you enter on **Admin → Access & Keys**, or through Amazon Bedrock in your own AWS account, whichever products you connect. They send prompts from every connected product, Claude and OpenAI alike, to Anthropic, or to Amazon Bedrock when you choose it. [AI data flow](docs/ai-data-flow.md) lists every feature, what it sends and how to switch each one off.
 
-Command Centre sees prompts only after they reach Claude, ChatGPT or Codex: it can flag them, alert on them and control who reads them, but it cannot stop or change them. Command Centre stores what people asked, never the replies of Claude, ChatGPT or Codex.
+Command Centre sees prompts only after they reach Claude, ChatGPT or Codex: it can flag them, alert on them and control who reads them, but it cannot stop or change them. Command Centre stores what people asked and at most the first 50 words of each reply from Claude Code, Claude Cowork, ChatGPT and Codex.
 
 ### Measured and AI-judged
 
@@ -118,7 +118,7 @@ Command Centre sees prompts only after they reach Claude, ChatGPT or Codex: it c
 
 ### Your data stays with you
 
-Frontier Command Centre runs on your own computer, server or cloud account, and everything it collects stays there. It sends no telemetry, usage data or heartbeat to anyone. The only outside services it calls are the ones you set up: Anthropic's API for its AI features, Anthropic's Compliance API for Claude Chat, OpenAI's API for ChatGPT and Codex, and your sign-in provider, email server, Slack or GitHub. It stores people's prompts, never the AI's replies. [Security and data protection](docs/security-and-data-protection.md) has the detail.
+Frontier Command Centre runs on your own computer, server or cloud account, and everything it collects stays there. It sends no telemetry, usage data or heartbeat to anyone. The only outside services it calls are the ones you set up: Anthropic's API for its AI features, Anthropic's Compliance API for Claude Chat, Claude Cowork and Claude Code sessions, Anthropic's Analytics API for its reported cost, OpenAI's API for ChatGPT and Codex, and your sign-in provider, email server, Slack, Microsoft Teams or GitHub. It stores people's prompts and at most the first 50 words of a reply. [Security and data protection](docs/security-and-data-protection.md) has the detail.
 
 ## 1. Quick start: try it with sample data
 

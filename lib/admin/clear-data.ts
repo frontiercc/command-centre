@@ -48,12 +48,15 @@ export const CLEARED_TABLES = [
   'code_usage_daily',
   'cowork_usage_daily',
   'cowork_messages',
+  // Which of those sessions the "worked first time" judge has read
+  'reply_outcome_sessions',
   // ChatGPT and Codex: the reply times, turns, actions and spend that go
   // with the prompts above (no foreign keys). The OpenAI sync keeps its
   // position, so cleared rows are not fetched again.
   'openai_replies',
   'chatgpt_session_time',
   'codex_actions',
+  'agent_actions',
   'codex_turns',
   'openai_costs',
   // Alert view
@@ -75,9 +78,11 @@ const TABLE_SCHEMA_MAP = {
   code_usage_daily: schema.codeUsageDaily,
   cowork_usage_daily: schema.coworkUsageDaily,
   cowork_messages: schema.coworkMessages,
+  reply_outcome_sessions: schema.replyOutcomeSessions,
   openai_replies: schema.openaiReplies,
   chatgpt_session_time: schema.chatgptSessionTime,
   codex_actions: schema.codexActions,
+  agent_actions: schema.agentActions,
   codex_turns: schema.codexTurns,
   openai_costs: schema.openaiCosts,
   alerts: schema.alerts,

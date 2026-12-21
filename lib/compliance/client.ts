@@ -4,6 +4,7 @@
 // Anthropic Compliance API client. Endpoints per the
 // published docs; LIVE-VERIFIED against an Enterprise tenant
 // (chats + messages + activities all pulling clean). HTTP only: no DB access, no config reads.
+import { withoutNul } from '@/lib/api/json';
 import { withBackoff } from '@/lib/ingestion/scheduler';
 
 const BASE = 'https://api.anthropic.com/v1/compliance';
@@ -80,7 +81,7 @@ async function complianceGet<T>(apiKey: string, path: string, params: Record<str
       const text = await response.text();
       throw new ComplianceApiError(response.status, text.slice(0, 500));
     }
-    return response.json() as Promise<T>;
+    return withoutNul(await response.json() as T);
   });
 }
 

@@ -41,6 +41,6 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json({ ok: true, isSample: built === null, ...result, errors });
   } catch (err) {
-    return errorResponse('api/admin/digest/test', err, { message: 'Test send failed: check the email (SMTP) and Slack settings. Details are in the server log.' });
+    return errorResponse('api/admin/digest/test', err, { message: 'Test send failed: check the email (SMTP), Slack and Teams settings. Details are in the server log.' });
   }
 }

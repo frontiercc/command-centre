@@ -39,6 +39,7 @@ export const JOB_CATALOG: readonly JobCatalogEntry[] = [
   { name: 'code_hourly_aggregation', label: 'Developer Pulse aggregation' },
   { name: 'use_case_tracker', label: 'Use case tracker' },
   { name: 'use_case_session_judge', label: 'Use case session judging', infrequent: true },
+  { name: 'reply_outcomes', label: 'First-time answer checks', infrequent: true },
   { name: 'process_mining', label: 'Department process mining', infrequent: true },
   { name: 'finance_drift_alert', label: 'FinOps reconciliation-drift alert' },
   { name: 'code_classifier', label: 'Code classifier' },
@@ -51,7 +52,7 @@ export const JOB_CATALOG: readonly JobCatalogEntry[] = [
   { name: 'weekly_digest', label: 'Weekly digest' },
   { name: 'anomaly_detection', label: 'Anomaly detection', infrequent: true },
   { name: 'system_health_alerts', label: 'System health alerts' },
-  { name: 'alerts_slack_sweep', label: 'High-priority alerts to Slack' },
+  { name: 'alerts_slack_sweep', label: 'High-priority alerts to Slack and Teams' },
 ];
 
 export function jobLabel(name: string): string {

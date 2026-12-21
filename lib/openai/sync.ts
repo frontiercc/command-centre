@@ -43,7 +43,10 @@
 // file's end_time). The cursor moves only after a file is fully stored, so a
 // failure retries that file next run. Delivery is at least once: every row id
 // is derived from OpenAI's own ids, so a repeated event is a no-op.
-import { eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, lte, ne, sql } from 'drizzle-orm';
+import { connectorOf, summariseReply } from '@/lib/compliance/session-turns';
+import { badRecordReason, syncErrorText } from '@/lib/db/bad-record';
+import { agentActionsOn, agentActionsSince, storeAgentAction } from '@/lib/agent-actions/store';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
@@ -105,6 +108,8 @@ export interface OpenAiSyncStats {
   costRecords: number;
   /** Codex tool calls stored (Developer Pulse's actions, failures and commits). */
   codexActions: number;
+  /** ChatGPT and Codex reply openings kept on their prompts (first 50 words). */
+  replyOpenings: number;
   badLines: number;
   errors: string[];
   /**
@@ -119,7 +124,7 @@ export function emptyStats(): OpenAiSyncStats {
   return {
     files: 0, records: 0, prompts: { chatgpt_chat: 0, chatgpt_work: 0, codex: 0 },
     repeats: 0, workInCodexLog: 0, noPerson: 0, tooOld: 0, excluded: 0, skillUses: 0, connectorCalls: 0,
-    replies: 0, codexTurns: 0, costRecords: 0, codexActions: 0, badLines: 0, errors: [],
+    replies: 0, codexTurns: 0, costRecords: 0, codexActions: 0, replyOpenings: 0, badLines: 0, errors: [],
   };
 }
 
@@ -145,6 +150,8 @@ interface CodexLogRecord extends Envelope {
   client_id?: string;
   event_details?: {
     session_id?: string; prompt_text?: string; model?: string;
+    // PROMPT_RESPONSE_RECEIVED: Codex's reply (its first 50 words are kept, lib/compliance/session-turns.ts).
+    response_text?: string;
     // APP_MCP_CALL: the MCP tool's name and optional metadata naming its connector.
     name?: string; tool_meta?: { connector?: unknown };
     // TOOL_CALL_*: the tool and its input (read only to spot a commit).
@@ -269,6 +276,40 @@ export function interpretRecord(raw: unknown, floors: { cowork: number; code: nu
   }
 
   return { kind: 'skip', reason: 'not_a_prompt' };
+}
+
+/** A ChatGPT or Codex reply: its first 50 words are kept on the prompt it answered. */
+export interface ReplyRow { platform: 'chatgpt' | 'codex'; sessionId: string; email: string; occurredAt: number; text: string; model: string | null }
+
+/**
+ * Decides whether a record is a ChatGPT or Codex reply. Pure, like interpretRecord. ChatGPT: an
+ * assistant CONVERSATION_MESSAGE with text. Codex: a CODEX_LOG PROMPT_RESPONSE_RECEIVED with
+ * response_text (ChatGPT Work's CODEX_WORK_* records are left out, as for prompts).
+ */
+export function interpretReply(raw: unknown, floors: { cowork: number; code: number }): ReplyRow | null {
+  const rec = raw as Envelope;
+  if (!rec || typeof rec !== 'object') return null;
+  const email = rec.actor?.user_email ?? '';
+  if (!isPlainEmail(email)) return null;
+  if (rec.type === 'CONVERSATION_MESSAGE') {
+    const r = rec as ConversationMessageRecord;
+    const m = r.message;
+    if (m?.author?.type !== 'assistant' || m.content?.type !== 'text' || !r.conversation?.id) return null;
+    const text = (m.content.value ?? '').trim();
+    const occurredAt = toSeconds(m.created_at) ?? toSeconds(r.timestamp);
+    if (!text || occurredAt === null || occurredAt < floors.cowork) return null;
+    return { platform: 'chatgpt', sessionId: `chatgpt:${r.conversation.id}`, email, occurredAt, text, model: m.author.model ?? null };
+  }
+  if (rec.type === 'CODEX_LOG') {
+    const r = rec as CodexLogRecord;
+    if (r.event_type !== 'PROMPT_RESPONSE_RECEIVED' || (r.client_id ?? '').startsWith('CODEX_WORK_')) return null;
+    const text = (r.event_details?.response_text ?? '').trim();
+    const sessionId = r.event_details?.session_id;
+    const occurredAt = toSeconds(r.timestamp);
+    if (!text || !sessionId || occurredAt === null || occurredAt < floors.code) return null;
+    return { platform: 'codex', sessionId: `codex:${sessionId}`, email, occurredAt, text, model: r.event_details?.model ?? null };
+  }
+  return null;
 }
 
 /** Skills a ChatGPT reply used, or a connector call from the Codex log. No text. */
@@ -541,6 +582,8 @@ interface PendingAlert {
   intent: IntentMatch[];
   /** Names of files attached to the message (ChatGPT only). */
   files: string[];
+  /** Set for a reply's opening: the alert says it was found in a ChatGPT or Codex reply. */
+  via?: string;
 }
 
 /**
@@ -559,6 +602,8 @@ async function storeRecords(
   const nowS = Math.floor(Date.now() / 1000);
   const customCategories = await getCustomCategories();
   const pending: PendingAlert[] = [];
+  const recordActions = await agentActionsOn();
+  const actionsSince = await agentActionsSince();
   // Identity conflicts this file created; their alerts are raised after it commits.
   const newConflicts: NewConflict[] = [];
 
@@ -602,6 +647,8 @@ async function storeRecords(
     // Each person's latest prompt in this file, written once at the end: the
     // OTel receivers keep users.last_seen_at current, and so does this.
     const lastSeen = new Map<string, number>();
+    // Stored once every prompt in the file is: a file does not promise its records are in order.
+    const replies: ReplyRow[] = [];
 
     for (const raw of records) {
       stats.records++;
@@ -614,7 +661,9 @@ async function storeRecords(
           const activity = interpretActivity(raw, floors);
           const action = interpretCodexAction(raw, floors);
           const spend = interpretSpend(raw, floors);
-          if (isExcluded(activity?.email ?? action?.email ?? spend?.email ?? null)) { stats.excluded++; continue; }
+          const reply = interpretReply(raw, floors);
+          if (isExcluded(activity?.email ?? action?.email ?? spend?.email ?? reply?.email ?? null)) { stats.excluded++; continue; }
+          if (reply) replies.push(reply);
           if (activity) await storeActivity(tx, activity, await personFor(activity.email, activity.surface, openAiAccountOf(raw, activity.email)), stats);
           if (action) {
             const inserted = await tx.insert(schema.codexActions).values({
@@ -623,6 +672,16 @@ async function storeRecords(
               occurred_at: action.occurredAt,
             }).onConflictDoNothing().returning({ id: schema.codexActions.id });
             if (inserted.length > 0) stats.codexActions++;
+            if (recordActions && action.occurredAt >= actionsSince) {
+              const log = raw as CodexLogRecord;
+              // A connector's tool is named mcp__<connector>__<tool>, as Claude's are: its arguments are never kept.
+              const connector = connectorOf(action.toolName ?? '');
+              await storeAgentAction(tx, {
+                id: action.id, userId: await personFor(action.email, 'code', openAiAccountOf(raw, action.email)), surface: 'code', source: 'codex',
+                sessionId: action.sessionId, occurredAt: action.occurredAt, occurredMs: Date.parse(String(log.timestamp)) || null, toolName: connector?.tool ?? action.toolName ?? 'unknown', connector: connector?.server ?? null,
+                toolInput: log.event_details?.tool_input, outcome: action.failed ? 'failed' : 'succeeded', client: log.client_id ?? null,
+              });
+            }
           }
           if (spend) {
             const surface = spend.kind === 'turn' || (spend.kind === 'cost' && spend.product === 'codex') ? 'code' : 'cowork';
@@ -659,6 +718,7 @@ async function storeRecords(
 
       if (inserted.length === 0) { stats.repeats++; continue; }
       stats.prompts[row.source]++;
+      await takeOverReply(tx, row.id, row.sessionId, row.occurredAt);
       lastSeen.set(userId, Math.max(lastSeen.get(userId) ?? 0, row.occurredAt));
 
       if (row.surface === 'cowork') {
@@ -693,6 +753,20 @@ async function storeRecords(
       }
     }
 
+    for (const reply of replies.sort((a, b) => a.occurredAt - b.occurredAt)) {
+      const stored = await storeReply(tx, reply);
+      if (!stored) continue;
+      stats.replyOpenings++;
+      const matches = detectPiiWithMatches(stored.opening);
+      if (matches.length > 0) {
+        pending.push({
+          userId: stored.userId, source: stored.source, surface: reply.platform === 'codex' ? 'code' : 'cowork',
+          messageId: stored.promptId, sessionId: reply.sessionId, text: stored.opening, pii: matches, intent: [], files: [],
+          via: reply.platform === 'codex' ? 'a Codex reply' : 'a ChatGPT reply',
+        });
+      }
+    }
+
     // The prompt's own time, never the sync's (the export runs hours behind),
     // and never moved backwards by an older file.
     for (const [userId, at] of lastSeen) {
@@ -704,6 +778,41 @@ async function storeRecords(
 
   for (const c of newConflicts) await raiseIdentityConflictAlert(client, c.input, c.conflictId);
   return pending;
+}
+
+const isPrompt = () => inArray(schema.coworkMessages.message_type, ['cowork_user_message', 'code_user_message']);
+
+/**
+ * Keeps a reply's first 50 words on the prompt it answered: the latest prompt in the same
+ * conversation or Codex session at or before the reply. A later reply before the next prompt
+ * replaces it, so the prompt keeps the final reply, as for Claude's; an earlier one delivered late
+ * or again does not. Returns the prompt it was written to, or null when nothing was written.
+ */
+async function storeReply(tx: TypedClient, reply: ReplyRow): Promise<{ promptId: string; userId: string; source: OpenAiSource; opening: string } | null> {
+  const summary = summariseReply(reply.text, reply.model);
+  if (!summary) return null;
+  const m = schema.coworkMessages;
+  const target = (await tx.select({ id: m.id, user_id: m.user_id, source: m.source, reply_at: m.reply_at, opening: m.reply_opening }).from(m)
+    .where(and(eq(m.session_id, reply.sessionId), isPrompt(), lte(m.occurred_at, reply.occurredAt)))
+    .orderBy(desc(m.occurred_at), desc(m.seq)).limit(1))[0];
+  if (!target || !target.user_id) return null;
+  if (target.reply_at !== null && Number(target.reply_at) > reply.occurredAt) return null;
+  if (Number(target.reply_at) === reply.occurredAt && target.opening === summary.opening) return null; // the same reply again
+  await tx.update(m).set({
+    reply_at: reply.occurredAt, reply_opening: summary.opening, reply_words: summary.words, reply_has_code: summary.hasCode ? 1 : 0, reply_model: summary.model,
+  }).where(eq(m.id, target.id));
+  return { promptId: target.id, userId: target.user_id, source: target.source as OpenAiSource, opening: summary.opening };
+}
+
+/** A prompt that arrives after its own reply takes that reply from the prompt before it, where it was kept meanwhile. */
+async function takeOverReply(tx: TypedClient, promptId: string, sessionId: string, occurredAt: number): Promise<void> {
+  const m = schema.coworkMessages;
+  const before = (await tx.select({ id: m.id, at: m.reply_at, opening: m.reply_opening, words: m.reply_words, code: m.reply_has_code, model: m.reply_model }).from(m)
+    .where(and(eq(m.session_id, sessionId), isPrompt(), lte(m.occurred_at, occurredAt), ne(m.id, promptId)))
+    .orderBy(desc(m.occurred_at), desc(m.seq)).limit(1))[0];
+  if (!before || before.at === null || Number(before.at) <= occurredAt) return;
+  await tx.update(m).set({ reply_at: before.at, reply_opening: before.opening, reply_words: before.words, reply_has_code: before.code, reply_model: before.model }).where(eq(m.id, promptId));
+  await tx.update(m).set({ reply_at: null, reply_opening: null, reply_words: null, reply_has_code: null, reply_model: null }).where(eq(m.id, before.id));
 }
 
 /**
@@ -792,11 +901,47 @@ async function storeSpend(tx: TypedClient, s: SpendRow, userId: string | null, s
   if (inserted.length > 0) stats.costRecords++;
 }
 
+/**
+ * One file, in one transaction. When PostgreSQL refuses a record in it, the file is stored again a
+ * record at a time, leaving out only what it refuses, so one record never holds up the log behind it.
+ */
+async function storeFile(
+  client: TypedClient, records: unknown[], floors: { cowork: number; code: number }, stats: OpenAiSyncStats,
+  userCache: Map<string, string>, excluded: ReadonlySet<string>,
+): Promise<PendingAlert[]> {
+  const before = structuredClone(stats);
+  try {
+    return await storeRecords(client, records, floors, stats, userCache, excluded);
+  } catch (err) {
+    if (!badRecordReason(err)) throw err;
+  }
+  Object.assign(stats, before);
+  userCache.clear(); // people the undone transaction created no longer exist
+  const alerts: PendingAlert[] = [];
+  let refused = 0, reason = '';
+  // Replies last, in time order, as storeRecords would.
+  const replyTime = new Map(records.map(r => [r, interpretReply(r, floors)?.occurredAt ?? 0]));
+  for (const record of [...records].sort((a, b) => replyTime.get(a)! - replyTime.get(b)!)) {
+    const kept = structuredClone(stats);
+    try {
+      alerts.push(...await storeRecords(client, [record], floors, stats, userCache, excluded));
+    } catch (err) {
+      if (!badRecordReason(err)) throw err;
+      Object.assign(stats, kept);
+      userCache.clear();
+      refused++;
+      reason = syncErrorText(err);
+    }
+  }
+  if (refused > 0) stats.errors.push(`${refused} ${refused === 1 ? 'record' : 'records'} could not be stored: ${reason}`);
+  return alerts;
+}
+
 /** Same as the OTel receivers: never awaited inside the sync, never lost silently. */
 function raiseAlerts(alerts: PendingAlert[]): void {
   for (const a of alerts) {
     if (a.pii.length > 0) {
-      createPiiAlertsWithDedup(a.userId, a.pii, a.text, a.messageId, a.surface, `${OPENAI_SOURCE_LABELS[a.source]} (OpenAI Compliance API)`).catch((e: Error) => {
+      createPiiAlertsWithDedup(a.userId, a.pii, a.text, a.messageId, a.surface, a.via ?? `${OPENAI_SOURCE_LABELS[a.source]} (OpenAI Compliance API)`).catch((e: Error) => {
         console.error('[openai-sync] pii alert error:', e.message);
         void recordPiiAlertFailure(a.surface, a.messageId, e);
       });
@@ -889,7 +1034,7 @@ export async function runOpenAiSync(opts: RunOptions = {}): Promise<OpenAiSyncSt
           const text = await downloadLogFile(apiKey, scope, file.id);
           const { records, badLines } = parseJsonl(text);
           stats.badLines += badLines;
-          const alerts = await storeRecords(client, records, floors, stats, userCache, excluded);
+          const alerts = await storeFile(client, records, floors, stats, userCache, excluded);
           stats.files++;
           budget--;
           share--;
@@ -909,7 +1054,7 @@ export async function runOpenAiSync(opts: RunOptions = {}): Promise<OpenAiSyncSt
         if (!page.has_more) break;
       }
     } catch (err) {
-      stats.errors.push(`${eventType}: ${err instanceof Error ? err.message : String(err)}`);
+      stats.errors.push(`${eventType}: ${syncErrorText(err)}`);
       // A rolled-back file may have created people that no longer exist.
       userCache.clear();
     }
@@ -931,7 +1076,7 @@ export async function importOpenAiFiles(files: unknown[][], nowS: number = Math.
   const userCache = new Map<string, string>();
   const excluded = await loadExcludedEmails();
   for (const records of files) {
-    raiseAlerts(await storeRecords(client, records, floors, stats, userCache, excluded));
+    raiseAlerts(await storeFile(client, records, floors, stats, userCache, excluded));
     stats.files++;
   }
   return stats;

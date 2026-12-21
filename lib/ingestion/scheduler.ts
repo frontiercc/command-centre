@@ -41,6 +41,7 @@ let schedulerGeneration = 0;
 // Session descriptions run alongside the cycle, never inside it (see runCycle).
 let descriptionRunInFlight = false;
 let judgeRunInFlight = false;
+let outcomeRunInFlight = false;
 let openAiSyncInFlight = false;
 let anomalyRunInFlight = false;
 // The page-figures refresh runs alongside the cycle too; its cadence is kept in memory because
@@ -105,6 +106,7 @@ async function claimSessionDescriptionRun(): Promise<boolean> {
     await setConfigValue('pulseSessionDescriptionsLastRun', new Date().toISOString());
     return true;
   } catch (err) {
+    descriptionRunInFlight = false; // set just before the write that failed: leaving it would stop the job until a restart
     console.error('[Scheduler] Could not check session descriptions:', err instanceof Error ? err.message : err);
     return false;
   }
@@ -126,7 +128,29 @@ async function claimUseCaseJudgeRun(): Promise<boolean> {
     await setConfigValue('useCaseJudgeLastRun', new Date().toISOString());
     return true;
   } catch (err) {
+    judgeRunInFlight = false; // set just before the write that failed: leaving it would stop the job until a restart
     console.error('[Scheduler] Could not check use case judging:', err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+/**
+ * Whether to start a reply-outcome run now (hourly, never while one is in
+ * flight). Marks the run as started when it returns true. Never throws.
+ */
+async function claimReplyOutcomeRun(): Promise<boolean> {
+  try {
+    if (outcomeRunInFlight) return false;
+    if (await getConfigValue('replyOutcomesEnabled') === 'false') return false;
+    const lastRun = await getConfigValue('replyOutcomesLastRun');
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    if (lastRun && lastRun >= oneHourAgo) return false;
+    outcomeRunInFlight = true;
+    await setConfigValue('replyOutcomesLastRun', new Date().toISOString());
+    return true;
+  } catch (err) {
+    outcomeRunInFlight = false; // set just before the write that failed: leaving it would stop the job until a restart
+    console.error('[Scheduler] Could not check reply outcomes:', err instanceof Error ? err.message : err);
     return false;
   }
 }
@@ -151,6 +175,7 @@ async function claimAnomalyDetectionRun(): Promise<boolean> {
     await setConfigValue('anomalyDetectionLastRun', new Date().toISOString());
     return true;
   } catch (err) {
+    anomalyRunInFlight = false; // set just before the write that failed: leaving it would stop the job until a restart
     console.error('[Scheduler] Could not check anomaly detection:', err instanceof Error ? err.message : err);
     return false;
   }
@@ -386,6 +411,17 @@ async function runCycle(): Promise<void> {
     }).finally(() => { judgeRunInFlight = false; });
   }
 
+  // Did the AI's answers work first time (lib/pulse/reply-outcomes.ts) — hourly. STARTED,
+  // NOT AWAITED, like session descriptions: a first fill can be many calls.
+  if (await claimReplyOutcomeRun()) {
+    void runJob('reply_outcomes', 'First-time answer checks', async () => {
+      const { runReplyOutcomeJob } = await import('@/lib/pulse/reply-outcomes');
+      const r = await runReplyOutcomeJob();
+      if (r.sessions) console.log(`[Scheduler] Reply outcomes: ${r.judged} sessions judged (${r.answers} answers), ${r.failed} not read`);
+      if (r.apiError) throw new Error(`Reply outcome model call failed: ${r.apiError}`);
+    }).finally(() => { outcomeRunInFlight = false; });
+  }
+
   // Department process mining — scheduled LLM synthesis (cadence-guarded inside the job)
   await runJob('process_mining', 'Process mining job', async () => {
     await runProcessMiningJob();
@@ -514,7 +550,7 @@ async function runCycle(): Promise<void> {
   // their own logging — mirrors the other briefing jobs' guard structure,
   // just encapsulated in lib/digest/schedule.ts for unit testability.)
   await runJob('weekly_digest', 'Weekly Exec Digest', async () => {
-    await runDigestJob();
+    if ((await runDigestJob())?.skipped) return JOB_SKIPPED;
   });
 
   // AI anomaly detection (risk scoring), once a day. Until this it ran only
@@ -537,9 +573,9 @@ async function runCycle(): Promise<void> {
     if (!(await runSystemHealthAlertsJob())) return JOB_SKIPPED;
   });
 
-  // High-Priority Alerts -> Slack — hourly sweep (self-guards its own cadence + cursor inside)
+  // High-Priority Alerts -> Slack and Teams — hourly sweep (self-guards its own cadence + cursor inside)
   await runJob('alerts_slack_sweep', 'Alerts Slack sweep', async () => {
-    await runAlertSlackSweepJob();
+    if ((await runAlertSlackSweepJob())?.skipped) return JOB_SKIPPED;
   });
 
   // Skills discovery no longer runs on a schedule: no page shows its results since the Work Pulse

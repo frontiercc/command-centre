@@ -15,9 +15,14 @@
 export const UNTRUSTED_TAG = 'untrusted_text';
 
 const TAG_RE = /<\s*\/?\s*untrusted_text\b[^>]*>/gi;
+/** Half of an emoji or other two-part character, left by cutting text to a length: the API refuses the whole request. */
+const HALF_CHARACTER_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 export function fenceUntrusted(text: string): string {
-  return `<${UNTRUSTED_TAG}>\n${text.replace(TAG_RE, '')}\n</${UNTRUSTED_TAG}>`;
+  let inside = text;
+  // Until none is left: taking one tag out of another can leave a whole one behind.
+  for (let before = ''; before !== inside;) { before = inside; inside = inside.replace(TAG_RE, ''); }
+  return `<${UNTRUSTED_TAG}>\n${inside.replace(HALF_CHARACTER_RE, '')}\n</${UNTRUSTED_TAG}>`;
 }
 
 export const UNTRUSTED_TEXT_RULE =

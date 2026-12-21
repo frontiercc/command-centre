@@ -68,7 +68,7 @@ Command Centre's AI features call the Anthropic API with your organisation's key
 
 With **Connect to Claude through** set to **Amazon Bedrock**, the same calls, with the same content, go instead to Amazon Bedrock in your AWS account, in the region you set, through Amazon's cross-region inference profile for that geography (EU, US or Asia Pacific). Your agreement with AWS governs them, and no Anthropic API key is used.
 
-Model calls are the main path by which prompt-derived text leaves your infrastructure; Slack, described under Sub-processors, is the other. The optional archive taken before retention deletes data writes expiring records, including stored prompts, to an Amazon S3 bucket you name.
+Model calls are the main path by which prompt-derived text leaves your infrastructure; Slack and Microsoft Teams, described under Sub-processors, are the other. The optional archive taken before retention deletes data writes expiring records, including stored prompts, to an Amazon S3 bucket you name.
 
 The application makes no call to Anthropic beyond those listed in this document and none to the Command Centre project. The destinations the Hub calls, depending on which features you use, are these.
 
@@ -77,6 +77,7 @@ The application makes no call to Anthropic beyond those listed in this document 
 | `api.anthropic.com` | Model calls, model list, key tests, and the Compliance, Analytics and Admin API pulls | As described in this document |
 | `bedrock-runtime.<region>.amazonaws.com` | Model calls and the key test, only with Amazon Bedrock chosen | As described in this document, plus the Bedrock API key |
 | Your Slack incoming-webhook URLs | Weekly Digest, high-priority alerts, Weekly Highlights | Described under Sub-processors |
+| Your Microsoft Teams Workflows webhook URLs | Weekly Digest, high-priority alerts | Described under Sub-processors |
 | Your SMTP relay | Weekly Digest email, password reset email | Described under Sub-processors |
 | `api.chatgpt.com`, and the short-lived download links it returns | Reading ChatGPT and Codex activity from OpenAI's Compliance API | To `api.chatgpt.com`: the OpenAI Admin API key, your workspace and organisation IDs, and how far the sync has read. The download links receive no key |
 | `api.github.com` | Developer Pulse GitHub overlay | Access token and repository names |
@@ -101,6 +102,7 @@ The table lists every model call in the application. Defaults are the values a f
 | Work classifier | Every 5 minutes, batches of 25 prompts | Work Pulse classifier model (Haiku) | Claude Cowork, ChatGPT Work and ChatGPT Chat prompts, masked, up to 4,000 characters; Claude Chat prompts, masked, in full; tool, skill and connector names; pseudonymous ids | Work Pulse off; Classify ChatGPT prompts off (ChatGPT prompts only) |
 | Code session classifier | Every 30 minutes | Developer Pulse classifier model (Haiku) | Claude Code and Codex session metadata; first prompt masked, up to 200 characters | Classifier or Developer Pulse off; prompts off sends metadata only; Classify Codex sessions off (Codex sessions only) |
 | Session descriptions | Hourly, up to 400 sessions | Core AI model (Haiku) | Up to 8 prompts per session, masked, 600 characters each | Session descriptions off |
+| Did the AI's answers work first time? | Hourly, up to 200 finished sessions, 8 per call | Core AI model (Haiku) | Claude Code, Claude Cowork, ChatGPT and Codex sessions: each prompt, cleaned and masked, up to 1,000 characters, and the first 50 words of the reply to it, masked | Admin → Work Pulse, "Did the AI's answers work first time?" off; Classify ChatGPT prompts or Classify Codex sessions off (that platform only) |
 | Human time estimates | Hourly (Claude Cowork and ChatGPT); with the classifier (Claude Code and Codex) | Core AI model; Developer Pulse classifier model | Up to 8 masked prompts, output file names (Claude Cowork only), connector names, department name | Human time off, per surface |
 | Briefings | Weekly, monthly, or on request | Briefing models (Sonnet; personal follows Core AI) | Computed figures, kinds of work, department names; the personal briefing also the person's display name | Work Pulse or Developer Pulse off (scheduled runs) |
 | Dashboard briefing | On opening the Dashboard, cached up to 10 minutes | Core AI model (Haiku) | Organisation figures, recent alert titles, use case titles, acceptable use policy | Always on |
@@ -125,6 +127,7 @@ The table lists every model call in the application. Defaults are the values a f
 | Work classifier | `lib/pulse/tier-config.ts`, `lib/pulse/classifier.ts` |
 | Code session classifier | `lib/pulse/code/classifier-prompt.ts` |
 | Session descriptions | `lib/pulse/session-descriptions.ts` |
+| Did the AI's answers work first time? | `lib/pulse/reply-outcomes-prompt.ts`, `lib/pulse/reply-outcomes.ts` |
 | Human time estimates | `lib/pulse/session-estimates.ts`, `lib/pulse/human-time.ts` |
 | Briefings | `lib/pulse/briefings/`, `lib/pulse/code/briefing.ts` |
 | Dashboard briefing | `app/api/ai/briefing/route.ts` |
@@ -178,6 +181,10 @@ When Human time is on for Code, the same call also receives lines added and remo
 ### Session descriptions
 
 For Claude Cowork sessions and Claude Chat and ChatGPT conversations that the frontier views can show (Tier 3 work or a capability in the last 30 days), a background job writes one sentence describing what the work was. The call carries up to eight of the session's prompts, each masked and truncated to 600 characters, with the classifier's kind of work and the connector names. A reply is accepted only if it is a single sentence of at most 220 characters with no line breaks and every number in it appears in the prompts; one repair attempt is allowed, and a session is abandoned after three refused attempts. The accepted sentence is masked again, labelled "AI summary", shown only to administrators, managers and the person concerned, and deleted when the Cowork retention window for its session passes. Switching descriptions off stops new ones and hides existing ones.
+
+### Did the AI's answers work first time?
+
+For Claude Code, Claude Cowork, ChatGPT and Codex sessions that carry the opening of the replies (from Claude Code's telemetry, Anthropic's Compliance API or OpenAI's), a background job reads each finished session once it has been quiet for two hours, and again when it has new prompts. The call carries each prompt the person typed, cleaned and masked and cut to 1,000 characters, and the first 50 words of the reply to it, masked, with the name of the assistant it ran on. A long session sends its first 10 and last 40 turns. From what the person asked next, it says whether each answer worked first time, needed correcting, came back as a question or was given up on. When an answer didn't work, it also gives a reason from a fixed list and a note of at most 12 words. The reply must match a fixed shape; outcomes for turns not asked about are dropped, and the note has digits, paths, links and personal data removed before it is stored. Only these labels and the note are stored, on the prompt's row, labelled AI-judged. Retention's strip mode clears the note with the prompt. Claude in Office and Google prompts are never sent: they carry no reply. ChatGPT sessions are not sent while **Classify ChatGPT prompts** is off, nor Codex sessions while **Classify Codex sessions** is off. Switching it off stops new judgements and hides the panels.
 
 ### Human time estimates
 
@@ -325,9 +332,9 @@ An administrator can generate a draft post describing what the past week's work 
 
 ## The Anthropic Compliance API pull
 
-For Claude for Enterprise organisations, Command Centre reads Claude Chat activity back from Anthropic's Compliance API with your Compliance Access Key. The pull involves no model call. Every request is an HTTPS GET to `api.anthropic.com` carrying only the key, pagination cursors, chat identifiers, page sizes, sort order and a date bound. No prompt text, personal data or other content is sent. The sync runs every two minutes by default. It asks Anthropic only for messages within your Chat retention window or the configured backfill window, whichever is shorter. The client makes no deletion call.
+For Claude for Enterprise organisations, Command Centre reads Claude Chat, Claude Cowork and Claude Code activity back from Anthropic's Compliance API with your Compliance Access Key. The pull involves no model call. Every request is an HTTPS GET to `api.anthropic.com` carrying only the key, pagination cursors, chat identifiers, page sizes, sort order and a date bound. No prompt text, personal data or other content is sent. The sync runs every two minutes by default. It asks Anthropic only for messages within your Chat retention window or the configured backfill window, whichever is shorter. The client makes no deletion call.
 
-Command Centre stores what a person sent and a description of what Claude did, never what Claude said. User prompts are stored as text, beside Claude Cowork prompts, with the names of any attached files, and go through the same personal-data and intent detection as other surfaces. Assistant replies are reduced to metadata: the model, the number of artifacts and generated files, and the names of any connectors it called. Their text is never written to the database. Claude Chat prompts are stored in full rather than truncated to the 4,000-character limit applied to telemetry. The organisation activity feed is a separate, optional sync, off by default, which stores audit-event metadata only.
+For Claude Chat, Command Centre stores what a person sent and a description of what Claude did, never what Claude said. User prompts are stored as text, beside Claude Cowork prompts, with the names of any attached files, and go through the same personal-data and intent detection as other surfaces. Assistant replies are reduced to metadata: the model, the number of artifacts and generated files, and the names of any connectors it called. Their text is never written to the database. Claude Chat prompts are stored in full rather than truncated to the 4,000-character limit applied to telemetry. The organisation activity feed is a separate, optional sync, off by default, which stores audit-event metadata only.
 
 With the same key, Command Centre also reads Claude Cowork sessions (in Anthropic's cloud and in Claude Desktop) and Claude Code sessions from the Compliance API's session endpoints, the same read-only way: a GET with the key, a date bound, page sizes and session identifiers. A session is read once it has been quiet for five minutes. Command Centre keeps from each transcript:
 
@@ -335,9 +342,13 @@ With the same key, Command Centre also reads Claude Cowork sessions (in Anthropi
 - the first 50 words of Claude's final reply to each prompt, with its word count, whether it contains code and the model;
 - for a session telemetry never sent, the names of the tools Claude used and whether each succeeded, never their inputs or results.
 
-It discards the rest of the transcript once read: the rest of each reply, tool inputs and results, and the text Claude's apps add to a session themselves. Anthropic's export does not mark which messages a person typed, so Command Centre removes a helper agent's instructions (which Claude writes into its own tool call) and recognises the text Claude Code and Claude Cowork add by how it starts. Where telemetry saw the session, telemetry decides which prompts count: Command Centre fills the words into a prompt that telemetry sent redacted, adds the reply's opening, and keeps nothing else from the transcript. Each prompt is stored once. Claude Code's own telemetry can also send reply text (`OTEL_LOG_ASSISTANT_RESPONSES`, see [Connect Claude](connect-claude.md)); the same 50 words are kept from it. Reply openings are checked for personal data and raise an alert like a prompt; they are not sent to any model.
+It discards the rest of the transcript once read: the rest of each reply, tool inputs and results, and the text Claude's apps add to a session themselves. Anthropic's export does not mark which messages a person typed, so Command Centre removes a helper agent's instructions (which Claude writes into its own tool call) and recognises the text Claude Code and Claude Cowork add by how it starts. Where telemetry saw the session, telemetry decides which prompts count: Command Centre fills the words into a prompt that telemetry sent redacted, adds the reply's opening, and keeps nothing else from the transcript. Each prompt is matched to telemetry's copy, so it is stored once. Claude Cowork does not say which telemetry session a transcript belongs to, so a prompt that cannot be matched with certainty is kept, and can occasionally be counted twice. Claude Code's own telemetry can also send reply text (`OTEL_LOG_ASSISTANT_RESPONSES`, see [Connect Claude](connect-claude.md)); the same 50 words are kept from it. Reply openings are checked for personal data and raise an alert like a prompt. They are sent to Claude, masked, for one feature: [Did the AI's answers work first time?](#did-the-ais-answers-work-first-time)
 
 Within Command Centre, Claude Chat prompts are part of Work Pulse: the Work classifier sorts each one into a tier and a kind of work, and a conversation with Tier 3 work can receive a session description. Both calls are described above and send the prompt masked. The intent severity assessment also sends prompt text, and a governance report can carry that assessment's reasoning, which may quote the prompt. Claude Chat prompts are not judged against use cases or mined for processes.
+
+## Agent actions
+
+While an administrator has **Record what AI agents do** switched on (Admin → Ingestion; off by default), the Hub keeps a record of each action Claude Code, Claude Cowork and Codex take, for the Audit Log's Agent actions tab: the tool, the command, file or web address it acted on, the reason Claude gave for it, whether it ran and who or what decided, and the machine when Claude Code sends it. Code hides passwords, keys and personal data before anything is saved, where it can recognise them; an unusual one could be missed. **No part of it is sent to any model.** Command output, and what file tools and connectors read or write, are never stored; text typed into a command itself is part of the command.
 
 ## The OpenAI Compliance API pull
 
@@ -348,10 +359,11 @@ The sync runs about every five minutes and reads four logs: ChatGPT conversation
 What it stores:
 
 - ChatGPT Chat and ChatGPT Work prompts, beside Claude Cowork prompts, and Codex prompts, beside Claude Code prompts: the first 4,000 characters and a 250-character preview, with the names of files attached in ChatGPT. They go through the same personal-data and intent detection as other prompts.
-- For each ChatGPT reply, its model, its time, and how many files the export lists on it and their names (names only, never a folder, with personal data masked). Never its text or the files' contents.
+- For each ChatGPT reply, its model, its time, and how many files the export lists on it and their names (names only, never a folder, with personal data masked), and the first 50 words of its text with its word count and whether it contains code, kept on the prompt it answered. Never the rest of the text or the files' contents.
+- For each Codex response (`PROMPT_RESPONSE_RECEIVED` in the Codex log), the first 50 words of its text, its word count and whether it contains code, kept on the prompt it answered. Reply openings are checked for personal data and raise an alert like a prompt.
 - The names of the skills ChatGPT used and of the connectors called through Codex and ChatGPT Work.
 - For each Codex turn, the model, token counts and OpenAI's own cost figures.
-- For each Codex tool call, the tool name, whether it failed and whether it was a `git commit`. The command is read only to spot a commit and is never stored.
+- For each Codex tool call, the tool name, whether it failed and whether it was a `git commit`. The command is read to spot a commit, and is stored only while [Agent actions](#agent-actions) is on.
 - OpenAI's hourly cost records: tokens and cost per person, model and product.
 
 Everything else in the log files is discarded once the file is read. A prompt with no single plain email address is skipped, and nothing is written for people on the exclusion list.
@@ -366,6 +378,7 @@ ChatGPT prompts are part of Work Pulse and Codex sessions part of Developer Puls
 | Code session classifier, and Code human time estimates | No | First prompt masked; later prompts when Code human time is on | Classify Codex sessions off |
 | Session descriptions | Prompts of conversations with Tier 3 work or a capability, masked | No | Session descriptions off |
 | Human time estimates (Work) | Prompts, masked | No | Human time off |
+| Did the AI's answers work first time? | Prompts and the first 50 words of each reply, masked | Prompts and the first 50 words of each reply, masked | Classify ChatGPT prompts or Classify Codex sessions off |
 | Use case session judging | Prompts, cleaned | Prompts, cleaned | Use Cases content off |
 | Process mining | Prompts, cleaned | Prompts, cleaned | Use Cases content off |
 | Skill drafting | Prompts, cleaned | No | Use Cases content off |
@@ -462,7 +475,7 @@ With no key, the following continue to work in full:
 - FinOps chargeback and Spend Review cost figures;
 - the Skills and Connectors Board, the Weekly Digest and the Metrics Connector;
 - use case tracking through codified skills;
-- alerts to Slack;
+- alerts to Slack and Microsoft Teams;
 - retention, export and erasure.
 
 Everything in the inventory stops, including governance reports, which are model-written. Figures that depend on the AI-judged kind of work, such as Spend Review's comparison with colleagues on the same work, lose that breakdown.
@@ -480,11 +493,12 @@ Because Command Centre runs on infrastructure you control, under your keys, each
 | OpenAI (Compliance API) | Source of ChatGPT and Codex activity | Inbound only: each person's email address, prompts, names of attached files, reply models and times, skill and connector names, Codex turns and tool calls, and hourly cost; stored as described under [The OpenAI Compliance API pull](#the-openai-compliance-api-pull). Outbound: the key, workspace and organisation IDs and how far the sync has read | Your organisation, optional |
 | Your hosting provider, if any | Hosting, for example AWS or Azure | All Command Centre data at rest | Your organisation |
 | Slack | Weekly Digest, high-priority alerts, Highlights | Alert titles and explanations, which may name a person and, for intent alerts, can quote the prompt; administrator-edited Highlights text | Your organisation, optional |
+| Microsoft Teams (Workflows webhook) | Weekly Digest, high-priority alerts | The same alert fields as Slack; digest content | Your organisation, optional |
 | Email (your SMTP relay) | Weekly Digest, password reset | Recipient addresses; digest content | Your organisation, optional |
-| GitHub | Developer Pulse shipping overlay | Commit author emails and logins received; stored as per-person daily commit counts, with unmatched authors listed for an administrator to map | Your organisation, optional |
+| GitHub | Developer Pulse shipping overlay | Commit author emails and logins received; stored as per-person daily commit counts, with unmatched authors listed for an administrator to map. Commit messages and pull request descriptions are read in memory to spot Claude Code's or Codex's attribution and are never stored; each closed pull request keeps only its times, whether Claude or Codex helped and its author's department | Your organisation, optional |
 | Identity provider | Single sign-on; department sync (Microsoft Entra ID only) | Standard OIDC identity claims. With department sync on, inbound only: each directory user's email addresses, sign-in name and department, read through Microsoft Graph. Only the departments of people Command Centre already knows are stored; the rest is discarded | Your organisation, optional |
 
-High-priority alerts sent to Slack carry the alert's title, its explanation (up to 500 characters), type, category, severity and time. The evidence field stored with an alert is removed before sending. For an intent alert, the explanation is the model's reasoning about the prompt and can quote it.
+High-priority alerts sent to Slack or Teams carry the alert's title, its explanation (up to 500 characters in Slack and 2,000 in Teams), category, severity and time; Slack's also carry the alert type. The evidence field stored with an alert is removed before sending. For an intent alert, the explanation is the model's reasoning about the prompt and can quote it.
 
 The Weekly Digest carries organisation-level figures, per-department counts, use case titles (with the owner identifier for any that have gone quiet), the title and severity of the most significant open alert, and the first 400 characters of the latest Developer Pulse briefing. Weekly Highlights carry names only if an administrator turns on the option to credit people, and only after the administrator has reviewed the draft.
 

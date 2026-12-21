@@ -15,7 +15,8 @@ import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import Link from 'next/link';
 import { flagSeverity, isFullyDismissed } from '@/lib/pii/flag-severity';
 import { useCorePlatformGuard } from '@/components/shared/useCorePlatformGuard';
-import { PageBody, Panel, PanelFoot, Notice, Empty, Tag, Dot, T, B, SEVERITY_COLOR } from '@/components/precision/ui';
+import { PageBody, Panel, PanelFoot, Notice, Empty, Tag, Dot, T, B, SEVERITY_COLOR, Tabs } from '@/components/precision/ui';
+import AgentActions from '@/components/audit/AgentActions';
 import WhereMoneyWent, { SplitLine, spendMoney } from '@/components/finance/WhereMoneyWent';
 import { hasBreakdown, onlyModel, type SpendSplit } from '@/lib/finance/where-money-went';
 import { isOpenAiSource, OPENAI_SOURCE_LABELS } from '@/lib/openai/sources';
@@ -116,15 +117,18 @@ interface CoworkMessage {
   flag_reason: string | null;
   synced_resources: string | null;
   occurred_at: number;
-  /** The opening of Claude's reply to this prompt (first 50 words), with its length and model. */
+  /** The opening of the AI's reply to this prompt (first 50 words), with its length and model. */
   reply_opening?: string | null;
   reply_words?: number | null;
   reply_has_code?: number | null;
   reply_model?: string | null;
 }
 
-/** The opening of Claude's reply under the prompt it answers: only the first 50 words are kept. */
-function ReplyOpening({ msg }: { msg: CoworkMessage }) {
+/** Who answered in a session, from where its prompts came. */
+const answeredBy = (source: string | null | undefined) => (source === 'codex' ? 'Codex' : source === 'chatgpt_chat' || source === 'chatgpt_work' ? 'ChatGPT' : 'Claude');
+
+/** The opening of the AI's reply under the prompt it answers: at most the first 50 words are kept. */
+function ReplyOpening({ msg, by }: { msg: CoworkMessage; by: string }) {
   if (!msg.reply_opening) return null;
   const words = msg.reply_words != null ? Number(msg.reply_words) : null;
   const facts = [
@@ -133,7 +137,7 @@ function ReplyOpening({ msg }: { msg: CoworkMessage }) {
     msg.reply_model,
   ].filter(Boolean).join(' · ');
   return (
-    <Bubble kind="assistant" header={<>Claude · first 50 words</>}>
+    <Bubble kind="assistant" header={<>{by} · first 50 words</>}>
       <div className="text-[14px] leading-[1.5] text-[#333333] whitespace-pre-wrap break-words">
         {msg.reply_opening}{words != null && words > 50 ? ' …' : ''}
       </div>
@@ -267,7 +271,7 @@ function ChatThread({ messages }: { messages: ChatThreadMessage[] }) {
 }
 
 /** A session's messages, newest first; turns are numbered in time order, so the top one is the latest. */
-function CoworkThread({ messages }: { messages: CoworkMessage[] }) {
+function CoworkThread({ messages, by }: { messages: CoworkMessage[]; by: string }) {
   if (messages.length === 0) {
     return (
       <p className="m-0 text-[13px] text-[#8F8F8F] py-4">No messages in this session.</p>
@@ -384,7 +388,7 @@ function CoworkThread({ messages }: { messages: CoworkMessage[] }) {
                   </div>
                 )}
               </Bubble>
-              {isUser && <ReplyOpening msg={msg} />}
+              {isUser && <ReplyOpening msg={msg} by={by} />}
               </Fragment>
             );
           })}
@@ -423,6 +427,12 @@ function StatusCell({ event }: { event: AuditEvent }) {
 export default function AuditPage() {
   useCorePlatformGuard({ auditLog: true });
   const searchParams = useSearchParams();
+  // ?tab=actions opens the Agent actions tab directly.
+  const [tab, setTab] = useState<'log' | 'actions'>(() => (searchParams.get('tab') === 'actions' ? 'actions' : 'log'));
+  const [role, setRole] = useState<string | null>(null);
+  useEffect(() => {
+    fetch('/api/admin/session').then(r => r.json()).then(d => setRole(d?.user?.role ?? d?.role ?? null)).catch(() => {});
+  }, []);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -635,10 +645,30 @@ export default function AuditPage() {
     </>
   );
 
+  const tabs = (
+    <Tabs<'log' | 'actions'>
+      tabs={[{ value: 'log', label: 'Prompts and events' }, { value: 'actions', label: 'Agent actions' }]}
+      value={tab}
+      onChange={setTab}
+      label="Audit Log views"
+    />
+  );
+
+  if (tab === 'actions') return (
+    <>
+      <TopBar title="Audit Log" subtitle="Compliance event trail across Chat, Work and Code" />
+      <PageBody>
+        {tabs}
+        <AgentActions isAdmin={role === 'admin'} />
+      </PageBody>
+    </>
+  );
+
   return (
     <>
       <TopBar title="Audit Log" subtitle="Compliance event trail across Chat, Work and Code" />
       <PageBody>
+        {tabs}
         {/* What each surface captures */}
         <Notice tone="info">
           <div className="flex flex-col gap-0.5 text-[13px]">
@@ -647,7 +677,7 @@ export default function AuditPage() {
             <span><span className="font-semibold">Claude in Office and Claude in Google:</span> Prompts, models and tool use. No cost, and never the document&apos;s content.</span>
             <span><span className="font-semibold">Claude Chat:</span> Prompts, through Anthropic&apos;s Compliance API (Claude for Enterprise).</span>
             <span><span className="font-semibold">ChatGPT and Codex:</span> Prompts, through OpenAI&apos;s Compliance API (ChatGPT Enterprise or Edu).</span>
-            <span>Replies from Claude, ChatGPT and Codex are never stored.</span>
+            <span>At most the first 50 words of a reply are kept, for Claude Code, Claude Cowork, ChatGPT and Codex.</span>
           </div>
         </Notice>
 
@@ -1035,7 +1065,7 @@ export default function AuditPage() {
                   })()}
 
                   <NoteBox>
-                    <span className="font-semibold text-[#333333]">Source:</span> Claude Desktop. Only user prompts are available. Responses are not stored.
+                    <span className="font-semibold text-[#333333]">Source:</span> Claude Desktop. Prompts, and at most the first 50 words of a reply where one was sent.
                   </NoteBox>
                 </div>
               ) : null}
@@ -1077,8 +1107,8 @@ export default function AuditPage() {
 
                   <NoteBox>
                     <span className="font-semibold text-[#333333]">Source:</span> {selectedEvent?._source === 'codex'
-                      ? "Codex log from OpenAI's Compliance API. User prompts and tool activity are captured. Codex's replies are not stored."
-                      : 'Claude Code telemetry. User prompts and tool summaries are captured. Full assistant responses are not stored.'}
+                      ? "Codex log from OpenAI's Compliance API. Prompts, tool activity and at most the first 50 words of each reply."
+                      : 'Claude Code telemetry. Prompts, tool activity and at most the first 50 words of each reply.'}
                   </NoteBox>
                 </div>
               ) : null}
@@ -1137,7 +1167,7 @@ export default function AuditPage() {
                   {coworkLoading ? (
                     <LoadingSpinner />
                   ) : (
-                    <CoworkThread messages={[...coworkMessages].reverse()} />
+                    <CoworkThread messages={[...coworkMessages].reverse()} by={answeredBy(selectedEvent?._source)} />
                   )}
                 </div>
               ) : isChatEvent && hasSessionId ? (

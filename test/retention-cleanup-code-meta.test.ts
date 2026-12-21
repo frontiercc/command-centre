@@ -163,6 +163,19 @@ describe('retention cleanup — code metadata (deleted in STRIP mode too)', () =
     expect(dates).not.toContain(dateStrDaysAgo(45));
   });
 
+  it('deletes old github_pr_stats rows on the code window, even in strip mode', async () => {
+    const { getTypedClient } = await import('@/lib/db/client');
+    const { schema } = await import('@/lib/db/schema');
+    const client = await getTypedClient();
+    await client.insert(schema.githubPrStats).values([
+      { repo: 'org/a', pr_number: 1, created_at: daysAgo(46), closed_at: daysAgo(45), synced_at: NOW },
+      { repo: 'org/a', pr_number: 2, created_at: daysAgo(46), closed_at: daysAgo(5), synced_at: NOW },
+    ]);
+    const { runRetentionCleanup } = await import('@/lib/retention/cleanup');
+    expect((await runRetentionCleanup()).mode).toBe('strip');
+    expect((await client.select().from(schema.githubPrStats)).map((r) => r.pr_number)).toEqual([2]);
+  });
+
   it('deletes old github_user_repo_stats rows on the code window (date-string cutoff), even in strip mode', async () => {
     const { getTypedClient } = await import('@/lib/db/client');
     const { schema } = await import('@/lib/db/schema');

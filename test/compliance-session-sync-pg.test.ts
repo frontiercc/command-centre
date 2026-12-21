@@ -119,6 +119,54 @@ describe('Compliance API session sync (postgres)', () => {
     expect((await q(`SELECT 1 FROM alerts`)).length).toBe(alertsBefore);
   });
 
+  it('the same words typed twice: two rows from the Compliance API alone, and two OTel rows each filled with their own', async () => {
+    const talk = () => [
+      msg('user', T0, text('Clear out the old logs')),
+      msg('assistant', T0 + 5, text('Shall I delete them?'), 'claude-sonnet-5'),
+      msg('user', T0 + 20, text('yes')),
+      msg('assistant', T0 + 25, text('Deleted. Restart the server too?'), 'claude-sonnet-5'),
+      msg('user', T0 + 40, text('yes')),
+      msg('assistant', T0 + 45, text('Restarted.'), 'claude-sonnet-5'),
+    ];
+    const replies = async () => (await q(`SELECT content_full, reply_opening FROM cowork_messages WHERE message_type = 'cowork_user_message' ORDER BY occurred_at`)).map(r => [r.content_full, r.reply_opening]);
+    const want = [['Clear out the old logs', 'Shall I delete them?'], ['yes', 'Deleted. Restart the server too?'], ['yes', 'Restarted.']];
+
+    // OTel never saw it.
+    expect(await sync.syncSession(db, 'remote', session('cse_yes', 'cowork_remote'), 'cowork', talk(), FLOOR)).toMatchObject({ prompts: 3, otelSeen: false });
+    expect(await replies()).toEqual(want);
+
+    // OTel saw it, with the words, with none, and with a mix: never a fourth row.
+    const userId = String((await q(`SELECT id FROM users WHERE email = $1`, EMAIL))[0].id);
+    for (const words of [['Clear out the old logs', 'yes', 'yes'], ['<REDACTED>', '<REDACTED>', '<REDACTED>'], ['Clear out the old logs', '<REDACTED>', 'yes']]) {
+      await q(`DELETE FROM cowork_messages`);
+      for (const [i, w] of words.entries()) await otelPrompt(`y${i}`, 'cowork', T0 + 1 + i * 20, w, 'otel-sess', userId);
+      const r = await sync.syncSession(db, 'remote', session('cse_yes', 'cowork_remote'), 'cowork', talk(), FLOOR);
+      expect(r, words.join()).toMatchObject({ prompts: 0, filled: words.filter(w => w === '<REDACTED>').length, otelSeen: true });
+      expect(await replies(), words.join()).toEqual(want);
+    }
+  });
+
+  it('the same words typed twice, stored from the Compliance API first: OTel takes over both rows, one each', async () => {
+    await config.setConfigValue('complianceAccessKey', 'sk-ant-api01-test');
+    link.resetComplianceKeyCheck();
+    const msgs = [
+      msg('user', T0, text('go on')), msg('assistant', T0 + 5, text('First.'), 'claude-sonnet-5'),
+      msg('user', T0 + 40, text('go on')), msg('assistant', T0 + 45, text('Second.'), 'claude-sonnet-5'),
+    ];
+    await sync.syncSession(db, 'remote', session('cse_go', 'cowork_remote'), 'cowork', msgs, FLOOR);
+    const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+    const receive = Object.values(cowork).find(f => typeof f === 'function' && /ingest|process/i.test(f.name)) as (p: unknown) => Promise<unknown>;
+    await receive({ resourceLogs: [{ resource: { attributes: [attr('service.name', 'cowork')] }, scopeLogs: [{ logRecords: [T0 + 1, T0 + 41].map((s, i) => ({
+      timeUnixNano: `${s}000000000`,
+      attributes: [attr('event.name', 'user_prompt'), attr('user.email', EMAIL), attr('user.id', 'z'.repeat(64)), attr('session.id', 'otel-go'), attr('prompt.id', `go-${i}`), attr('prompt', 'go on')],
+    })) }] }] });
+    const rows = await q(`SELECT source, session_id, prompt_id, reply_opening FROM cowork_messages WHERE message_type = 'cowork_user_message' ORDER BY occurred_at`);
+    expect(rows).toEqual([
+      { source: 'otel', session_id: 'otel-go', prompt_id: 'go-0', reply_opening: 'First.' },
+      { source: 'otel', session_id: 'otel-go', prompt_id: 'go-1', reply_opening: 'Second.' },
+    ]);
+  });
+
   it('a Cowork session OTel saw as <REDACTED>: words filled into OTel rows; an unmatched API prompt is dropped', async () => {
     await otelPrompt('o1', 'cowork', T0 + 2, '<REDACTED>');
     await otelPrompt('o2', 'cowork', T0 + 61, '<REDACTED>');

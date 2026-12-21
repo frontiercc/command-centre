@@ -7,6 +7,7 @@
 //
 // The base URL can be pointed at the localhost stand-in (scripts/openai-mock)
 // with CCC_OPENAI_API_BASE_URL; everything else uses OpenAI's own address.
+import { parseJson } from '@/lib/api/json';
 import { withBackoff } from '@/lib/ingestion/scheduler';
 import { retryAfterSeconds } from '@/lib/compliance/client';
 
@@ -122,7 +123,7 @@ export function parseJsonl(text: string): { records: unknown[]; badLines: number
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
-      records.push(JSON.parse(trimmed));
+      records.push(parseJson(trimmed));
     } catch {
       badLines++;
     }

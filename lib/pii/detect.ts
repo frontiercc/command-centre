@@ -256,12 +256,13 @@ export function detectPiiWithMatches(text: string): PiiMatch[] {
 /**
  * Replace every PII_PATTERNS match in `text` with its masked form. Best-effort:
  * masks STRUCTURED PII (emails, phones, SSNs, cards, keys) — does NOT catch
- * names or free-text sensitive content.
+ * names or free-text sensitive content. `leave` names types to skip.
  */
-export function redactPii(text: string): string {
+export function redactPii(text: string, leave?: ReadonlySet<string>): string {
   if (!text) return text;
   let out = text;
   for (const { name, pattern, validate } of PII_PATTERNS) {
+    if (leave?.has(name)) continue;
     const flags = pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g';
     out = out.replace(new RegExp(pattern.source, flags), (m) =>
       validate && !validate(m) ? m : maskValue(name, m),

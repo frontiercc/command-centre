@@ -18,6 +18,8 @@ import { listDecisions } from '@/lib/pulse/code/decision-log';
 import { buildSoWhat, workDecisions, type Question } from '@/lib/pulse/cowork/so-what';
 import { coachingScope } from '@/lib/pulse/coaching-scope';
 import { keptFigures } from '@/lib/kept-figures';
+import { targetRowsFor } from '@/lib/pulse/targets';
+import { getCoworkCoachingFigures } from '@/lib/pulse/cowork/coaching-figures';
 import { getTierNames } from '@/lib/pulse/tier-config';
 
 export const dynamic = 'force-dynamic';
@@ -83,7 +85,11 @@ export async function GET(request: NextRequest) {
       nowS: Math.floor(Date.now() / 1000),
       tierNames: await getTierNames(),
     });
-    return NextResponse.json({ ...out, department: scope.department });
+    // Targets: the chosen team's, or the organisation's for a caller who sees every team.
+    const targets = scope.department || scope.teams.length > 1
+      ? await targetRowsFor('cowork', await keptFigures(`coaching-figures:${vendor}`, () => getCoworkCoachingFigures(vendor)), scope.department ?? null, vendor)
+      : [];
+    return NextResponse.json({ ...out, department: scope.department, targets });
   } catch (err) {
     return errorResponse('pulse/so-what', err);
   }

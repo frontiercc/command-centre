@@ -126,6 +126,8 @@ export async function POST(request: NextRequest) {
     'codeModelAllowlist',
     'codeSensitiveRepoPatterns',
     'codeClassifierEnabled',
+    'replyOutcomesEnabled',
+    'agentActionsEnabled',
     'codeEffortTargets',
     'codeClassifierModel',
     'codeClassifierIncludePrompt',
@@ -175,6 +177,7 @@ export async function POST(request: NextRequest) {
     'otelExcludedEmails',
     'digestEnabled',
     'digestSlackWebhookUrl',
+    'digestTeamsWebhookUrl',
     'digestRecipients',
     'digestSendHourUtc',
     'digestHubUrl',
@@ -183,9 +186,14 @@ export async function POST(request: NextRequest) {
     'highlightsIncludeNames',
     'alertsSlackEnabled',
     'alertsSlackWebhookUrl',
+    'alertsTeamsEnabled',
+    'alertsTeamsWebhookUrl',
     'licensedSeats',
     'targetDeptAdoptionPct',
     'targetDeptRealWorkPct',
+    'targetCodeDeepPct',
+    'targetHardlyUsedPct',
+    'targetFirstTimePct',
     'ssoEnabled',
     'ssoIssuerUrl',
     'ssoClientId',
@@ -266,7 +274,7 @@ export async function POST(request: NextRequest) {
       'pulseUserBriefingModel',
       // Blank = Developer Pulse briefings use the organisation briefing model again.
       'codeBriefingModel',
-      'licensedSeats', 'targetDeptAdoptionPct', 'targetDeptRealWorkPct', 'finopsSeatPriceMonthly', 'chatgptSeats', 'chatgptSeatPriceMonthly',
+      'licensedSeats', 'targetDeptAdoptionPct', 'targetDeptRealWorkPct', 'targetCodeDeepPct', 'targetHardlyUsedPct', 'targetFirstTimePct', 'finopsSeatPriceMonthly', 'chatgptSeats', 'chatgptSeatPriceMonthly',
       'ssoIssuerUrl', 'ssoClientId', 'ssoProviderLabel', 'ssoRedirectBaseUrl',
       'dxInstanceUrl',
       // Blank = the address falls back to CCC_COLLECTOR_ADDRESS, then localhost.
@@ -300,6 +308,14 @@ export async function POST(request: NextRequest) {
 
   if (values.retentionMode && !['strip', 'purge'].includes(String(values.retentionMode))) {
     return NextResponse.json({ error: 'retentionMode must be "strip" or "purge"' }, { status: 400 });
+  }
+
+  // Validate targets: a whole or part per cent, blank for none
+  for (const key of ['targetDeptAdoptionPct', 'targetDeptRealWorkPct', 'targetCodeDeepPct', 'targetHardlyUsedPct', 'targetFirstTimePct']) {
+    const raw = String(values[key as keyof AppConfig] ?? '').trim();
+    if (raw !== '' && !(Number(raw) >= 0 && Number(raw) <= 100)) {
+      return NextResponse.json({ error: `${key} must be between 0 and 100` }, { status: 400 });
+    }
   }
 
   // Validate risk scoring thresholds
@@ -364,6 +380,17 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  for (const key of ['digestTeamsWebhookUrl', 'alertsTeamsWebhookUrl'] as const) {
+    const url = values[key] ? String(values[key]) : '';
+    if (url !== '') {
+      try {
+        if (new URL(url).protocol !== 'https:') throw new Error('not https');
+      } catch {
+        return NextResponse.json({ error: `${key} must be a valid https URL` }, { status: 400 });
+      }
+    }
+  }
+
   if (values.otelCollectorAddress !== undefined) {
     const address = normaliseCollectorAddress(String(values.otelCollectorAddress));
     if (address === null) {
@@ -373,6 +400,8 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    // When recording starts, so nothing from before it is recorded (OpenAI's log reaches back).
+    if (values.agentActionsEnabled === 'true' && (await getAllConfig()).agentActionsEnabled !== 'true') values.agentActionsSince = String(Math.floor(Date.now() / 1000));
     await saveConfig(values);
     await logAccess({
       actorId: adminSession.userId!,

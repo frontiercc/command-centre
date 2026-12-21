@@ -25,6 +25,7 @@ import { eq, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { insertErrorEvents } from '@/lib/db/error-queries';
+import { withoutQueryValues } from '@/lib/db/bad-record';
 
 export const JOB_SKIPPED = Symbol('job-skipped');
 export const JOB_DISABLED = Symbol('job-disabled');
@@ -67,7 +68,8 @@ export function describeError(err: unknown): string {
   const parts: string[] = [];
   let cur: unknown = err;
   for (let depth = 0; cur !== undefined && cur !== null && depth < 4; depth++) {
-    const msg = cur instanceof Error ? cur.message : String(cur);
+    // Not the query's text: it carries the values being written, which can be people's prompts.
+    const msg = withoutQueryValues(cur instanceof Error ? cur.message : String(cur));
     if (msg && !parts.includes(msg)) parts.push(msg);
     cur = cur instanceof Error ? (cur as Error & { cause?: unknown }).cause : undefined;
   }

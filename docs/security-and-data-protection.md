@@ -18,7 +18,7 @@ All data Command Centre stores remains on infrastructure you control. The Comman
 - OpenAI's API at `api.chatgpt.com`, and the download links it returns;
 - your identity provider, and Microsoft Graph, read-only, when department sync is on;
 - your SMTP relay;
-- Slack webhooks you supply;
+- Slack webhooks and Microsoft Teams Workflows webhooks you supply;
 - the GitHub API;
 - your own Amazon S3 bucket, if you enable archiving.
 
@@ -139,7 +139,7 @@ The Hub container runs as a non-root user on a Node.js 22 Alpine image that carr
 | Bearer token (`OTEL_ENDPOINT_SECRET`) | Claude clients sending to the collector | `.env` with Docker Compose, or your secret store; distributed through Claude managed settings (Claude Code) and the monitoring settings in Claude's Organization settings (Claude Cowork, and Office agents → Monitoring for Claude in Office/Google). Claude in Office/Google sends from each person's browser, so the token in its settings reaches every user's browser. With Docker Compose the Hub also holds a copy for display only, shown to administrators on Admin → Ingestion, and never accepts it as a credential; each read is recorded in the access audit log | Rotate by replacing it where it is held, running `docker compose up -d` (a plain restart keeps the old value), and updating the token in Claude managed settings, the Claude Cowork monitoring settings and Office agents → Monitoring |
 | Collector token (`CCC_COLLECTOR_TOKEN`) | Collector sending to the Hub | `.env` or your secret store, given to both services | Constant-time comparison; ingest fails closed in production when no credential is configured |
 | Metrics Connector tokens | BI tools and MCP clients | 256-bit random, stored as a SHA-256 hash, shown once | Organisation-level aggregates only, never per-person data or prompt text; revocable by an administrator |
-| Compliance Access Key | Hub pulling Claude.ai chats | Encrypted in the database | Created by you with read scopes only; Command Centre makes only read requests |
+| Compliance Access Key | Hub reading Claude Chat, Claude Cowork and Claude Code sessions, and the activity feed when it is switched on | Encrypted in the database | Created by you with read scopes only; Command Centre makes only read requests |
 | Claude API key | Hub AI features | Encrypted in the database, or from an environment variable | Removing it stops all model calls |
 | Analytics API key, and Admin API key (on the roadmap) | Hub reading usage counts, the cost report and spend limits | Encrypted in the database | Created by you; Command Centre makes only read requests |
 | OpenAI Admin API key | Hub reading ChatGPT and Codex activity from OpenAI's Compliance API | Encrypted in the database, or from the `OPENAI_ADMIN_API_KEY` environment variable | Created by you with read permissions; Command Centre makes only read requests. The key goes only to OpenAI's API, never to the download links it returns |
@@ -160,14 +160,15 @@ Command Centre processes personal data about your employees to measure how teams
 | Claude Chat prompts (Enterprise plan) | Text typed in Claude.ai, in full | 90 days, then content removed | Yes, by not configuring the Compliance Access Key |
 | Claude Chat reply metadata | Model, counts of artifacts and generated files, and their titles and file names (names only, masked) | 90 days, then deleted | Yes, with Claude Chat capture |
 | Claude Cowork and Claude Code reply openings | The first 50 words of Claude's final reply to each prompt, its word count, whether it contains code and the model; from the Compliance API (Enterprise plan) or Claude Code's telemetry | Same window as the prompt it answers, then the words removed | Yes: by not configuring the Compliance Access Key, and with Claude Code's `OTEL_LOG_ASSISTANT_RESPONSES` set to `0` |
-| ChatGPT and Codex reply records and spend | ChatGPT reply model, time, and count and names of files listed (names only, masked; never the text or contents); skill and connector names; Codex turns (model, tokens, OpenAI's cost figures); Codex tool calls (tool name, whether it failed, whether it was a commit; never the command); hourly cost per person, model and product | Same windows as the prompts, then deleted | Yes, with ChatGPT and Codex capture |
+| ChatGPT and Codex reply records and spend | ChatGPT reply model, time, and count and names of files listed (names only, masked; never the contents); the first 50 words of each ChatGPT and Codex reply, kept on the prompt it answered; skill and connector names; Codex turns (model, tokens, OpenAI's cost figures); Codex tool calls (tool name, whether it failed, whether it was a commit; the command only as described under Agent actions below); hourly cost per person, model and product | Same windows as the prompts, then deleted | Yes, with ChatGPT and Codex capture |
 | Activity metadata | Session timing, active time, model, tokens, cost, tool names and outcomes, connector and skill names, uploaded and produced file names | Message rows for the same period as prompts; Claude Cowork, Claude Chat and ChatGPT session summaries until erased, with the names of files attached cleared once the session is past its window | Claude Code tool detail depends on client settings |
+| Agent actions | Each action Claude Code, Claude Cowork and Codex take: the tool, the command, file or web address (recognised passwords, keys and personal data hidden; server addresses kept), the reason Claude gave, whether it ran and who or what decided, the helper agent, and the machine when Claude Code sends it | Same window as the prompts they came from, then deleted | Yes, off by default |
 | Code metrics | Lines added and removed, commits, pull requests, edit decisions | 90 days; weekly aggregates 400 days | Yes, client metrics setting |
-| AI-judged results | Delegation tier and kind of work, session descriptions, use case matches, hand-work time estimates, briefings, drafted skills | Mostly for the same period as the prompts they came from; briefings, Claude Cowork session estimates, use cases and skill drafts until deleted | Yes, per AI feature |
+| AI-judged results | Delegation tier and kind of work, whether each answer worked first time and why not, session descriptions, use case matches, hand-work time estimates, briefings, drafted skills | Mostly for the same period as the prompts they came from; briefings, Claude Cowork session estimates, use cases and skill drafts until deleted | Yes, per AI feature |
 | So What decisions and Team Coaching actions | Per team: the card decided or action marked done, the figures as they stood that day, an optional note, and the email of the admin or manager who did it | Not time-limited | No |
 | Ask the data question log | Each question, the asking admin's email, the page it was asked from, the lookups that ran, the outcome, tokens and cost; never the answer | 90 days by default, set on Admin → Ask the data | Yes, off by default |
 | Alerts | PII, intent, cost and system alerts | Resolved and dismissed 90 days; open kept | Per alert type |
-| GitHub overlay | Daily commit and merged pull request counts per repository; daily commit counts per person | Same period as Claude Code data | Yes, no GitHub token |
+| GitHub overlay | Daily commit and merged pull request counts per repository; daily commit counts per person; for each closed pull request, its number, its opening, closing and merge times, whether Claude or Codex helped and its author's department | Same period as Claude Code data | Yes, no GitHub token |
 | Audit and authentication logs | Who read or changed what, sign-ins, lockouts, role changes | Kept indefinitely | No |
 | Operational errors | Error messages and stack traces | 90 days, then stack traces removed | No |
 | Telemetry in transit | Batches awaiting delivery, in the Collector's disk queue | Until delivered | No |
@@ -176,7 +177,7 @@ Command Centre processes personal data about your employees to measure how teams
 
 Everything except the collector queue and archive copies is held in the PostgreSQL database.
 
-For Claude, what Command Centre receives is decided by Claude's own telemetry settings: for Claude Code, the settings you distribute through Claude managed settings; for Claude Cowork and Claude in Office/Google, the monitoring settings in Claude's Organization settings. Claude Code sends prompt text only when prompt logging is enabled; without it the Hub receives a redaction marker, and the Audit Log, PII detection and the AI features that read prompts lose their input. With detailed tool telemetry enabled, Claude Code sends tool parameters that can include file content Claude writes and exact shell commands. Claude Cowork always includes prompt text and tool parameters in its telemetry. That data travels over TLS to your Collector, waits in its disk queue until delivered, and is read in memory by the Hub. From those logs and metrics the Hub keeps only the tool, connector and skill names, whether each call succeeded and how long it took, whether a commit was made, and an output's file name. It discards the rest. If you prefer that Claude Code's tool parameters never leave the client, leave its detailed tool telemetry off; Command Centre then loses per-prompt commit counts and connector tool names for Claude Code. Claude in Office/Google sends traces that include each tool call's input and output, which hold document content, and the document's address. The Hub keeps the prompt, the model and tokens, the tool's name, outcome and duration, and the file name of a document Claude changed. It discards the rest.
+For Claude, what Command Centre receives is decided by Claude's own telemetry settings: for Claude Code, the settings you distribute through Claude managed settings; for Claude Cowork and Claude in Office/Google, the monitoring settings in Claude's Organization settings. Claude Code sends prompt text only when prompt logging is enabled; without it the Hub receives a redaction marker, and the Audit Log, PII detection and the AI features that read prompts lose their input. With detailed tool telemetry enabled, Claude Code sends tool parameters that can include file content Claude writes and exact shell commands. Claude Cowork includes prompt text and tool parameters in its telemetry unless the device setting `otlpContentCapture` says otherwise; sessions in Anthropic's cloud send prompts redacted. That data travels over TLS to your Collector, waits in its disk queue until delivered, and is read in memory by the Hub. From those logs and metrics the Hub keeps the prompt, the first 50 words of Claude Code's reply where it is sent, the tool, connector and skill names, whether each call succeeded and how long it took, whether a commit was made, and an output's file name. While Agent actions is on it also keeps the command, file or web address of each action, the reason Claude gave for it and the machine it ran on, with the passwords, keys and personal data it recognises hidden. It discards the rest. If you prefer that Claude Code's tool parameters never leave the client, leave its detailed tool telemetry off; Command Centre then loses per-prompt commit counts and connector tool names for Claude Code. Claude in Office/Google sends traces that include each tool call's input and output, which hold document content, and the document's address. The Hub keeps the prompt, the model and tokens, the tool's name, outcome and duration, and the file name of a document Claude changed. It discards the rest.
 
 With a Compliance Access Key (Claude for Enterprise), the Hub also reads Claude Cowork and Claude Code session transcripts from Anthropic's Compliance API. These hold Claude's replies and tool inputs and results in full. The Hub keeps the prompts a person typed, the first 50 words of each reply and, for a session telemetry never sent, the tool names and outcomes; it discards the rest of each transcript once read.
 
@@ -184,11 +185,10 @@ For ChatGPT and Codex, what Command Centre receives is decided by the read permi
 
 ### What Command Centre never stores
 
-- The AI's full replies, from any product. For Claude Cowork and Claude Code only the first 50 words of each reply are kept, with its word count, whether it contains code and the model. For Claude Chat only the model, the counts of artifacts and generated files, and their titles and file names are kept, and for ChatGPT replies only the model, the time, and how many files are listed on them and their names. Names are names only, never a folder or content, with personal data masked.
+- The AI's full replies, from any product. For Claude Cowork, Claude Code, ChatGPT and Codex only the first 50 words of each reply are kept, with its word count, whether it contains code and the model. For Claude Chat only the model, the counts of artifacts and generated files, and their titles and file names are kept, and for ChatGPT replies also the time, and how many files are listed on them and their names. Names are names only, never a folder or content, with personal data masked.
 - Ask the data's answers. The question is logged, the answer is not.
-- The commands Codex runs. They are read only to spot a `git commit`.
-- The content of tool calls: file contents, shell commands, tool inputs and outputs. The Collector supplied with Command Centre forwards traces only so that Claude in Office/Google's activity arrives; the Hub accepts traces from Claude in Office/Google alone, ignores any others, and never stores a tool's input or output or a document's address.
-- Commit identifiers, commit messages or code from GitHub.
+- What file tools read or write, the output of commands, and what is sent to or returned by a connector. The commands themselves, and the files and web addresses agents act on, are stored only while an administrator has Agent actions switched on, with the passwords, keys and personal data Command Centre recognises hidden. Recognition works on how secrets are usually written, so an unusual one could be missed: treat these records as sensitive. The Collector supplied with Command Centre forwards traces only so that Claude in Office/Google's activity arrives; the Hub accepts traces from Claude in Office/Google alone, ignores any others, and never stores their tool inputs or outputs or a document's address.
+- Commit identifiers, commit messages, pull request titles or descriptions, or code from GitHub. Messages and descriptions are read in memory only, to spot Claude Code's or Codex's attribution.
 - Plain passwords, session tokens, reset tokens, setup tokens, recovery codes or Metrics Connector tokens; each is stored only as a one-way hash.
 - Secrets in plaintext.
 - Anything in the project's own systems: no telemetry, usage data or heartbeat is sent to the project's maintainers.
@@ -201,7 +201,7 @@ For ChatGPT and Codex, what Command Centre receives is decided by the read permi
 | Claude client to Collector | HTTPS at your proxy or load balancer, bearer token |
 | Collector to Hub | Over your private network (with Docker Compose, the containers' own network); separate bearer token. Use HTTPS if they run on different hosts |
 | Hub to database | Chosen automatically: any database other than the bundled one gets TLS with the certificate verified; the bundled database, inside the containers' own network, gets none. `CCC_PG_SSL` overrides this (`require`, `disable` or `no-verify`) |
-| Hub to the Anthropic API, GitHub API, Slack and Amazon S3 | HTTPS with certificate validation; Slack webhook URLs must be HTTPS |
+| Hub to the Anthropic API, GitHub API, Slack, Microsoft Teams and Amazon S3 | HTTPS with certificate validation; Slack and Teams webhook URLs must be HTTPS |
 | Hub to OpenAI's API | HTTPS with certificate validation. Export files are fetched from short-lived download links over HTTPS only, without the admin key |
 | Hub to identity provider | HTTPS when the issuer URL you configure uses HTTPS |
 | Hub to Microsoft Graph (department sync) | HTTPS with certificate validation |
@@ -213,7 +213,7 @@ Command Centre does not encrypt the database files or the Collector's queue itse
 
 The application also encrypts two kinds of data before they reach the database, so a dump or snapshot alone does not expose them:
 
-- every secret entered in the administration pages: Anthropic keys, the Compliance Access Key, the OpenAI Admin API key, the GitHub token, the SSO client secret, the SMTP password, Slack webhooks and archive credentials;
+- every secret entered in the administration pages: Anthropic keys, the Compliance Access Key, the OpenAI Admin API key, the GitHub token, the SSO client secret, the SMTP password, Slack and Teams webhooks and archive credentials;
 - each user's TOTP seed.
 
 Both use AES-256-GCM with a key derived from `CCC_ENCRYPTION_KEY`, and any value found unencrypted at start-up is encrypted then. Secret values are masked whenever settings are read, so a stored secret is never returned to the browser in full.
@@ -237,7 +237,7 @@ A match flags the message in the Audit Log and raises an alert; on Claude Cowork
 
 Detection also covers twelve intent categories, among them data exfiltration, credential harvesting, access escalation, policy evasion and destructive actions, with an AI severity assessment that takes account of your acceptable use policy where one is configured. Like PII detection, it flags and alerts; it cannot stop a prompt.
 
-High-priority alerts sent to Slack carry the alert's title, explanation, type, category and time, with a link back to the Alerts page; the stored evidence is removed before sending. For an intent alert, the explanation is the model's assessment of the prompt and can quote it. Weekly Highlights drafts are built from work items with URLs, file paths and detected personal data masked, and an administrator reviews each draft before it is sent.
+High-priority alerts sent to Slack or Teams carry the alert's title, explanation, category, severity and time (and, in Slack, its type), with a link back to the Alerts page; the stored evidence is removed before sending. For an intent alert, the explanation is the model's assessment of the prompt and can quote it. Weekly Highlights drafts are built from work items with URLs, file paths and detected personal data masked, and an administrator reviews each draft before it is sent.
 
 ## Retention and deletion
 
@@ -252,6 +252,7 @@ A retention job runs daily in a single database transaction, so a run either com
 | Claude.ai chat prompts and reply metadata | 90 days |
 | ChatGPT prompts, reply records, conversation times and spend | The Claude Cowork window, 90 days |
 | Codex prompts, turns, tool calls and spend | The Claude Code window, 90 days |
+| Agent actions | The Claude Cowork or Claude Code window of the session they came from, 90 days |
 | Raw telemetry events | 30 days |
 | Anthropic Compliance API activity events | 365 days |
 | Operational errors | 90 days |
@@ -260,7 +261,7 @@ A retention job runs daily in a single database transaction, so a run either com
 | Weekly metrics and use case history | 400 days |
 | Ask the data question log | 90 days, set on Admin → Ask the data; removed each time a question is asked rather than by the daily job |
 
-In **strip** mode, the default, rows keep their metadata but lose their content: prompt text is replaced with a fixed marker, and full text, tool previews, PII dismissal reasons, output file names and reply openings are cleared. In **purge** mode the rows are deleted. In both modes, AI-derived records tied to expired messages (classifications, capability events, session descriptions, use case judgements) and metadata-only tables such as chat reply metadata are deleted.
+In **strip** mode, the default, rows keep their metadata but lose their content: prompt text is replaced with a fixed marker, and full text, tool previews, PII dismissal reasons, output file names and reply openings are cleared. In **purge** mode the rows are deleted. In both modes, AI-derived records tied to expired messages (classifications, capability events, session descriptions, use case judgements), agent actions, and metadata-only tables such as chat reply metadata are deleted.
 
 These are not time-limited:
 
@@ -276,7 +277,7 @@ Of these, records tied to a person are removed by erasure. The register, drafted
 
 ### Archive before purge
 
-Archiving to your Amazon S3 bucket is off by default; Azure Blob Storage and Google Cloud Storage are not yet supported. When it is on, rows due for removal are written as compressed JSON Lines, with a manifest, before anything is deleted. That covers the message, raw telemetry, Compliance activity, chat and error tables, and the ChatGPT and Codex reply, turn, action, spend and conversation-time tables. A failed archive stops that day's run. The archive authenticates with credentials that you create, stored encrypted. Apply your own encryption, access policy and lifecycle to the bucket.
+Archiving to your Amazon S3 bucket is off by default; Azure Blob Storage and Google Cloud Storage are not yet supported. When it is on, rows due for removal are written as compressed JSON Lines, with a manifest, before anything is deleted. That covers the message, raw telemetry, Compliance activity, chat and error tables, the ChatGPT and Codex reply, turn, action, spend and conversation-time tables, and agent actions. A failed archive stops that day's run. The archive authenticates with credentials that you create, stored encrypted. Apply your own encryption, access policy and lifecycle to the bucket.
 
 ### Erasure and export of a person's data
 
@@ -286,6 +287,7 @@ An administrator can export a monitored person's data as JSON, and erase that pe
 - their Claude Cowork, Claude in Office/Google and Claude Code prompts and activity messages, with the openings of Claude's replies;
 - their Claude Chat prompts and the metadata kept for Claude's replies;
 - their ChatGPT and Codex prompts with their reply records, conversation times, Codex turns and tool calls, and hourly costs;
+- the actions their AI agents took, where Agent actions recorded them;
 - telemetry events, Compliance activity, analytics snapshots and alerts.
 
 Erasure deletes the person's monitoring record and every record keyed to them in one transaction; if any step fails, nothing is deleted and the failure is recorded. A build-pipeline test fails when a new table carrying a person identifier is not covered. The access audit log keeps a record of the erasure (who, when, and the erased person's identifier and email) as evidence.
@@ -314,7 +316,7 @@ The **authentication event log** records sign-ins and failures, lockouts, MFA fa
 
 The Hub and Collector write their logs to standard output and standard error; with Docker Compose, `docker compose logs` shows them. Keeping those logs, alerting on them and forwarding them to your monitoring or SIEM are yours to set up.
 
-Within the application, failures of scheduled jobs and ingest, rejected integration keys and unreadable secrets are recorded and shown on the System health page. Optional alerts cover job failures, unreadable secrets and telemetry silence. A silence alert means no data from Claude Cowork, Claude Code, Claude Code metrics, ChatGPT or Codex, each watched on its own, for three working hours by default. ChatGPT and Codex are not watched while the OpenAI sync is paused. Any high or critical alert can be forwarded to a Slack channel you nominate within the hour.
+Within the application, failures of scheduled jobs and ingest, rejected integration keys and unreadable secrets are recorded and shown on the System health page. Optional alerts cover job failures, unreadable secrets and telemetry silence. A silence alert means no data from Claude Cowork, Claude Code, Claude Code metrics, ChatGPT or Codex, each watched on its own, for three working hours by default. ChatGPT and Codex are not watched while the OpenAI sync is paused. Any high or critical alert can be forwarded to a Slack or Microsoft Teams channel you nominate within the hour.
 
 ## Vulnerability management and secure development
 
@@ -344,7 +346,7 @@ Detection draws on the access audit log, authentication events, active sessions,
 | Locked-out administrator | Run the recovery tool in the Hub container |
 | Bearer token exposed | Set a new `OTEL_ENDPOINT_SECRET`, run `docker compose up -d`, and update Claude managed settings, the Claude Cowork monitoring settings and Office agents → Monitoring in Claude's Organization settings (see [Troubleshooting and FAQ](troubleshooting.md#settings)) |
 | Collector token exposed | Replace `CCC_COLLECTOR_TOKEN` for both services and run `docker compose up -d` |
-| Connector or third-party key exposed | Revoke it at source (Anthropic, Claude.ai, OpenAI, GitHub, Slack) or in the administration area, then remove it from Command Centre, which also resets that integration's sync state |
+| Connector or third-party key exposed | Revoke it at source (Anthropic, Claude.ai, OpenAI, GitHub, Slack, Microsoft Teams) or in the administration area, then remove it from Command Centre, which also resets that integration's sync state |
 | Stop AI processing | Remove the Claude API key, or switch off individual features |
 | Stop telemetry intake or restrict access | Stop the collector (`docker compose stop otel-collector`), or restrict who can reach it at your firewall or proxy |
 | Preserve evidence | Export the access audit log, save the containers' logs and back up the database before remediation |

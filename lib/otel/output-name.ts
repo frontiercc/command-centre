@@ -12,6 +12,7 @@
 // Which field carries the name for SendUserFile and Artifact is not documented,
 // so the common argument names are tried in order; a call that yields no name
 // stores NULL and the UI falls back to counting outputs.
+import { parseJson } from '@/lib/api/json';
 import { redactPii } from '@/lib/pii/detect';
 
 export const OUTPUT_TOOLS: ReadonlySet<string> = new Set(['Write', 'SendUserFile', 'Artifact']);
@@ -50,7 +51,7 @@ function fromObject(o: unknown): string[] {
 
 function parse(json: unknown): unknown {
   if (typeof json !== 'string') return json;
-  try { return JSON.parse(json); } catch { return null; }
+  try { return parseJson(json); } catch { return null; }
 }
 
 /**

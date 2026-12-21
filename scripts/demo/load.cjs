@@ -76,6 +76,10 @@ const SWITCHES = [
   ['risk_alert_pulse_capability_enabled', 'false'],
   ['risk_alert_risk_enabled', 'true'],
   ['use_cases_enabled', 'true'],
+  ['agent_actions_enabled', 'true'],
+  ['target_code_deep_pct', '40'],
+  ['target_first_time_pct', '60'],
+  ['target_hardly_used_pct', '20'],
 ];
 
 // Scheduled jobs that may have run before the sample data existed. Clearing
@@ -90,9 +94,12 @@ const RERUN_JOBS = ['cowork_session_agg_last_run', 'pulse_aggregator_last_run',
 // The quarter before (15-earlier-quarter.cjs), copied from the other steps' rows.
 const EARLIER_QUARTER_PREFIX = 'ffq-';
 
+// The made-up incident and the agent actions (17-answers-prs-actions.ts).
+const ACTIONS_PREFIX = 'ff17-';
+
 // The sample's own marker prefixes, for its sessions, prompts and alerts. 'ff-'
 // also covers the Team Coaching and So What people (ff-coach-, ff-sw-).
-const SAMPLE_LIKE = [...STEPS.map(([prefix]) => `${prefix}%`), `${EARLIER_QUARTER_PREFIX}%`];
+const SAMPLE_LIKE = [...STEPS.map(([prefix]) => `${prefix}%`), `${EARLIER_QUARTER_PREFIX}%`, `${ACTIONS_PREFIX}%`];
 
 // Board entries earlier versions of the sample added and no longer do: Claude's
 // own connectors (never a board entry), lower-case copies of Anthropic's
@@ -177,6 +184,15 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: proc
     try { run('node', [path.join(__dirname, script), '--clean']); }
     catch { console.error(`${script} --clean failed; continuing with the rest.`); }
   }
+
+  // The last load's incident, so the quarter before is not given a copy of it. And record agent
+  // actions from the start: Codex's come from its sample export, through the sync's own code.
+  for (const table of ['code_session_classifications', 'code_session_stats', 'code_assistant_meta', 'reply_outcome_sessions', 'cowork_messages', 'agent_actions']) {
+    await db.query(`DELETE FROM ${table} WHERE session_id LIKE $1`, [`${ACTIONS_PREFIX}%`]);
+  }
+  await db.query("INSERT INTO config (key, value) VALUES ('agent_actions_enabled', 'true') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value");
+  // The last two weeks' only, as for Claude: recording all three months of Codex's would slow the load.
+  await db.query("INSERT INTO config (key, value) VALUES ('agent_actions_since', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [String(Math.floor(Date.now() / 1000) - 14 * 86400)]);
 
   for (const [prefix, script] of STEPS) {
     // Command Centre grades sample messages like any others. Clear those
@@ -481,6 +497,11 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: proc
     await db5.end();
     console.log(`${cwStats} Cowork and ${cdStats} Claude Code sessions removed (${cwEvents + cdEvents} events in them); ${left.cowork} Cowork and ${left.code} Claude Code sample sessions, each with a prompt.`);
   } catch (e) { console.error(`Removing sessions with no prompt failed (${e.message}); continuing with the rest.`); }
+
+  // Replies and how each answer went, pull requests AI helped write, and what agents did.
+  console.log('\nAdding answers, pull requests and agent actions...');
+  try { run('npx', ['tsx', path.join(__dirname, '17-answers-prs-actions.ts'), SAMPLE_LIKE.map(p => p.slice(0, -1)).join(',')]); }
+  catch { console.error('17-answers-prs-actions.ts failed; continuing with the rest.'); }
 
   // The all-products weekly history, worked out now that every prompt is in.
   // Run with tsx: the Claude Code weeks are priced with the Hub's own rates.

@@ -603,7 +603,6 @@ export const coworkMcpInvocations = pgTable('cowork_mcp_invocations', {
     foreignKey({ columns: [t.user_id], foreignColumns: [users.id], name: 'cowork_mcp_invocations_user_id_fk' }).onDelete('cascade'),
     uniqueIndex('idx_cowork_mcp_invocations_seq').on(t.seq),
     index('idx_cmi_surface').on(t.surface),
-    uniqueIndex('idx_cowork_mcp_invocations_dedup').on(t.session_id, t.mcp_server, t.mcp_tool, t.occurred_at),
     index('idx_mcp_invocations_occurred').on(t.occurred_at),
     index('idx_mcp_invocations_session').on(t.session_id),
     index('idx_mcp_invocations_server').on(t.mcp_server),
@@ -621,6 +620,24 @@ export const complianceSessions = pgTable('compliance_sessions', {
     prompts: integer().notNull().default(0),
 }, (t) => [
     index('idx_compliance_sessions_updated').on(t.updated_at),
+]);
+
+/** Sessions the reply-outcome judge has read, at the last prompt time it read (migration 0067). */
+export const replyOutcomeSessions = pgTable('reply_outcome_sessions', {
+    session_id: text().primaryKey(),
+    surface: text().notNull(),
+    // The platform (migration 0069): the prompt rows' source.
+    source: text(),
+    user_id: text(),
+    last_at: bigint({ mode: 'number' }).notNull(),
+    turns: integer().notNull().default(0),
+    judged: integer().notNull().default(0),
+    status: text().notNull(),
+    attempts: integer().notNull().default(0),
+    model: text(),
+    judged_at: bigint({ mode: 'number' }).notNull(),
+}, (t) => [
+    index('idx_reply_outcome_sessions_last').on(t.last_at),
 ]);
 
 export const coworkMessages = pgTable('cowork_messages', {
@@ -690,11 +707,20 @@ export const coworkMessages = pgTable('cowork_messages', {
     // code block, the model (migration 0066). From the Compliance API or Claude Code's OTel
     // assistant_response. Retention strip mode nulls reply_opening.
     reply_opening: text(),
+    // When that reply was given, where its source says: a late, earlier reply never replaces it.
+    reply_at: bigint({ mode: 'number' }),
     reply_words: integer(),
     reply_has_code: integer(),
     reply_model: text(),
+    // How Claude's answer to this prompt landed, AI-judged from the prompts that followed it
+    // (migration 0067, lib/pulse/reply-outcomes.ts); for a miss, the reason and a short note.
+    // Retention strip mode nulls miss_note.
+    reply_outcome: text(),
+    miss_reason: text(),
+    miss_note: text(),
 }, (t) => [
     foreignKey({ columns: [t.user_id], foreignColumns: [users.id], name: 'cowork_messages_user_id_fk' }),
+    index('idx_cowork_messages_reply_outcome').on(t.surface, t.occurred_at).where(sql`reply_outcome IS NOT NULL`),
     uniqueIndex('idx_cowork_messages_compliance_msg').on(t.compliance_message_id).where(sql`compliance_message_id IS NOT NULL`),
     uniqueIndex('idx_cowork_messages_seq').on(t.seq),
     index('idx_cowork_messages_source').on(t.source),
@@ -901,6 +927,55 @@ export const githubRepoStats = pgTable('github_repo_stats', {
 }, (t) => [
     primaryKey({ columns: [t.repo, t.date] }),
     index('idx_grs_date').on(t.date),
+]);
+
+/** Pull requests closed in the GitHub sync window, and whether Claude or Codex helped (migration 0068). No text, author or commit. */
+export const githubPrStats = pgTable('github_pr_stats', {
+    repo: text().notNull(),
+    pr_number: integer().notNull(),
+    created_at: bigint({ mode: 'number' }).notNull(),
+    closed_at: bigint({ mode: 'number' }).notNull(),
+    merged_at: bigint({ mode: 'number' }),
+    assisted: text(),
+    // The author's department at sync time; never the author.
+    department: text(),
+    synced_at: bigint({ mode: 'number' }).notNull(),
+    // When its commits were last read; null when never. A sync reads a limited number, longest unread first.
+    commits_read_at: bigint({ mode: 'number' }),
+}, (t) => [
+    primaryKey({ columns: [t.repo, t.pr_number] }),
+    index('idx_github_pr_stats_closed').on(t.closed_at),
+]);
+
+/** One row per tool call an AI agent made, while recording is on (migration 0070, lib/agent-actions/). Masked before storage. */
+export const agentActions = pgTable('agent_actions', {
+    id: text().primaryKey(),
+    user_id: text().notNull(),
+    surface: text().notNull(),
+    source: text().notNull(),
+    session_id: text().notNull(),
+    prompt_id: text(),
+    occurred_at: bigint({ mode: 'number' }).notNull(),
+    /** The same moment in milliseconds, so steps within one second keep their order. */
+    occurred_ms: bigint({ mode: 'number' }),
+    tool_name: text().notNull(),
+    connector: text(),
+    command: text(),
+    reason: text(),
+    /** What masking hid: personal-data types and "secret", comma-separated. */
+    hidden: text(),
+    /** started (allowed, no result received), succeeded, failed or refused. */
+    outcome: text().notNull(),
+    decided_by: text(),
+    agent_id: text(),
+    agent_name: text(),
+    client: text(),
+    machine_name: text(),
+    machine_id: text(),
+    ingested_at: bigint({ mode: 'number' }).notNull().default(sql`extract(epoch from now())`),
+}, (t) => [
+    index('idx_agent_actions_time').on(t.occurred_at),
+    index('idx_agent_actions_user_time').on(t.user_id, t.occurred_at),
 ]);
 
 export const githubUserRepoStats = pgTable('github_user_repo_stats', {
@@ -1624,6 +1699,9 @@ export const pgSchema = {
   coworkMcpInvocations,
   coworkMessages,
   complianceSessions,
+  replyOutcomeSessions,
+  githubPrStats,
+  agentActions,
   coworkSessionDescriptions,
   useCaseSessionJudgements,
   coworkSessionStats,

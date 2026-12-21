@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Reference conversion: async Drizzle on Postgres.
+import { withoutQueryValues } from '@/lib/db/bad-record';
 import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
 import { getTypedClient } from './client';
 import { schema } from './schema';
@@ -49,8 +50,9 @@ export async function insertErrorEvents(events: InsertErrorEvent[]): Promise<num
     occurred_at: nowS,
     severity: e.severity,
     source: e.source,
-    message: e.message,
-    stack_trace: e.stack_trace ?? null,
+    // A failed query's text carries the values it was writing, which can be people's prompts.
+    message: withoutQueryValues(e.message),
+    stack_trace: e.stack_trace ? withoutQueryValues(e.stack_trace) : null,
     context_json: e.context_json ?? null,
   }));
 

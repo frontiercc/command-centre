@@ -7,6 +7,9 @@
 // result.errors and the loop continues (each record's transaction rolls back
 // independently — no cross-record poisoning, so no savepointEach is needed at
 // this granularity).
+import { isClaudeNote } from './claude-notes';
+import { parseJson } from '@/lib/api/json';
+import { syncErrorText } from '@/lib/db/bad-record';
 import { adoptComplianceTwin, storeOtelReply } from '@/lib/otel/compliance-link';
 import { v4 as uuidv4 } from 'uuid';
 import { isBoardHiddenConnector } from '@/lib/library/built-in-connectors';
@@ -28,6 +31,8 @@ import { CONTENT_PREVIEW_CHARS, CONTENT_FULL_CHARS } from '@/lib/otel/content-li
 import { resolveOtelUser } from '@/lib/otel/resolve-user';
 import { recordIngestFailure } from '@/lib/otel/ingest-failure';
 import { otelEventKey, claimOtelEvent } from '@/lib/otel/event-key';
+import { agentActionsOn, storeAgentAction } from '@/lib/agent-actions/store';
+import { otelAction } from '@/lib/agent-actions/from-otel';
 import { outputFileName } from '@/lib/otel/output-name';
 import { SUBAGENT_LAUNCH_TOOLS, subagentLabel } from '@/lib/otel/subagent';
 import { SESSION_LOCATION_ATTR, sessionLocationLabel } from '@/lib/otel/session-location';
@@ -222,6 +227,7 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
   // now async — await once, before the resourceLogs loop below,
   // preserving the existing "fetched once per payload" behaviour.
   const customCategories = await getCustomCategories();
+  const recordActions = await agentActionsOn();
 
   for (const resourceLog of p.resourceLogs) {
     const resAttrs: OtlpAttr[] = resourceLog.resource?.attributes ?? [];
@@ -313,7 +319,7 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
           .where(eq(schema.users.id, resolvedUserId));
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = syncErrorText(err);
       result.errors.push(`Identity resolution failed, resource skipped: ${message}`);
       await recordIngestFailure('otel-ingest-identity', message, { surface: 'cowork', records: (resourceLog.scopeLogs ?? []).reduce((n, s) => n + (s.logRecords?.length ?? 0), 0) });
       continue;
@@ -390,11 +396,22 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
             // commits or rolls back with this record's writes.
             const eventKey = otelEventKey({ service: serviceName, eventName, sessionId: getAttr(attrs, 'session.id') ?? '', attrs, timeUnixNano: record.timeUnixNano });
             if (!(await claimOtelEvent(tx, eventKey, nowS))) { result.skipped++; return; }
+            // Which agent ran what, for the Audit Log's Agent actions tab (off unless an admin turned it on).
+            if (recordActions && (eventName === 'claude_code.tool_result' || eventName === 'claude_code.tool_decision')) {
+              const action = otelAction({
+                event: eventName === 'claude_code.tool_result' ? 'tool_result' : 'tool_decision',
+                attr: k => getAttr(attrs, k) ?? undefined, resource: k => getAttr(resAttrs, k) ?? undefined,
+                surface: 'cowork', userId: resolvedUserId, sessionId, promptId, occurredAt, eventKey, service: serviceName,
+                occurredMs: record.timeUnixNano ? Math.floor(Number(record.timeUnixNano) / 1_000_000) : null,
+              });
+              if (action) await storeAgentAction(tx, action);
+            }
             switch (eventName) {
               case 'claude_code.user_prompt': {
                 const rawPrompt = getAttr(attrs, 'prompt') ?? '';
                 const syncedResources = extractSyncSources(rawPrompt);
                 const prompt = syncedResources.length > 0 ? stripSyncSources(rawPrompt) : rawPrompt;
+                if (isClaudeNote(prompt)) { result.skipped++; break; } // Claude's own note, not a prompt
                 const isRedacted = prompt === '<REDACTED>';
                 // Already stored from the Compliance API (lib/otel/compliance-link.ts):
                 // take that row over rather than write the prompt twice.
@@ -494,7 +511,7 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
                 const durationMs = getNumericAttr(attrs, 'duration_ms');
                 const toolParamsStr = getAttr(attrs, 'tool_parameters');
                 const toolParams = toolParamsStr
-                  ? (() => { try { return JSON.parse(toolParamsStr); } catch { return null; } })()
+                  ? (() => { try { return parseJson(toolParamsStr); } catch { return null; } })()
                   : null;
 
                 // Insert MCP invocation row when this tool_result came from an MCP server.
@@ -744,7 +761,7 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
             result.alertsFired += alertsFired;
           }
         } catch (e) {
-          result.errors.push(`Event ${eventName}: ${e instanceof Error ? e.message : String(e)}`);
+          result.errors.push(`Event ${eventName}: ${syncErrorText(e)}`);
         }
       }
     }

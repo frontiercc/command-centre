@@ -9,12 +9,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { logAccess } from '@/lib/audit/log';
 import { errorResponse } from '@/lib/api/errors';
-import { parseVendor } from '@/lib/dashboard/vendor';
+import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { getOutputGroups } from '@/lib/pulse/code/output-groups';
 import { listDecisions } from '@/lib/pulse/code/decision-log';
 import { getFinds } from '@/lib/pulse/code/so-what-finds';
 import { buildSoWhat, type Question } from '@/lib/pulse/code/so-what';
 import { coachingScope } from '@/lib/pulse/coaching-scope';
+import { keptFigures } from '@/lib/kept-figures';
+import { targetRowsFor } from '@/lib/pulse/targets';
+import { getCoachingFigures } from '@/lib/pulse/code/coaching-figures';
 import { getCodeClassifierConfig } from '@/lib/pulse/code/tier-config';
 
 export const dynamic = 'force-dynamic';
@@ -48,7 +51,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   try {
-    const vendor = parseVendor(request.nextUrl.searchParams.get('vendor'));
+    // Claude's alone while ChatGPT and Codex are hidden.
+    const vendor = await visibleVendor(request.nextUrl.searchParams.get('vendor'));
     const groups = await getOutputGroups(vendor);
     const all = groups.map(g => g.department);
     // A manager asks only about their own team, exactly as Team coaching scopes them.
@@ -80,7 +84,11 @@ export async function GET(request: NextRequest) {
       tierNames: await codeTierNames(),
       tool: vendor === 'openai' ? 'Codex' : vendor === 'all' ? 'Claude Code or Codex' : 'Claude Code',
     });
-    return NextResponse.json({ ...out, department: scope.department });
+    // Targets: the chosen team's, or the organisation's for a caller who sees every team.
+    const targets = scope.department || scope.teams.length > 1
+      ? await targetRowsFor('code', await keptFigures(`code-coaching-figures:${vendor}`, () => getCoachingFigures(vendor)), scope.department ?? null, vendor)
+      : [];
+    return NextResponse.json({ ...out, department: scope.department, targets });
   } catch (err) {
     return errorResponse('pulse/code/so-what', err);
   }

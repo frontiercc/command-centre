@@ -11,9 +11,15 @@
  * per-user DAILY COUNTS (github_user_repo_stats). Unresolved authors land in
  * github_unmatched_authors — an admin-only queue, wiped and rewritten every
  * sync, capped at UNMATCHED_CAP rows. What is NEVER stored: commit SHAs,
- * messages, per-commit rows, or GitHub display names; commit messages are
- * never read at all. The full sync window is rewritten every run, so adding a
- * mapping re-attributes the whole window on the next sync.
+ * messages, per-commit rows, or GitHub display names. Commit messages and
+ * pull request descriptions are read in memory only, to spot Claude Code's
+ * attribution (lib/pulse/code/github-pr-assist.ts). The full sync window is
+ * rewritten every run, so adding a mapping re-attributes the whole window on
+ * the next sync.
+ *
+ * Pull requests (migration 0068): one row per pull request closed in the
+ * window, with its opened / closed / merged times and whether Claude or Codex
+ * helped; no title, description, author or commit.
  *
  * Tool split (migration 0047): each commit is matched in memory to a commit
  * the same person recorded through Claude Code or Codex at about the same
@@ -31,10 +37,14 @@ import { schema } from '@/lib/db/schema';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { identityCandidates, bestUnmatchedIdentity, type CommitAuthor } from '@/lib/pulse/code/github-identity';
 import { matchCommitsToTools, loadToolCommitTimes, emptyToolCounts, addTool, type CommitTool, type ToolCounts } from '@/lib/pulse/code/github-tool-match';
+import { prAssistance, type PrAssist } from '@/lib/pulse/code/github-pr-assist';
 
 const SYNC_WINDOW_DAYS = 35;   // covers the 30-day UI windows with margin
 const MAX_PAGES = 5;           // 500 commits per repo per sync — log if truncated
 const UNMATCHED_CAP = 50;
+/** Pull requests per repo per sync whose commits are read, with a token only (one call each); longest unread first. */
+const PR_COMMIT_LOOKUPS = 100;
+const MAX_PR_PAGES = 10;       // 1,000 closed pull requests per repo per sync — log if truncated
 
 export interface RepoMapping {
   repo: string;
@@ -105,22 +115,51 @@ async function fetchCommitData(githubRepo: string, sinceIso: string, token: stri
   return out;
 }
 
-async function fetchMergedPrDates(githubRepo: string, sinceIso: string, token: string, errors: string[]): Promise<string[] | null> {
-  // One page of most-recently-updated closed PRs is sufficient at this cadence
-  const r = await githubGet(
-    `/repos/${githubRepo}/pulls?state=closed&sort=updated&direction=desc&per_page=100`,
-    token,
-  );
-  if (!r.ok) {
-    console.error(`[GithubSync] ${githubRepo} PR fetch failed: HTTP ${r.status}`);
-    errors.push(`${githubRepo} pull requests: HTTP ${r.status}`);
-    return null;
-  }
+/** A pull request closed in the window. Its description is read in memory only. */
+interface ClosedPr { number: number; createdAt: number; closedAt: number; mergedAt: number | null; mergedIso: string | null; body: string | null; authorLogin: string | null }
+
+async function fetchClosedPrs(githubRepo: string, sinceIso: string, token: string, errors: string[]): Promise<ClosedPr[] | null> {
   const since = new Date(sinceIso).getTime();
-  const items = Array.isArray(r.json) ? r.json as Array<{ merged_at: string | null }> : [];
-  return items
-    .filter(p => p.merged_at && new Date(p.merged_at).getTime() >= since)
-    .map(p => p.merged_at!);
+  const secs = (iso: string | null | undefined) => {
+    const t = iso ? new Date(iso).getTime() : NaN;
+    return isNaN(t) ? null : Math.floor(t / 1000);
+  };
+  const out = new Map<number, ClosedPr>(); // by number: a pull request updated while paging appears twice
+  for (let page = 1; page <= MAX_PR_PAGES; page++) {
+    const r = await githubGet(
+      `/repos/${githubRepo}/pulls?state=closed&sort=updated&direction=desc&per_page=100${page > 1 ? `&page=${page}` : ''}`,
+      token,
+    );
+    if (!r.ok) {
+      console.error(`[GithubSync] ${githubRepo} PR fetch failed: HTTP ${r.status}`);
+      errors.push(`${githubRepo} pull requests: HTTP ${r.status}`);
+      return null;
+    }
+    const items = Array.isArray(r.json)
+      ? r.json as Array<{ number?: number; created_at?: string; closed_at?: string | null; updated_at?: string | null; merged_at: string | null; body?: string | null; user?: { login?: string } | null }>
+      : [];
+    for (const p of items) {
+      const closedAt = secs(p.closed_at);
+      const createdAt = secs(p.created_at);
+      if (typeof p.number !== 'number' || closedAt === null || createdAt === null || closedAt * 1000 < since) continue;
+      out.set(p.number, { number: p.number, createdAt, closedAt, mergedAt: secs(p.merged_at), mergedIso: p.merged_at ?? null, body: p.body ?? null, authorLogin: p.user?.login ?? null });
+    }
+    // Newest update first, and closing one updates it: once a page reaches back past the window, so has the list.
+    const oldest = secs(items[items.length - 1]?.updated_at);
+    if (items.length < 100 || !r.linkNext || (oldest !== null && oldest * 1000 < since)) return [...out.values()];
+  }
+  console.log(`[GithubSync] ${githubRepo}: pull request list truncated at ${MAX_PR_PAGES * 100}; figures for the window are a floor, not exact`);
+  return [...out.values()];
+}
+
+/** A pull request's commits: SHA and message (read in memory only), author and author time. */
+async function fetchPrCommits(githubRepo: string, prNumber: number, token: string): Promise<{ status: number; commits: Array<{ sha: string | null; message: string; email: string | null; login: string | null; authorDate: string | null }> | null }> {
+  const r = await githubGet(`/repos/${githubRepo}/pulls/${prNumber}/commits?per_page=100`, token);
+  if (!r.ok) return { status: r.status, commits: null };
+  const items = Array.isArray(r.json)
+    ? r.json as Array<{ sha?: string; commit?: { message?: string; author?: { email?: string; date?: string } }; author?: { login?: string } | null }>
+    : [];
+  return { status: r.status, commits: items.map(c => ({ sha: c.sha ?? null, message: c.commit?.message ?? '', email: c.commit?.author?.email ?? null, login: c.author?.login ?? null, authorDate: c.commit?.author?.date ?? null })) };
 }
 
 export async function getMappings(): Promise<RepoMapping[]> {
@@ -191,7 +230,7 @@ export async function runGithubSync(): Promise<{ synced: number; failed: number;
   // 1. Fetch every repo first (commits, then merged PRs, repo by repo), so
   // each person's commits across all tracked repos can be matched together:
   // a tool commit records no repo.
-  const fetched: Array<{ m: RepoMapping; commits: CommitDatum[]; prDates: string[] }> = [];
+  const fetched: Array<{ m: RepoMapping; commits: CommitDatum[]; prs: ClosedPr[] | null }> = [];
   // A network failure on one repo (fetch throws, unlike an HTTP error, which
   // returns null) marks that repo failed and the rest are still written, as
   // when each repo was written straight after its own fetch.
@@ -199,8 +238,9 @@ export async function runGithubSync(): Promise<{ synced: number; failed: number;
     try {
       const commitData = await fetchCommitData(m.github_repo, sinceIso, token, errors);
       if (commitData === null) { failed++; continue; }
-      const prDates = (await fetchMergedPrDates(m.github_repo, sinceIso, token, errors)) ?? [];
-      fetched.push({ m, commits: commitData, prDates });
+      // null: GitHub refused the list, so the pull requests already stored are left as they are.
+      const prs = await fetchClosedPrs(m.github_repo, sinceIso, token, errors);
+      fetched.push({ m, commits: commitData, prs });
     } catch (err) {
       failed++;
       errors.push(`${m.github_repo}: ${err instanceof Error ? err.message : String(err)}`);
@@ -235,13 +275,106 @@ export async function runGithubSync(): Promise<{ synced: number; failed: number;
     }
   }
 
+  // 2b. Who helped with each pull request: Claude Code's attribution in its
+  // description or commit messages (read here, never stored), or a commit that
+  // matches one Claude Code or Codex recorded. A pull request's commits are
+  // read only with a token, at most PR_COMMIT_LOOKUPS per repo, longest unread
+  // first; one not read this run keeps what an earlier run found.
+  const gps = schema.githubPrStats;
+  interface StoredPr { assisted: string | null; department: string | null; readAt: number | null }
+  interface PrCommits { messages: string[]; commits: Array<{ key: string; userId: string | null; at: number | null }> }
+  const storedByRepo: Array<Map<number, StoredPr>> = [];
+  const prCommitsByRepo: Array<Map<number, PrCommits>> = fetched.map(() => new Map());
+  for (let repoIdx = 0; repoIdx < fetched.length; repoIdx++) {
+    const { m, prs } = fetched[repoIdx];
+    const storedRows = await client
+      .select({ n: gps.pr_number, assisted: gps.assisted, department: gps.department, readAt: gps.commits_read_at })
+      .from(gps).where(eq(gps.repo, m.repo));
+    const stored = new Map(storedRows.map(r => [r.n, { assisted: r.assisted, department: r.department, readAt: r.readAt === null ? null : Number(r.readAt) }]));
+    storedByRepo.push(stored);
+    if (!prs || !token) continue;
+    // Marked ones too: a recorded commit that is theirs must not be left over to credit another pull request.
+    const toRead = [...prs]
+      .sort((a, b) => (stored.get(a.number)?.readAt ?? 0) - (stored.get(b.number)?.readAt ?? 0) || b.closedAt - a.closedAt)
+      .slice(0, PR_COMMIT_LOOKUPS);
+    let refused = 0, lastStatus = '';
+    for (const pr of toRead) {
+      try {
+        const { status, commits: list } = await fetchPrCommits(m.github_repo, pr.number, token);
+        if (!list) {
+          refused++;
+          lastStatus = `HTTP ${status}`;
+          if (status === 403 || status === 429) break; // out of requests: the rest would be refused too
+          continue;
+        }
+        prCommitsByRepo[repoIdx].set(pr.number, {
+          messages: list.map(c => c.message),
+          commits: list.map((c, i) => {
+            const t = c.authorDate ? new Date(c.authorDate).getTime() : NaN;
+            return { key: c.sha ?? `${m.github_repo}#${pr.number}#${i}`, userId: resolveAuthor({ email: c.email, login: c.login }), at: isNaN(t) ? null : Math.floor(t / 1000) };
+          }),
+        });
+      } catch (err) {
+        refused++;
+        lastStatus = err instanceof Error ? err.message : String(err);
+      }
+    }
+    if (refused) errors.push(`${m.github_repo} pull request commits: ${lastStatus}`);
+  }
+  // The author's department, for the split by team: their GitHub login through the identity map,
+  // else the author of the pull request's first commit. Only the department is stored.
+  const deptRows = await client.execute(sql`
+    SELECT u.id, COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) AS department
+    FROM users u LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id`);
+  const deptOf = new Map(((deptRows as unknown as { rows: Array<{ id: string; department: string | null }> }).rows).map(r => [r.id, r.department]));
+
+  // A person's pull request commits are matched to their tool commits all together, each commit once
+  // however many pull requests carry it, so one recorded commit credits one GitHub commit.
+  const prCommitsByUser = new Map<string, Map<string, number>>();
+  for (const v of prCommitsByRepo.flatMap(mp => [...mp.values()])) {
+    for (const c of v.commits) {
+      if (!c.userId || c.at === null) continue;
+      if (!prCommitsByUser.has(c.userId)) prCommitsByUser.set(c.userId, new Map());
+      prCommitsByUser.get(c.userId)!.set(c.key, c.at);
+    }
+  }
+  const toolOfCommit = new Map<string, CommitTool>();
+  if (prCommitsByUser.size > 0) {
+    let minAt = Infinity, maxAt = -Infinity;
+    for (const list of prCommitsByUser.values()) for (const at of list.values()) { minAt = Math.min(minAt, at); maxAt = Math.max(maxAt, at); }
+    const toolTimes = await loadToolCommitTimes(client, minAt, maxAt);
+    for (const [userId, list] of prCommitsByUser) {
+      const times = toolTimes.get(userId);
+      if (!times) continue;
+      const tags = matchCommitsToTools([...list.values()], times);
+      [...list.keys()].forEach((key, i) => toolOfCommit.set(key, tags[i]));
+    }
+  }
+  /** Who helped, whose team and when its commits were read, for one pull request. */
+  const describePr = (repoIdx: number, pr: ClosedPr): { assisted: PrAssist | string; department: string | null; commits_read_at: number | null } => {
+    const read = prCommitsByRepo[repoIdx].get(pr.number);
+    const before = storedByRepo[repoIdx].get(pr.number);
+    const opener = pr.authorLogin ? resolveAuthor({ email: null, login: pr.authorLogin }) : null;
+    const userId = opener ?? read?.commits[0]?.userId ?? null;
+    const found = prAssistance({ body: pr.body, commitMessages: read?.messages ?? [], commitTools: (read?.commits ?? []).map(c => toolOfCommit.get(c.key) ?? null) });
+    return {
+      // Not read this time: what its commits showed before stands, and Claude in any of them comes first.
+      assisted: read ? found : before?.assisted === 'claude' ? 'claude' : found ?? before?.assisted ?? null,
+      department: userId ? deptOf.get(userId) ?? null : read ? null : before?.department ?? null,
+      commits_read_at: read ? now : before?.readAt ?? null,
+    };
+  };
+
   // 3. Write each repo's window.
   for (let repoIdx = 0; repoIdx < fetched.length; repoIdx++) {
-    const { m, commits: commitData, prDates } = fetched[repoIdx];
+    const { m, commits: commitData, prs: closedPrs } = fetched[repoIdx];
     const commitDates = commitData.map(c => c.date);
 
     const commits = bucketByUtcDate(commitDates);
-    const prs = bucketByUtcDate(prDates);
+    // With no list from GitHub, the merged counts already stored stay.
+    const prs = closedPrs
+      ? bucketByUtcDate(closedPrs.filter(p => p.mergedIso).map(p => p.mergedIso!))
+      : new Map((await client.select({ date: t.date, n: t.prs_merged }).from(t).where(and(eq(t.repo, m.repo), gte(t.date, sinceDateStr)))).filter(r => Number(r.n) > 0).map(r => [r.date, Number(r.n)]));
     const allDates = new Set([...commits.keys(), ...prs.keys()]);
 
     // Per-day and per-person-per-day tool split, bucketed on the same
@@ -302,6 +435,18 @@ export async function runGithubSync(): Promise<{ synced: number; failed: number;
             no_tool_commit_count: sql`excluded.no_tool_commit_count`,
           },
         });
+    }
+
+    // The repo's rows are replaced outright, so a pull request closed before the window is not kept.
+    if (closedPrs) {
+      await client.delete(gps).where(eq(gps.repo, m.repo));
+      for (const pr of closedPrs) {
+        const values = {
+          repo: m.repo, pr_number: pr.number, created_at: pr.createdAt, closed_at: pr.closedAt,
+          merged_at: pr.mergedAt, ...describePr(repoIdx, pr), synced_at: now,
+        };
+        await client.insert(gps).values(values).onConflictDoUpdate({ target: [gps.repo, gps.pr_number], set: values });
+      }
     }
 
     await client.delete(gurs).where(and(eq(gurs.repo, m.repo), gte(gurs.date, sinceDateStr)));

@@ -18,9 +18,9 @@ Several major features are off until you enable them.
 | Ask the data (preview) | Admin → Ask the data | Off |
 | Cost centres | Admin → Cost Centres | Available once FinOps is on |
 | Retention | Admin → Data | Defaults applied |
-| Alerts, thresholds, Slack alerts | Admin → Risk Scoring | Slack alerts off; Claude Code daily spend limit $100; Codex daily spend limit $500 |
+| Alerts, thresholds, Slack and Teams alerts | Admin → Risk Scoring | Slack and Teams alerts off; Claude Code daily spend limit $100; Codex daily spend limit $500 |
 
-**Contents:** [Claude API key and models](#claude-api-key-and-models) · [Claude through Amazon Bedrock](#claude-through-amazon-bedrock) · [Claude Chat capture through Anthropic's Compliance API](#claude-chat-capture-through-anthropics-compliance-api) · [Connect ChatGPT and Codex](#connect-chatgpt-and-codex) · [Single sign-on](#single-sign-on) · [Department sync](#department-sync) · [Email (SMTP)](#email-smtp) · [Users, roles and departments](#users-roles-and-departments) · [Cost centres, licensed seats and seat price](#cost-centres-licensed-seats-and-seat-price) · [Retention](#retention) · [Content and AI switches](#content-and-ai-switches) · [Work Pulse](#work-pulse) · [Developer Pulse and the GitHub overlay](#developer-pulse-and-the-github-overlay) · [Use Cases](#use-cases) · [Skills and Connectors Board](#skills-and-connectors-board) · [Ask the data (preview)](#ask-the-data-preview) · [Weekly Digest](#weekly-digest) · [Weekly Highlights](#weekly-highlights) · [High-priority alerts to Slack](#high-priority-alerts-to-slack) · [System health and telemetry-silence alerts](#system-health-and-telemetry-silence-alerts) · [Metrics Connector](#metrics-connector) · [Reports](#reports)
+**Contents:** [Claude API key and models](#claude-api-key-and-models) · [Claude through Amazon Bedrock](#claude-through-amazon-bedrock) · [Claude Chat, Cowork and Claude Code through Anthropic's Compliance API](#claude-chat-cowork-and-claude-code-through-anthropics-compliance-api) · [Connect ChatGPT and Codex](#connect-chatgpt-and-codex) · [Single sign-on](#single-sign-on) · [Department sync](#department-sync) · [Email (SMTP)](#email-smtp) · [Users, roles and departments](#users-roles-and-departments) · [Cost centres, licensed seats and seat price](#cost-centres-licensed-seats-and-seat-price) · [Retention](#retention) · [Agent actions](#agent-actions) · [Content and AI switches](#content-and-ai-switches) · [Work Pulse](#work-pulse) · [Developer Pulse and the GitHub overlay](#developer-pulse-and-the-github-overlay) · [Use Cases](#use-cases) · [Skills and Connectors Board](#skills-and-connectors-board) · [Ask the data (preview)](#ask-the-data-preview) · [Weekly Digest](#weekly-digest) · [Weekly Highlights](#weekly-highlights) · [High-priority alerts to Slack and Microsoft Teams](#high-priority-alerts-to-slack-and-microsoft-teams) · [System health and telemetry-silence alerts](#system-health-and-telemetry-silence-alerts) · [Metrics Connector](#metrics-connector) · [Reports](#reports)
 
 ## Claude API key and models
 
@@ -46,22 +46,27 @@ In Command Centre, go to **Admin → Access & Keys → AI features**, set **Conn
 
 **Check:** the **Test** button reports which region and model answered.
 
-## Claude Chat capture through Anthropic's Compliance API
+## Claude Chat, Cowork and Claude Code through Anthropic's Compliance API
 
 Command Centre captures Claude Chat by pulling it from the Anthropic Compliance API, which requires Claude for Enterprise. Command Centre stores each person's prompts in full, subject to personal-data and intent flagging, with the names of any files they attach, and Work Pulse sorts them into tiers alongside Claude Cowork work. For Claude's replies it stores metadata only: the model and the number of artifacts and files Claude made, never the reply text. Command Centre also records which named connectors a chat used.
 
 1. In claude.ai, open [Organization settings → API](https://claude.ai/admin-settings/api-access). The Primary Owner turns the Compliance API on there; a Primary Owner or Owner then creates a Compliance Access Key with the scopes `read:compliance_activities` and `read:compliance_user_data`.
 2. In **Admin → Access & Keys → Claude Enterprise APIs**, paste it into **Compliance Access Key**, select **Test**, then **Save settings** below the Endpoint security panel.
 
+The same key also reads Claude Cowork and Claude Code sessions, with nothing more to set up. A session is read once it has been quiet for five minutes. What it adds depends on whether telemetry already sent the session:
+
+- **Telemetry sent it:** the first 50 words of each reply, and the words of any prompt that arrived redacted. Claude Cowork does not say which telemetry session a transcript belongs to, so a prompt that cannot be matched with certainty is kept, and can occasionally be counted twice.
+- **Telemetry never sent it:** the prompts, the first 50 words of each reply, and the names of the tools Claude used. The Compliance API carries no tokens or cost, so keep telemetry connected for spend.
+
 The sync runs every two minutes, up to 200 changed chats per run. The first run reaches back 30 days, or less if your Chat retention period is shorter.
 
-**Check:** a **Last sync** line appears under the key within a few minutes, showing chats, prompts, connectors and activities, with an error count added only when a run has errors. The figures count what the run examined, so no error count means it is working. Claude Chat prompts then appear in the Audit Log with Anthropic Compliance API as their source.
+**Check:** a **Last sync** line appears under the key within a few minutes, showing chats, prompts, connectors and activities, then, when the run read any, Cowork and Claude Code sessions with the prompts added, prompts filled in and replies. An error count is added only when a run has errors. The figures count what the run examined, so no error count means it is working. Claude Chat prompts then appear in the Audit Log with Anthropic Compliance API as their source.
 
 ## Connect ChatGPT and Codex
 
 > **Preview.** ChatGPT and Codex support is in preview. We are looking for organisations on ChatGPT Enterprise or Edu to test it; to take part, say hello in [Discussions](https://github.com/frontiercc/command-centre/discussions).
 
-Command Centre reads ChatGPT and Codex activity from OpenAI's Compliance API, which needs ChatGPT Enterprise or Edu. ChatGPT Chat and ChatGPT Work prompts are measured and graded in Work Pulse beside Claude's everyday work, Codex prompts in Developer Pulse beside Claude Code, and their spend appears in FinOps and Spend Review. Command Centre only reads from OpenAI. It stores people's prompts and the names of files they attach in ChatGPT. It never stores ChatGPT's or Codex's replies. [The OpenAI Compliance API pull](ai-data-flow.md#the-openai-compliance-api-pull) lists everything it stores.
+Command Centre reads ChatGPT and Codex activity from OpenAI's Compliance API, which needs ChatGPT Enterprise or Edu. ChatGPT Chat and ChatGPT Work prompts are measured and graded in Work Pulse beside Claude's everyday work, Codex prompts in Developer Pulse beside Claude Code, and their spend appears in FinOps and Spend Review. Command Centre only reads from OpenAI. It stores people's prompts, the names of files they attach in ChatGPT, and the first 50 words of each ChatGPT and Codex reply; never the rest of a reply. [The OpenAI Compliance API pull](ai-data-flow.md#the-openai-compliance-api-pull) lists everything it stores.
 
 Command Centre's own AI features run on Claude, so add your Claude API key first, even if ChatGPT and Codex are your only products.
 
@@ -188,11 +193,22 @@ In **Admin → Data → Data retention**, set each period (minimum 7 days) and t
 | Error events retention | 90 |
 | Alerts retention (resolved and dismissed only) | 90 |
 
-**Cowork content retention** covers everyday work in Claude Cowork, Claude in Office/Google, ChatGPT Chat and ChatGPT Work, including ChatGPT's reply times and spend, and **Code retention** covers Claude Code and Codex, including Codex's turns, actions and spend. On a hub with only OpenAI connected these two read **ChatGPT retention** and **Codex retention**, and the settings for Claude-only stores (OTel events, adoption analytics, compliance events and Claude Chat) are hidden.
+**Cowork content retention** covers everyday work in Claude Cowork, Claude in Office/Google, ChatGPT Chat and ChatGPT Work, including ChatGPT's reply times and spend, and **Code retention** covers Claude Code and Codex, including Codex's turns, actions and spend. Agent actions, where they are recorded, follow the product they came from and are deleted in both modes. On a hub with only OpenAI connected these two read **ChatGPT retention** and **Codex retention**, and the settings for Claude-only stores (OTel events, adoption analytics, compliance events and Claude Chat) are hidden.
 
 **Strip content (keep metadata)**, the default, replaces prompt text past its period with a fixed marker and keeps the rows, so counts and trends survive. **Full purge (delete rows)** deletes them. Metadata-only records, such as those kept for Claude Chat and ChatGPT replies, are deleted in both modes, and so are the names of files attached in a session once the session is past its period. With archiving on, ChatGPT and Codex reply records, turns, actions, spend and conversation times are archived before they are deleted, like the prompts.
 
 **Check:** select **Run cleanup now** once; the result line reports rows affected per area.
+
+## Agent actions
+
+Agent actions lets administrators and managers look into an incident: which AI agent ran which command, for whom, on which machine and after which prompt. It is off by default, and covers only what happens after you turn it on. Decide it with your data protection officer, because it stores the commands people's agents run.
+
+1. In **Admin → Ingestion → Agent actions**, switch on **Record what AI agents do**.
+2. For Claude Code, check that its managed settings include `OTEL_LOG_TOOL_DETAILS=1`, which sends the commands. To see which machine a command ran on, add `OTEL_RESOURCE_INCLUDE_HOST=1` (Claude Code 2.1.326 or later). Claude Cowork and Codex need no change.
+
+Commands are kept as they were run, up to 4,000 characters, under the same access and retention rules as prompts. Passwords, keys and personal data that Command Centre recognises are hidden first, but no tool recognises every way to write a password, so treat these records like prompts. Server addresses are kept. Command output, and what file tools and connectors read or write, are not saved; text typed into a command itself, such as one that writes a file, is part of the command. [The Audit Log](product-overview.md#the-audit-log) describes what each action shows.
+
+**Check:** after someone uses Claude Code, Claude Cowork or Codex, open **Audit Log → Agent actions** and select **Search**. A Codex action can take a few minutes, because Codex arrives with the OpenAI sync.
 
 ## Content and AI switches
 
@@ -204,6 +220,7 @@ The features in the table below send people's prompt text, masked for personal d
 | Human time vs AI time (Claude Cowork and ChatGPT) | Admin → Work Pulse → Overview | Off |
 | Human time vs AI time · Code (Claude Code and Codex) | Admin → Developer Pulse → Overview | Follows the Work Pulse switch |
 | Include first prompt (Code session classifier) | Admin → Developer Pulse → Overview | On |
+| Did the AI's answers work first time? (Claude Code, Claude Cowork, ChatGPT and Codex) | Admin → Work Pulse → Overview | On |
 | Classify ChatGPT prompts | Admin → Work Pulse → Overview | On |
 | Classify Codex sessions | Admin → Developer Pulse → Overview | On |
 | Content analysis (use case judging and process suggestions) | Admin → Use Cases | On |
@@ -211,7 +228,7 @@ The features in the table below send people's prompt text, masked for personal d
 
 Turning off **Content analysis** stops use case judging and suggestions, so use case tracking pauses except for sessions that run a use case's own skill. Turning off **Include first prompt** gives the Code classifier metadata only. **Classify ChatGPT prompts** and **Classify Codex sessions** stop only the ChatGPT and Codex parts of the two classifiers. Other features still send ChatGPT and Codex prompts to Anthropic: [ChatGPT and Codex prompts in AI features](ai-data-flow.md#chatgpt-and-codex-prompts-in-ai-features) lists them.
 
-Three further settings shape alerting. **Admin → Risk Scoring → Developer Pulse alert settings → Daily spend limit** sets the Claude Code spend in 24 hours above which a person is alerted ($100 by default). Over twice the limit is high priority, and goes to Slack when Slack alerts are on. Set it to a figure your organisation would want to hear about for a single person in a day. **Codex daily spend limit**, shown once Codex is connected, does the same for Codex spend, on its own limit ($500 by default) and its own switch under **Alert types**. **Admin → System → General → Acceptable use policy** takes your policy text, which the AI intent assessment, the daily anomaly detection and the dashboard briefing take into account and the compliance report sections record as declared. Anomaly detection runs once a day while a Claude API key is set and at least one of its alert types is on under **Alert types**. **Admin → Intent Detection** lists the twelve built-in intent categories, each on by default and switchable off, and lets you add your own with plain phrases.
+Three further settings shape alerting. **Admin → Risk Scoring → Developer Pulse alert settings → Daily spend limit** sets the Claude Code spend in 24 hours above which a person is alerted ($100 by default). Over twice the limit is high priority, and goes to Slack or Teams when those alerts are on. Set it to a figure your organisation would want to hear about for a single person in a day. **Codex daily spend limit**, shown once Codex is connected, does the same for Codex spend, on its own limit ($500 by default) and its own switch under **Alert types**. **Admin → System → General → Acceptable use policy** takes your policy text, which the AI intent assessment, the daily anomaly detection and the dashboard briefing take into account and the compliance report sections record as declared. Anomaly detection runs once a day while a Claude API key is set and at least one of its alert types is on under **Alert types**. **Admin → Intent Detection** lists the twelve built-in intent categories, each on by default and switchable off, and lets you add your own with plain phrases.
 
 ## Work Pulse
 
@@ -220,7 +237,7 @@ Work Pulse shows the depth of everyday work people hand to Claude and ChatGPT, i
 1. In **Admin → Work Pulse → Overview → Module settings**, confirm **Pulse enabled** is on. Choose the **Classifier model**, **Organisation briefing model** and **Personal briefing model**. Set **Human time vs AI time**, **Session descriptions** and **Classify ChatGPT prompts** to your decision. If your organisation does not use Claude in Excel, Word, PowerPoint, Outlook or Google Sheets, Docs or Slides, switch off **Show Claude in Office and Google**; it hides the Office and Google panels only. Then select **Save**. **Classify ChatGPT prompts** applies once ChatGPT prompts arrive from OpenAI's Compliance API.
 2. Review the rubric in **Admin → Work Pulse → Tier config**: the tier definitions, the connector and skill evidence rules, the task type taxonomy and the detection criteria. The classifier's instructions are built entirely from this page, and it previews the exact text the classifier receives. Clearing the connector and skill evidence rules leaves the tier definitions alone to decide. Changes apply from the next classification onward and never rewrite history.
 3. Leave **Classifier health** open for the first day. Classifier health shows the queue awaiting classification and any failures, with a control to retry them; once ChatGPT prompts exist, a table shows classified, waiting and failed prompts for each product.
-4. In **Admin → System → General**, check the two department marks. **Department depth floor (%)** (33 if left blank, 0 for none) marks departments on Work Pulse where fewer tasks than this reach the top two tiers, and Work Pulse Team Coaching reads each team against it. **Department adoption target (%)** (50 if left blank, 0 for none) marks departments on the Dashboard where fewer people than this were active in the last 30 days.
+4. In **Admin → System → General**, check the two department marks. **Department depth floor (%)** (33 if left blank, 0 for none) marks departments on Work Pulse where fewer tasks than this reach the top two tiers, and Work Pulse Team Coaching reads each team against it. **Department adoption target (%)** (50 if left blank, 0 for none) marks departments on the Dashboard where fewer people than this were active in the last 30 days. Three more targets, each blank or 0 for none, are read on Team Coaching and So What, which mark each figure on track or behind: **Multi-step work target (%)**, the smallest share of a team's Claude Code and Codex sessions that should be multi-step work (Work Pulse uses the department depth floor); **Used only once limit (%)**, the largest share of a team's AI users who should have used it only once in the last 30 days; and **Worked first time target (%)**, the smallest share of the AI's answers (Claude, ChatGPT and Codex) that should work first time, shown once 20 answers have been judged.
 
 Once a month, use **Admin → Work Pulse → Audit** to start an audit cycle with **Draw sample**: a reproducible sample of classifications for a person to score, giving you a measured agreement rate between the classifier and a human reviewer. When human time is on, the same tab carries the spot-check for human time estimates.
 
@@ -242,7 +259,7 @@ For the GitHub overlay:
 2. Under **Tracked repositories**, add each repository as `owner/repo`, select **Save** (which also stores the token), then **Sync now**.
 3. Use **Commit author mapping** to map commit authors whose email does not match their Command Centre email.
 
-The overlay stores daily commit and merged pull request counts per repository and daily commit counts per person, never commit contents, messages or identifiers. It syncs every 12 hours. Each sync matches every commit to the tool that made it. A commit counts as made with Claude Code or Codex when its author maps to a Command Centre person, and that person's Claude Code or Codex activity recorded a commit within 15 minutes of it. Otherwise it counts as no AI tool recorded. The commit author mapping therefore matters for the split as well as for per-person counts. Days synced before this matching show the GitHub total only.
+The overlay stores daily commit and merged pull request counts per repository, daily commit counts per person and, for each closed pull request, its number, its times, whether Claude or Codex helped and its author's department. It never stores commit contents, messages or identifiers, or a pull request's title, description or author. It syncs every 12 hours. Each sync matches every commit to the tool that made it. A commit counts as made with Claude Code or Codex when its author maps to a Command Centre person, and that person's Claude Code or Codex activity recorded a commit within 15 minutes of it. Otherwise it counts as no AI tool recorded. The commit author mapping therefore matters for the split as well as for per-person counts. Days synced before this matching show the GitHub total only.
 
 **Check:** after **Sync now**, the module status shows a last GitHub sync time, and the Developer Pulse overview shows shipping figures for the tracked repositories.
 
@@ -276,13 +293,13 @@ Once it is on, admins find it in three places: the sidebar, the jump-to search a
 
 ## Weekly Digest
 
-The Weekly Digest is a Monday summary of the last completed week, sent by email and Slack. The digest is built from stored weekly figures, and no AI model writes any of it.
+The Weekly Digest is a Monday summary of the last completed week, sent by email, Slack and Microsoft Teams. A channel that fails is tried again an hour later, three times in all, and shows in System health. The digest is built from stored weekly figures, and no AI model writes any of it.
 
 1. In **Admin → System → Weekly digest**, switch on **Enable weekly digest**.
-2. Set **Send hour (UTC)** (default 07:00; the digest is sent only on Mondays at or after this hour), **Hub URL** (`https://<your-hub-hostname>`), **Recipients (email)** as a comma-separated list, and the digest's **Slack webhook URL**.
+2. Set **Send hour (UTC)** (default 07:00; the digest is sent only on Mondays at or after this hour), **Hub URL** (`https://<your-hub-hostname>`), **Recipients (email)** as a comma-separated list, the digest's **Slack webhook URL** and its **Microsoft Teams webhook URL** (any you use).
 3. Select **Save settings**.
 
-**Check:** **Preview digest** opens the rendered digest, and **Send test now** reports the result for email and Slack separately. Before the first completed week, the preview and the test use sample data and say so.
+**Check:** **Preview digest** opens the rendered digest, and **Send test now** reports the result for email, Slack and Teams separately. Before the first completed week, the preview and the test use sample data and say so.
 
 ## Weekly Highlights
 
@@ -290,21 +307,23 @@ Weekly Highlights drafts a short "what the week produced" post from last week's 
 
 **Check:** generate a draft after the first completed week; it refuses, with an explanation, when the week has no qualifying work.
 
-## High-priority alerts to Slack
+## High-priority alerts to Slack and Microsoft Teams
 
-Every high or critical alert, from any source, can be posted to a dedicated Slack channel within the hour. Alert titles and explanations may name the person concerned, so choose a channel whose membership matches who may see that.
+Every high or critical alert, from any source, can be posted to a dedicated Slack channel, a Microsoft Teams channel, or both, within about an hour. A post that fails is tried again an hour later, three times in all, and shows in System health. Alert titles and explanations may name the person concerned, so choose a channel whose membership matches who may see that.
 
 1. In **Admin → Risk Scoring → High-priority alerts → Slack**, paste the alerts webhook into **Slack webhook URL** and save.
 2. Select **Send test** and confirm the message arrives.
 3. Switch on **Enable high-priority Slack alerts** and save.
 
-Only alerts raised after you switch on are posted. On the same page, review **Detection sensitivity**, **Threshold configuration**, **Alert types**, **Developer Pulse alert settings** and **Severity calibration**.
+For Teams, add the **Send webhook alerts to a channel** workflow to the Teams channel (in the channel's Workflows), copy its URL, then do the same three steps under **Admin → Risk Scoring → High-priority alerts → Microsoft Teams**. The same URL type works for the Weekly Digest's Teams field. Teams retired the older Office 365 connector webhooks, so a connector URL will not work.
+
+Alerts raised before you switch on are not posted, apart from any raised since the last hourly check. On the same page, review **Detection sensitivity**, **Threshold configuration**, **Alert types**, **Developer Pulse alert settings** and **Severity calibration**.
 
 ## System health and telemetry-silence alerts
 
 The **System health** card in **Admin → System** shows each scheduled job's last result, when each telemetry stream last arrived, recent ingest failures and the state of each integration.
 
-1. Switch on **Raise alerts for system health problems**. When it is on, any of these raises an alert: a scheduled job that fails twice in a row, a key rejected on its last use, a credential that cannot be decrypted, retention that has not succeeded in 26 hours, or telemetry silence. The alert also goes to Slack when high-priority Slack alerts are on.
+1. Switch on **Raise alerts for system health problems**. When it is on, any of these raises an alert: a scheduled job that fails twice in a row, a key rejected on its last use, a credential that cannot be decrypted, retention that has not succeeded in 26 hours, or telemetry silence. The alert also goes to Slack or Teams when high-priority alerts are on there.
 2. Under **Telemetry received**, set **Working hours** of silence before an alert (default 3; 0 turns it off), **Working day** (default `08-18`) and **Time zone** (default `Europe/London`) to match your organisation, and select **Save**. Only Monday to Friday inside the working day counts. The same setting covers ChatGPT and Codex, each watched as its own source, and neither while the OpenAI sync is paused. An alert means nothing new has arrived from that product, so check the OpenAI sync on System health, the Admin API key and the workspace ID. A rejected OpenAI Admin API key raises its own alert. The three-hour default was measured on Claude telemetry; OpenAI's Compliance API delay has not yet been measured on a real workspace, so raise the hours if it alerts on a normal working day.
 
 **Check:** every job reads succeeded or not yet run, and the telemetry rows show recent arrivals once clients are connected.

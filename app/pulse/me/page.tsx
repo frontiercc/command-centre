@@ -18,6 +18,7 @@ import { Frame } from '@/components/pulse/WorkPulseOverview';
 import { WorkPanel, TaskList, DeeperPanel, ByHandPanel, ProducedPanel, ColleagueToolsPanel, SpendPanel, EmptyPeriodPanels, SpendFailed, type ByHand, type MonthSpend, type Who, type DrillKind } from '@/components/pulse/MyPulsePanels';
 import { PageBody, Toolbar, Notice, Dot, B, C, Muted } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
+import ReplyOutcomesPanel from '@/components/pulse/ReplyOutcomesPanel';
 import { WORK_PULSE_VENDOR_LABELS } from '@/lib/dashboard/vendor';
 import { UNLINKED_TITLE } from '@/lib/pulse/unlinked';
 
@@ -257,6 +258,8 @@ export default function PersonalPulsePage() {
             ))}
           </Frame>
         )}
+
+        {data.userId && <ReplyOutcomesPanel surface="cowork" scope="me" userId={viewingUserId} vendor={data.openaiPresent || openaiOnly ? vendor : 'claude'} />}
 
       </PageBody>
     </>

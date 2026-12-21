@@ -39,6 +39,7 @@ const TABLE_SCHEMAS = {
   chatgpt_session_time: schema.chatgptSessionTime,
   codex_turns: schema.codexTurns,
   codex_actions: schema.codexActions,
+  agent_actions: schema.agentActions,
 } as const;
 
 /**

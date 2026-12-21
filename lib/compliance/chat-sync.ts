@@ -9,9 +9,8 @@
 // Prompts are stored in cowork_messages with surface 'chat', one session per
 // conversation (cowork_sessions), the same way ChatGPT Chat is stored, so
 // Work Pulse classifies Claude Chat like every other prompt.
-import { sql, eq } from 'drizzle-orm';
+import { and, eq, notLike, sql } from 'drizzle-orm';
 import { isBoardHiddenConnector } from '@/lib/library/built-in-connectors';
-import { v4 as uuidv4 } from 'uuid';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
@@ -21,6 +20,8 @@ import { createPiiAlerts } from '@/lib/alerts/pii-alerts';
 import { detectIntent } from '@/lib/intent/detect';
 import { createIntentAlerts } from '@/lib/alerts/intent-alerts';
 import { getCustomCategories } from '@/lib/intent/custom';
+import { aliasUserId } from '@/lib/otel/resolve-user';
+import { badRecordReason, syncErrorText } from '@/lib/db/bad-record';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { CONTENT_PREVIEW_CHARS } from '@/lib/otel/content-limits';
 import { getChatMessages, listChats, ComplianceApiError, type ComplianceChatSummary, type ComplianceChatMessage, type ComplianceTextBlock, type ComplianceToolUseBlock } from './client';
@@ -64,8 +65,8 @@ export function isBuiltInToolFamily(integrationName: string | null | undefined):
  * `block.input` is NEVER read (may contain arbitrary content).
  * Returns the number of qualifying tool_use blocks processed (not the
  * number of NEW rows — mirrors assistantMeta's count-per-message-processed
- * convention, so a re-sync still reports the blocks it saw even though the
- * unique dedup index makes the actual inserts a no-op).
+ * convention, so a re-sync still reports the blocks it saw even though each
+ * call's fixed id (message id and place in it) makes the insert a no-op).
  */
 async function extractConnectorInvocations(
   tx: TypedClient,
@@ -76,7 +77,7 @@ async function extractConnectorInvocations(
   nowS: number,
 ): Promise<number> {
   let count = 0;
-  for (const block of msg.content || []) {
+  for (const [i, block] of (msg.content || []).entries()) {
     if (block.type !== 'tool_use') continue;
     const tu = block as ComplianceToolUseBlock;
     if (isBuiltInToolFamily(tu.integration_name)) continue; // Claude.ai built-in tool, not a connector
@@ -93,8 +94,13 @@ async function extractConnectorInvocations(
     }
     const mcpTool = tu.name ?? 'unknown';
 
-    await tx.insert(schema.coworkMcpInvocations).values({
-      id: uuidv4(), user_id: userId, session_id: sessionId,
+    const mcp = schema.coworkMcpInvocations;
+    // Before 1.8.0 a message's calls were stored under random ids, one per tool: replaced by one row per call.
+    if (count === 0) {
+      await tx.delete(mcp).where(and(eq(mcp.session_id, sessionId), eq(mcp.occurred_at, occurredAt), eq(mcp.source, 'compliance'), eq(mcp.surface, 'chat'), notLike(mcp.id, '%:mcp:%')));
+    }
+    await tx.insert(mcp).values({
+      id: `${msg.id}:mcp:${i}`, user_id: userId, session_id: sessionId,
       mcp_server: mcpServer, mcp_tool: mcpTool,
       occurred_at: occurredAt, source: 'compliance', surface: 'chat', success: 1,
     }).onConflictDoNothing();
@@ -121,6 +127,12 @@ function displayNameFromEmail(email: string): string {
  *  receiver, but the email MATCH here is deliberately case-insensitive —
  *  the OTel receiver's match is exact. */
 export async function resolveUserByEmail(client: TypedClient, email: string, fallbackId: string, nowS: number): Promise<string> {
+  // Two emails an admin merged are one person, as for telemetry and the OpenAI sync.
+  const alias = await aliasUserId(client, email.trim().toLowerCase());
+  if (alias) {
+    await client.update(schema.users).set({ last_seen_at: nowS }).where(eq(schema.users.id, alias));
+    return alias;
+  }
   const existing = await client
     .select({ id: schema.users.id })
     .from(schema.users)
@@ -193,7 +205,7 @@ export async function syncChat(
         // exists-gate below: assistant messages have no prompt row at all,
         // and a re-synced user message would otherwise never re-reach this
         // extraction if it were placed after the exists-gate's `continue`.
-        // Idempotent via cowork_mcp_invocations' unique dedup index.
+        // Idempotent: each call's id is fixed by its message.
         connectors += await extractConnectorInvocations(tx, msg, chat.id, userId, occurredAt, nowS);
 
         if (msg.role === 'assistant') {
@@ -343,6 +355,7 @@ export async function runChatSync(): Promise<{ chatsProcessed: number; prompts: 
           result.chatsProcessed++;
           continue;
         }
+        if (!chat.user?.email_address) { result.chatsProcessed++; continue; } // no person to store it for
         try {
           const r = await syncChat(client, apiKey, chat, minOccurredAtS);
           result.prompts += r.prompts;
@@ -355,8 +368,14 @@ export async function runChatSync(): Promise<{ chatsProcessed: number; prompts: 
             result.chatsProcessed++; // hard-deleted between list and fetch — legitimate skip
             continue;
           }
+          // A record PostgreSQL refuses would fail the same way every run: leave this chat, say so, go on.
+          if (badRecordReason(err)) {
+            result.errors.push(`a chat could not be stored: ${syncErrorText(err)}`);
+            result.chatsProcessed++;
+            continue;
+          }
           // Any other failure: abort with cursor unadvanced so the chat is retried.
-          result.errors.push(err instanceof Error ? err.message : String(err));
+          result.errors.push(syncErrorText(err));
           return result;
         }
       }
@@ -368,7 +387,7 @@ export async function runChatSync(): Promise<{ chatsProcessed: number; prompts: 
       if (!page.has_more) break;
     }
   } catch (err) {
-    result.errors.push(err instanceof Error ? err.message : String(err));
+    result.errors.push(syncErrorText(err));
   }
   return result;
 }

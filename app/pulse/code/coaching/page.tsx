@@ -8,6 +8,8 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
+import TargetsBlock from '@/components/pulse/TargetsBlock';
+import type { TargetRow } from '@/lib/pulse/targets-core';
 import { useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
@@ -19,7 +21,7 @@ import { BEYOND_QUICK } from '@/lib/pulse/code/coaching-words';
 import type { CoachingPlan, PlanAction } from '@/lib/pulse/code/team-coaching';
 import { sortLabels } from '@/lib/ui/alphabetical';
 
-interface Data { teams: string[]; department: string | null; plan: CoachingPlan | null; checkAfterDays: number; /** Off hides What it freed. */ humanTimeOn?: boolean }
+interface Data { teams: string[]; department: string | null; plan: CoachingPlan | null; checkAfterDays: number; /** Off hides What it freed. */ humanTimeOn?: boolean; targets?: TargetRow[] }
 
 const pct = (v: number | null) => (v === null ? 'not measured' : `${Math.round(v * 100)}%`);
 
@@ -129,6 +131,7 @@ function TeamCoaching() {
                   ))}
                 </div>
               )}
+              {(data?.targets?.length ?? 0) > 0 && <div className="mt-2 pt-2 border-t border-[#EAEAEA]"><TargetsBlock rows={data!.targets} /></div>}
             </Frame>
 
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
