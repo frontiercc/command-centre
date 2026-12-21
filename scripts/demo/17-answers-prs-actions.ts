@@ -37,7 +37,7 @@ const SAMPLE_ID = `^(${prefixes.join('|')})`;
 
 type Db = { execute: (q: unknown) => Promise<{ rows: Record<string, unknown>[]; rowCount?: number | null }> };
 /** 0 to 1, always the same for the same words. */
-const roll = (key: string): number => createHash('md5').update(key).digest().readUInt32BE(0) / 2 ** 32;
+const roll = (key: string): number => createHash('sha256').update(key).digest().readUInt32BE(0) / 2 ** 32;
 const pick = <T,>(key: string, xs: readonly T[]): T => xs[Math.floor(roll(key) * xs.length)];
 
 // ── Replies ─────────────────────────────────────────────────────────────────
@@ -239,7 +239,7 @@ async function agentActions(db: Db): Promise<void> {
       const shell = i > 0 && r > 0.5;
       const failed = shell && /test|build|tsc/.test(cmd) && roll(`${key}|ok`) < 0.15;
       await put({
-        id: `ff17-${createHash('md5').update(key).digest('hex')}`, userId: String(p.user_id), surface: 'code', sessionId: String(p.session_id), promptId: p.prompt_id as string | null,
+        id: `ff17-${createHash('sha256').update(key).digest('hex')}`, userId: String(p.user_id), surface: 'code', sessionId: String(p.session_id), promptId: p.prompt_id as string | null,
         occurredAt: at + 4 + Math.floor(((room - 4) * (i + 0.5)) / steps), toolName: shell ? 'Bash' : i === 0 || r < 0.25 ? 'Read' : 'Edit',
         ...(shell ? { parameters: { full_command: cmd, description: why } } : { toolInput: { file_path: file } }),
         outcome: failed ? 'failed' : 'succeeded', decidedBy: shell && roll(`${key}|by`) < 0.4 ? 'user_temporary' : 'config',
@@ -253,7 +253,7 @@ async function agentActions(db: Db): Promise<void> {
      WHERE i.surface = 'cowork' AND i.source = 'otel' AND i.id ~ ${SAMPLE_ID} AND i.session_id IS NOT NULL AND i.occurred_at >= ${nowS - 14 * DAY}`)).rows;
   for (const c of calls) {
     await put({
-      id: `ff17-${createHash('md5').update(String(c.id)).digest('hex')}`, userId: String(c.user_id), surface: 'cowork', sessionId: String(c.session_id), occurredAt: Number(c.occurred_at),
+      id: `ff17-${createHash('sha256').update(String(c.id)).digest('hex')}`, userId: String(c.user_id), surface: 'cowork', sessionId: String(c.session_id), occurredAt: Number(c.occurred_at),
       toolName: String(c.mcp_tool ?? 'connector'), connector: String(c.mcp_server), outcome: Number(c.success ?? 1) === 0 ? 'failed' : 'succeeded', decidedBy: 'config', client: 'cowork',
     });
   }
