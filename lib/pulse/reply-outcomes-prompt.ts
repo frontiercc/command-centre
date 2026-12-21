@@ -41,9 +41,6 @@ export type ReplyOutcome = typeof REPLY_OUTCOMES[number]['name'];
 export type MissReason = typeof MISS_REASONS[number]['name'];
 export const MISSED_OUTCOMES: ReadonlySet<string> = new Set(['after_correction', 'gave_up']);
 
-export function outcomeLabel(name: string): string {
-  return REPLY_OUTCOMES.find(o => o.name === name)?.label ?? name;
-}
 export function missReasonLabel(name: string | null | undefined): string {
   return MISS_REASONS.find(r => r.name === name)?.label ?? 'The conversation doesn\u2019t show why';
 }
