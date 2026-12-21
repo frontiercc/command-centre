@@ -115,6 +115,12 @@ describe('reply summary', () => {
     expect(r.hasCode).toBe(false);
     expect(summariseReply('   ', null)).toBeNull();
   });
+
+  it('removes Markdown bold markers', () => {
+    const r = summariseReply('- **Claude API details:** models and pricing. **Testing:**', 'm')!;
+    expect(r.opening).toBe('- Claude API details: models and pricing. Testing:');
+    expect(r.words).toBe(8);
+  });
 });
 
 describe('helpers', () => {

@@ -155,9 +155,9 @@ export function typedPromptText(msg: ComplianceSessionMessage, helpers: Array<{ 
   return text;
 }
 
-/** The first REPLY_WORDS words of a reply, its word count and whether it holds a code block. */
+/** The first REPLY_WORDS words of a reply, its word count and whether it holds a code block. Markdown bold markers (**) are removed. */
 export function summariseReply(text: string, model: string | null): ReplySummary | null {
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  const words = text.replace(/\*\*/g, '').trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return null;
   return {
     opening: words.slice(0, REPLY_WORDS).join(' '),
