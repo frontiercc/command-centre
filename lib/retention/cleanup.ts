@@ -355,6 +355,8 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
           pii_verdict_reason: null,
           // An output's file name is content-derived too (migration 0028).
           output_name: null,
+          // The opening of Claude's reply is content (migration 0066); its word count and model stay.
+          reply_opening: null,
         })
         .where(and(
           lt(schema.coworkMessages.occurred_at, coworkCutoff),
@@ -376,6 +378,8 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
           pii_verdict_reason: null,
           // An output's file name is content-derived too (migration 0028).
           output_name: null,
+          // The opening of Claude's reply is content (migration 0066); its word count and model stay.
+          reply_opening: null,
         })
         .where(and(
           lt(schema.coworkMessages.occurred_at, codeCutoff),
@@ -420,6 +424,7 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
           tool_output_preview: null,
           pii_verdict_reason: null,
           output_name: null,
+          reply_opening: null,
         })
         .where(and(
           lt(schema.coworkMessages.occurred_at, chatCutoff),

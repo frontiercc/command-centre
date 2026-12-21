@@ -64,12 +64,12 @@ export function retryAfterSeconds(header: string | null): number {
   return Math.min(parsed, MAX_RETRY_AFTER_S);
 }
 
-async function complianceGet<T>(apiKey: string, path: string, params: Record<string, string>): Promise<T> {
+async function complianceGet<T>(apiKey: string, path: string, params: Record<string, string>, version = '2023-06-01'): Promise<T> {
   return withBackoff(async () => {
     const url = new URL(`${BASE}${path}`);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     const response = await fetch(url.toString(), {
-      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+      headers: { 'x-api-key': apiKey, 'anthropic-version': version },
     });
     if (!response.ok) {
       if (response.status === 429) {
@@ -99,6 +99,58 @@ export function getChatMessages(apiKey: string, chatId: string, opts: { afterId?
   // throw it away — one request per 100 messages, every run, per chat.
   if (opts.createdAtGte) params['created_at.gte'] = opts.createdAtGte;
   return complianceGet(apiKey, `/apps/chats/${encodeURIComponent(chatId)}/messages`, params);
+}
+
+// ── Claude Cowork and Claude Code sessions (Enterprise) ───────────────────
+// Two lists (docs: platform.claude.com/docs/en/api/compliance, Apps › Sessions):
+//   `remote` = sessions in Anthropic's cloud (product_surface 'cowork_remote':
+//     Cowork on claude.ai, mobile, and Desktop under the unified Chat and Cowork
+//     experience). With order_by=updated_at it lists the least recently active
+//     first and needs updated_at.gte on every page, within 30 days on the first.
+//   `local` = sessions on the person's machine ('cowork', 'claude_code', the
+//     Office add-ins...). Always newest-created first; updated_at.gte filters
+//     without changing the order, so a run cannot checkpoint part-way through.
+// Session and message ids are opaque. Paging is by `next_page` passed back as `page`.
+export type SessionFamily = 'remote' | 'local';
+export const SESSIONS_API_VERSION = '2026-10-21';
+
+export interface ComplianceSession {
+  id: string; product_surface: string | null; status?: string;
+  created_at: string; updated_at: string;
+  user: { id: string; email_address: string | null } | null;
+}
+export interface ComplianceSessionPage { data: ComplianceSession[]; next_page: string | null }
+
+export interface SessionTextBlock { type: 'text'; text?: string; truncated?: boolean; added_as_context?: boolean }
+export interface SessionToolUseBlock { type: 'tool_use'; id?: string | null; name?: string; input?: string; truncated?: boolean }
+export interface SessionToolResultBlock { type: 'tool_result'; tool_use_id?: string | null; name?: string; is_error?: boolean }
+export type SessionContentBlock = SessionTextBlock | SessionToolUseBlock | SessionToolResultBlock | { type: string };
+
+export interface ComplianceSessionMessage {
+  id: string; role: string; created_at: string;
+  /** The model that wrote an assistant turn; null on user messages. */
+  model?: string | null;
+  /** Local sessions: null = verified content; set = unavailable, client-asserted history or a marker. */
+  provenance?: { type: string; reason?: string } | null;
+  /** Remote sessions: the turn's content could not be returned. */
+  content_unavailable?: boolean;
+  content: SessionContentBlock[] | null;
+}
+export interface ComplianceSessionMessagesPage { data: ComplianceSessionMessage[]; next_page: string | null }
+
+export function listSessions(apiKey: string, family: SessionFamily, opts: { updatedAtGte: string; page?: string; limit?: number }): Promise<ComplianceSessionPage> {
+  const params: Record<string, string> = { 'updated_at.gte': opts.updatedAtGte, limit: String(opts.limit ?? 100) };
+  if (family === 'remote') params.order_by = 'updated_at';
+  if (opts.page) params.page = opts.page;
+  return complianceGet(apiKey, `/apps/sessions/${family}`, params, SESSIONS_API_VERSION);
+}
+
+export function getSessionMessages(apiKey: string, family: SessionFamily, sessionId: string, opts: { page?: string; limit?: number }): Promise<ComplianceSessionMessagesPage> {
+  // Oldest first (the default). Tool inputs and results keep the default
+  // 10,000-byte cap: only the names, and a helper agent's instructions, are read.
+  const params: Record<string, string> = { limit: String(opts.limit ?? 1000), order: 'asc' };
+  if (opts.page) params.page = opts.page;
+  return complianceGet(apiKey, `/apps/sessions/${family}/${encodeURIComponent(sessionId)}/messages`, params, SESSIONS_API_VERSION);
 }
 
 export function listActivities(apiKey: string, opts: { afterId?: string; gteIso?: string; order?: 'asc' | 'desc'; limit?: number }): Promise<CompliancePage<ComplianceActivity>> {

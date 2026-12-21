@@ -17,10 +17,14 @@
  *   - Each row carries a `group` (the dimensions asked for) and a `cost`.
  *     `cost.amount` is a decimal string in CENTS ("2470.59" is $24.71).
  *   - `group.product` names the product: chat, claude_code and cowork map to
- *     Command Centre's three surfaces. Every other product (the Messages API,
- *     Claude Design, Office agents, Smart Reports, the unified Chat and Cowork
- *     experience...) is counted in `otherUsd` and the breakdowns, never in a
- *     surface, so the drift check compares like with like.
+ *     Command Centre's three surfaces. Two more have their own figures:
+ *     `chat_cowork_unified` (Chat and Cowork unified: a member with it on is
+ *     reported there instead of under chat or cowork) and `office_agent`
+ *     (Claude in Office and Google). Every other product (the Messages API,
+ *     Claude Design, Smart Reports...) is counted in `otherUsd`. None of these
+ *     is in a surface, so the drift check compares like with like.
+ *   - Per person: a second call groups by `actor` and `product` for user
+ *     actors only (`byPerson`), keyed by the email Anthropic holds.
  *   - There are no token counts on this endpoint, only cost.
  *   - Without `time_bucket_width` the range comes back as one total per group.
  *     The range may span at most 31 days, which a calendar month never exceeds.
@@ -62,8 +66,16 @@ export interface EnterpriseCost {
     code: { usd: number };
     cowork: { usd: number };
   };
-  /** Products with no Command Centre surface (Messages API, Claude Design, Office agents...). */
+  /** Chat and Cowork unified (`chat_cowork_unified`). */
+  chatCoworkUnifiedUsd: number;
+  /** Claude in Office and Google (`office_agent`). */
+  officeAgentUsd: number;
+  /** Every other product with no Command Centre surface (Messages API, Claude Design...). */
   otherUsd: number;
+  /** Every product Anthropic reported, largest first. */
+  byProduct: Array<{ product: string; usd: number }>;
+  /** Each person's cost, by product; empty when the per-person call returned nothing. */
+  byPerson: EnterprisePersonCost[];
   byModel: Array<{ model: string; usd: number }>;
   byType: { tokens: number; webSearch: number; codeExecution: number; sessionUsage: number };
   /** 0-200k vs 200k-1M context window, in USD. */
@@ -72,6 +84,26 @@ export interface EnterpriseCost {
   tokenTypeUsd: { uncachedInput: number; cachedInput: number; cacheCreation: number; output: number };
   fastModeUsd: number;
   standardModeUsd: number;
+}
+
+export interface EnterprisePersonCost {
+  /** Anthropic's tagged user id. */
+  userId: string;
+  email: string | null;
+  name: string | null;
+  /** No longer a member, or the account was deleted. */
+  deleted: boolean;
+  usd: number;
+  byProduct: Array<{ product: string; usd: number }>;
+}
+
+/** One row of the per-person call (group_by actor and product). */
+export interface RawPersonCostRow {
+  group?: {
+    product?: string | null;
+    actor?: { type?: string; user_id?: string; email_address?: string | null; name?: string | null; deleted?: boolean } | null;
+  };
+  cost?: { amount?: string | null };
 }
 
 const SURFACE_FOR_PRODUCT: Record<string, 'chat' | 'code' | 'cowork'> = {
@@ -89,7 +121,10 @@ function centsToUsd(raw: string | null | undefined): number {
 /** Maps the cost endpoint's rows into `EnterpriseCost`. Never throws on unknown values. */
 export function mapCostRows(rows: RawCostRow[]): EnterpriseCost {
   const bySurface = { chat: { usd: 0 }, code: { usd: 0 }, cowork: { usd: 0 } };
+  let chatCoworkUnifiedUsd = 0;
+  let officeAgentUsd = 0;
   let otherUsd = 0;
+  const productUsd = new Map<string, number>();
   const modelUsd = new Map<string, number>();
   const byType = { tokens: 0, webSearch: 0, codeExecution: 0, sessionUsage: 0 };
   const contextWindow = { standardUsd: 0, longUsd: 0 };
@@ -103,7 +138,11 @@ export function mapCostRows(rows: RawCostRow[]): EnterpriseCost {
 
     const surface = g.product ? SURFACE_FOR_PRODUCT[g.product] : undefined;
     if (surface) bySurface[surface].usd += usd;
+    else if (g.product === 'chat_cowork_unified') chatCoworkUnifiedUsd += usd;
+    else if (g.product === 'office_agent') officeAgentUsd += usd;
     else otherUsd += usd;
+    const product = g.product || 'other';
+    productUsd.set(product, (productUsd.get(product) ?? 0) + usd);
 
     if (g.model) modelUsd.set(g.model, (modelUsd.get(g.model) ?? 0) + usd);
 
@@ -128,7 +167,33 @@ export function mapCostRows(rows: RawCostRow[]): EnterpriseCost {
     .map(([model, usd]) => ({ model, usd }))
     .sort((a, b) => b.usd - a.usd || a.model.localeCompare(b.model));
 
-  return { bySurface, otherUsd, byModel, byType, contextWindow, tokenTypeUsd, fastModeUsd, standardModeUsd };
+  const byProduct = Array.from(productUsd.entries())
+    .map(([product, usd]) => ({ product, usd }))
+    .sort((a, b) => b.usd - a.usd || a.product.localeCompare(b.product));
+
+  return { bySurface, chatCoworkUnifiedUsd, officeAgentUsd, otherUsd, byProduct, byPerson: [], byModel, byType, contextWindow, tokenTypeUsd, fastModeUsd, standardModeUsd };
+}
+
+/** Maps the per-person rows: one entry per user actor, largest first. Rows for other actors are skipped. */
+export function mapPersonCostRows(rows: RawPersonCostRow[]): EnterprisePersonCost[] {
+  const people = new Map<string, EnterprisePersonCost>();
+  for (const row of rows) {
+    const actor = row.group?.actor;
+    if (!actor || actor.type !== 'user_actor' || !actor.user_id) continue;
+    const usd = centsToUsd(row.cost?.amount);
+    const p = people.get(actor.user_id) ?? {
+      userId: actor.user_id, email: actor.email_address ?? null, name: actor.name ?? null,
+      deleted: actor.deleted === true, usd: 0, byProduct: [],
+    };
+    p.usd += usd;
+    const product = row.group?.product || 'other';
+    const line = p.byProduct.find(b => b.product === product);
+    if (line) line.usd += usd; else p.byProduct.push({ product, usd });
+    people.set(actor.user_id, p);
+  }
+  return Array.from(people.values())
+    .map(p => ({ ...p, byProduct: p.byProduct.sort((a, b) => b.usd - a.usd) }))
+    .sort((a, b) => b.usd - a.usd || a.userId.localeCompare(b.userId));
 }
 
 /** `period` (YYYY-MM) → the month's UTC bounds, the end capped at `now`. null when the month has not started. */
@@ -202,7 +267,27 @@ export async function fetchEnterpriseCost(
     page = next;
   }
 
-  return mapCostRows(rows);
+  // Per person, by product: a call of its own, so the breakdown above stays a few hundred rows.
+  const personRows: RawPersonCostRow[] = [];
+  page = undefined;
+  for (let n = 0; n < MAX_PAGES; n++) {
+    const url = new URL(COST_URL);
+    url.searchParams.set('starting_at', range.startingAt);
+    url.searchParams.set('ending_at', range.endingAt);
+    url.searchParams.append('group_by[]', 'actor');
+    url.searchParams.append('group_by[]', 'product');
+    url.searchParams.append('actor_types[]', 'user_actor');
+    url.searchParams.set('limit', '1000');
+    if (page) url.searchParams.set('page', page);
+
+    const body = (await fetchJson(url.toString())) as { data?: RawPersonCostRow[]; has_more?: boolean; next_page?: string | null };
+    personRows.push(...(body?.data ?? []));
+    const next = body?.has_more !== false && typeof body?.next_page === 'string' && body.next_page ? body.next_page : undefined;
+    if (!next || next === page) break;
+    page = next;
+  }
+
+  return { ...mapCostRows(rows), byPerson: mapPersonCostRows(personRows) };
 }
 
 /**
@@ -218,7 +303,15 @@ export const MOCK_ENTERPRISE_COST: EnterpriseCost = {
     code: { usd: 1560.25 },
     cowork: { usd: 610.75 },
   },
+  chatCoworkUnifiedUsd: 0,
+  officeAgentUsd: 0,
   otherUsd: 0,
+  byProduct: [
+    { product: 'claude_code', usd: 1560.25 },
+    { product: 'chat', usd: 842.5 },
+    { product: 'cowork', usd: 610.75 },
+  ],
+  byPerson: [],
   byModel: [
     { model: 'claude-opus-4-6-20260115', usd: 1680.4 },
     { model: 'claude-sonnet-5-20260115', usd: 980.6 },

@@ -7,6 +7,7 @@
 // result.errors and the loop continues (each record's transaction rolls back
 // independently — no cross-record poisoning, so no savepointEach is needed at
 // this granularity).
+import { adoptComplianceTwin, storeOtelReply } from '@/lib/otel/compliance-link';
 import { v4 as uuidv4 } from 'uuid';
 import { isBoardHiddenConnector } from '@/lib/library/built-in-connectors';
 import { eq, sql } from 'drizzle-orm';
@@ -105,7 +106,7 @@ interface SyncedResource {
 }
 
 /** Parse the <sync_sources> block Claude Desktop injects into user prompts when MCP resources are synced. */
-function extractSyncSources(prompt: string): SyncedResource[] {
+export function extractSyncSources(prompt: string): SyncedResource[] {
   const refsMatch = prompt.match(/<refs>([\s\S]*?)(?:<\/refs>|$)/);
   if (!refsMatch) return [];
   try {
@@ -130,7 +131,7 @@ function extractSyncSources(prompt: string): SyncedResource[] {
 }
 
 /** Strip <sync_sources>…</sync_sources> blocks from a prompt string. */
-function stripSyncSources(prompt: string): string {
+export function stripSyncSources(prompt: string): string {
   return prompt.replace(/<sync_sources>[\s\S]*?<\/sync_sources>/g, '').trim();
 }
 
@@ -147,7 +148,7 @@ function getNumericAttr(attributes: OtlpAttr[], key: string): number | null {
   return null;
 }
 
-type PendingPiiAlert = { piiMatches: PiiMatch[]; prompt: string; messageId: string } | null;
+type PendingPiiAlert = { piiMatches: PiiMatch[]; prompt: string; messageId: string; via?: string } | null;
 
 /**
  * Fires a deferred PII alert captured during the sync db.transaction()
@@ -169,7 +170,7 @@ async function firePendingPiiAlert(
   pending: PendingPiiAlert,
 ): Promise<void> {
   if (!pending) return;
-  await createPiiAlertsWithDedup(userId, pending.piiMatches, pending.prompt, pending.messageId, 'cowork');
+  await createPiiAlertsWithDedup(userId, pending.piiMatches, pending.prompt, pending.messageId, 'cowork', pending.via);
 }
 
 type PendingIntentAlert = { matches: ReturnType<typeof detectIntent>; prompt: string; messageId: string } | null;
@@ -395,6 +396,12 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
                 const syncedResources = extractSyncSources(rawPrompt);
                 const prompt = syncedResources.length > 0 ? stripSyncSources(rawPrompt) : rawPrompt;
                 const isRedacted = prompt === '<REDACTED>';
+                // Already stored from the Compliance API (lib/otel/compliance-link.ts):
+                // take that row over rather than write the prompt twice.
+                if (await adoptComplianceTwin(tx, {
+                  userId: resolvedUserId, surface: 'cowork', messageType: 'cowork_user_message', occurredAt,
+                  sessionId, promptId, words: isRedacted ? null : prompt,
+                })) { result.logsInserted++; break; }
                 const messageId = uuidv4();
                 let flagged = 0;
                 let flagReason: string | null = null;
@@ -688,6 +695,21 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
                   occurred_at: occurredAt,
                 });
                 result.logsInserted++;
+                break;
+              }
+
+              case 'claude_code.assistant_response': {
+                // The opening of Claude's reply, on the prompt it answers (lib/otel/compliance-link.ts).
+                // Sent only when the client logs responses; a helper agent's replies are skipped.
+                if (getAttr(attrs, 'agent_id')) { result.skipped++; break; }
+                const stored = await storeOtelReply(tx, {
+                  sessionId, promptId, messageType: 'cowork_user_message', occurredAt,
+                  response: getAttr(attrs, 'response') ?? null, model: getAttr(attrs, 'model') ?? null,
+                });
+                if (!stored) { result.skipped++; break; }
+                result.logsInserted++;
+                const replyPii = detectPiiWithMatches(stored.reply.opening);
+                if (replyPii.length > 0) pendingPiiAlert = { piiMatches: replyPii, prompt: stored.reply.opening, messageId: stored.messageId, via: 'a Claude reply' };
                 break;
               }
 

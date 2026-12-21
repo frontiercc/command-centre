@@ -6,6 +6,7 @@
 // with the per-record try/catch OUTSIDE so a failed record is recorded and the
 // loop continues (each record's transaction rolls back independently —
 // no cross-record poisoning, so no savepointEach is needed at this granularity).
+import { adoptComplianceTwin, storeOtelReply } from '@/lib/otel/compliance-link';
 import { v4 as uuidv4 } from 'uuid';
 import { isBoardHiddenConnector } from '@/lib/library/built-in-connectors';
 import { eq, sql } from 'drizzle-orm';
@@ -101,7 +102,7 @@ const MARKETPLACE_UUID_NAMES: Record<string, string> = {
 const isUuid = (s: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
-type PendingPiiAlert = { piiMatches: PiiMatch[]; prompt: string; messageId: string } | null;
+type PendingPiiAlert = { piiMatches: PiiMatch[]; prompt: string; messageId: string; via?: string } | null;
 
 /**
  * Fires a deferred PII alert captured during the sync db.transaction()
@@ -122,7 +123,7 @@ async function firePendingPiiAlert(
   pending: PendingPiiAlert,
 ): Promise<void> {
   if (!pending) return;
-  await createPiiAlertsWithDedup(userId, pending.piiMatches, pending.prompt, pending.messageId, 'code');
+  await createPiiAlertsWithDedup(userId, pending.piiMatches, pending.prompt, pending.messageId, 'code', pending.via);
 }
 
 type PendingIntentAlert = { matches: ReturnType<typeof detectIntent>; prompt: string; messageId: string } | null;
@@ -336,9 +337,15 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                 // PII and intent detection on the prompt text.
                 // Privacy: only content_preview/content_full stored, capped at
                 // CONTENT_PREVIEW_CHARS/CONTENT_FULL_CHARS (lib/otel/content-limits.ts).
-                // Never store assistant text.
+                // Claude's replies are kept only as their opening (assistant_response below).
                 const prompt = getAttr(attrs, 'prompt') ?? '';
                 const isRedacted = prompt === '<REDACTED>';
+                // Already stored from the Compliance API (lib/otel/compliance-link.ts):
+                // take that row over rather than write the prompt twice.
+                if (await adoptComplianceTwin(tx, {
+                  userId: resolvedUserId, surface: 'code', messageType: 'code_user_message', occurredAt,
+                  sessionId, promptId, words: isRedacted ? null : prompt,
+                })) { result.processed++; break; }
                 const messageId = uuidv4();
                 let flagged = 0;
                 let flagReason: string | null = null;
@@ -610,6 +617,21 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                   .set({ tool_use_count: sql`${schema.codeAssistantMeta.tool_use_count} + 1` })
                   .where(firstModelCallOfPrompt(sessionId, promptId));
                 result.skipped++;
+                break;
+              }
+
+              case 'claude_code.assistant_response': {
+                // The opening of Claude's reply, on the prompt it answers (lib/otel/compliance-link.ts).
+                // Sent only with OTEL_LOG_ASSISTANT_RESPONSES=1; a helper agent's replies are skipped.
+                if (getAttr(attrs, 'agent_id')) { result.skipped++; break; }
+                const stored = await storeOtelReply(tx, {
+                  sessionId, promptId, messageType: 'code_user_message', occurredAt,
+                  response: getAttr(attrs, 'response') ?? null, model: getAttr(attrs, 'model') ?? null,
+                });
+                if (!stored) { result.skipped++; break; }
+                result.processed++;
+                const replyPii = detectPiiWithMatches(stored.reply.opening);
+                if (replyPii.length > 0) pendingPiiAlert = { piiMatches: replyPii, prompt: stored.reply.opening, messageId: stored.messageId, via: 'a Claude reply' };
                 break;
               }
 

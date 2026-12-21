@@ -8,7 +8,8 @@
 /** "API key detected" -> "API key found in a prompt. Flagged automatically." */
 export function piiAlertExplanation(title: string, via?: string): string {
   const what = title.replace(/ detected$/, '').replace(/^PII detected: (.+)$/, 'Personal data ($1)');
-  const where = via && via !== 'OTel' ? `in a prompt via ${via}` : 'in a prompt';
+  // A reply's own source reads "in a Claude reply"; any other source names where the prompt came from.
+  const where = via && /\breply$/.test(via) ? `in ${via}` : via && via !== 'OTel' ? `in a prompt via ${via}` : 'in a prompt';
   return `${what} found ${where}. Flagged automatically.`;
 }
 

@@ -610,6 +610,19 @@ export const coworkMcpInvocations = pgTable('cowork_mcp_invocations', {
     index('idx_mcp_invocations_user').on(t.user_id),
 ]);
 
+// Compliance API sessions already read, at the updated_at they were read (migration 0066).
+export const complianceSessions = pgTable('compliance_sessions', {
+    id: text().primaryKey(),
+    family: text().notNull(),
+    product_surface: text(),
+    updated_at: text().notNull(),
+    synced_at: bigint({ mode: 'number' }).notNull(),
+    otel_seen: integer().notNull().default(0),
+    prompts: integer().notNull().default(0),
+}, (t) => [
+    index('idx_compliance_sessions_updated').on(t.updated_at),
+]);
+
 export const coworkMessages = pgTable('cowork_messages', {
     id: text().primaryKey(),
     // PG-only monotonic insertion-order cursor for the use-case tracker's
@@ -671,8 +684,18 @@ export const coworkMessages = pgTable('cowork_messages', {
     // otherwise excel / word / powerpoint / outlook (Claude in Office) or
     // sheets / docs / slides (Claude in Google).
     product: text(),
+    // The Compliance API message this row was matched to or created from (migration 0066).
+    compliance_message_id: text(),
+    // The opening of Claude's reply to this prompt: first 50 words, word count, whether it holds a
+    // code block, the model (migration 0066). From the Compliance API or Claude Code's OTel
+    // assistant_response. Retention strip mode nulls reply_opening.
+    reply_opening: text(),
+    reply_words: integer(),
+    reply_has_code: integer(),
+    reply_model: text(),
 }, (t) => [
     foreignKey({ columns: [t.user_id], foreignColumns: [users.id], name: 'cowork_messages_user_id_fk' }),
+    uniqueIndex('idx_cowork_messages_compliance_msg').on(t.compliance_message_id).where(sql`compliance_message_id IS NOT NULL`),
     uniqueIndex('idx_cowork_messages_seq').on(t.seq),
     index('idx_cowork_messages_source').on(t.source),
     index('idx_cowork_messages_prompt_id').on(t.prompt_id),
@@ -1600,6 +1623,7 @@ export const pgSchema = {
   connectorTokens,
   coworkMcpInvocations,
   coworkMessages,
+  complianceSessions,
   coworkSessionDescriptions,
   useCaseSessionJudgements,
   coworkSessionStats,

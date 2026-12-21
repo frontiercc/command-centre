@@ -2,7 +2,7 @@
 
 Command Centre uses Anthropic's Claude models for some of its features, such as grading how deeply people delegate work, writing briefings and drafting skills. This document explains exactly what those features send to Claude, where the data goes, what comes back, how replies are checked and how you switch each feature off.
 
-It also covers the data Command Centre reads from the Compliance APIs: Claude Chat from Anthropic's, and ChatGPT and Codex from OpenAI's. It covers the other services Command Centre can call, and how people stay in control of AI output. It also sets out how Command Centre sits against the EU AI Act and ISO/IEC 42001.
+It also covers the data Command Centre reads from the Compliance APIs: Claude Chat, Claude Cowork and Claude Code from Anthropic's, and ChatGPT and Codex from OpenAI's. It covers the other services Command Centre can call, and how people stay in control of AI output. It also sets out how Command Centre sits against the EU AI Act and ISO/IEC 42001.
 
 It lists the sub-processors involved. Everything here applies however you run Command Centre, on your own server or on AWS or Azure.
 
@@ -48,7 +48,7 @@ Command Centre uses up to four Anthropic credentials, all supplied by your organ
 | Credential | Used for | Where it is set | Access it needs |
 |---|---|---|---|
 | Claude API key | Every model call in this document | Admin → Access & Keys (stored encrypted in the database), or optionally the `ANTHROPIC_AI_API_KEY` environment variable, which can come from your secret store | Standard Messages API access |
-| Compliance Access Key | Read-only pull of Claude Chat history and, optionally, the organisation activity feed | Admin → Access & Keys (stored encrypted), or the `COMPLIANCE_ACCESS_KEY` environment variable | `read:compliance_activities` and `read:compliance_user_data` only |
+| Compliance Access Key | Read-only pull of Claude Chat history, Claude Cowork and Claude Code sessions and, optionally, the organisation activity feed | Admin → Access & Keys (stored encrypted), or the `COMPLIANCE_ACCESS_KEY` environment variable | `read:compliance_activities` and `read:compliance_user_data` only |
 | Analytics API key | Read-only pulls from the Claude Enterprise Analytics API: per-person daily usage counts, the organisation's assigned seat count and cost, and, with `read:spend_limits`, members' spend limits and pending requests for more usage | Admin → Access & Keys (stored encrypted), or the `ANTHROPIC_ANALYTICS_API_KEY` environment variable | `read:analytics` |
 | Admin API key (on the roadmap) | Read-only pull of a Claude Console organisation's cost, used only when no Analytics API key is set | Admin → Access & Keys (stored encrypted), or the `ANTHROPIC_ADMIN_API_KEY` environment variable | Cost report: a Claude Console Admin API key. Spend limits: a Claude Enterprise key with `read:spend_limits` |
 
@@ -329,6 +329,14 @@ For Claude for Enterprise organisations, Command Centre reads Claude Chat activi
 
 Command Centre stores what a person sent and a description of what Claude did, never what Claude said. User prompts are stored as text, beside Claude Cowork prompts, with the names of any attached files, and go through the same personal-data and intent detection as other surfaces. Assistant replies are reduced to metadata: the model, the number of artifacts and generated files, and the names of any connectors it called. Their text is never written to the database. Claude Chat prompts are stored in full rather than truncated to the 4,000-character limit applied to telemetry. The organisation activity feed is a separate, optional sync, off by default, which stores audit-event metadata only.
 
+With the same key, Command Centre also reads Claude Cowork sessions (in Anthropic's cloud and in Claude Desktop) and Claude Code sessions from the Compliance API's session endpoints, the same read-only way: a GET with the key, a date bound, page sizes and session identifiers. A session is read once it has been quiet for five minutes. Command Centre keeps from each transcript:
+
+- the prompts a person typed, up to the same 4,000 characters as telemetry, each checked for personal data and intent;
+- the first 50 words of Claude's final reply to each prompt, with its word count, whether it contains code and the model;
+- for a session telemetry never sent, the names of the tools Claude used and whether each succeeded, never their inputs or results.
+
+It discards the rest of the transcript once read: the rest of each reply, tool inputs and results, and the text Claude's apps add to a session themselves. Anthropic's export does not mark which messages a person typed, so Command Centre removes a helper agent's instructions (which Claude writes into its own tool call) and recognises the text Claude Code and Claude Cowork add by how it starts. Where telemetry saw the session, telemetry decides which prompts count: Command Centre fills the words into a prompt that telemetry sent redacted, adds the reply's opening, and keeps nothing else from the transcript. Each prompt is stored once. Claude Code's own telemetry can also send reply text (`OTEL_LOG_ASSISTANT_RESPONSES`, see [Connect Claude](connect-claude.md)); the same 50 words are kept from it. Reply openings are checked for personal data and raise an alert like a prompt; they are not sent to any model.
+
 Within Command Centre, Claude Chat prompts are part of Work Pulse: the Work classifier sorts each one into a tier and a kind of work, and a conversation with Tier 3 work can receive a session description. Both calls are described above and send the prompt masked. The intent severity assessment also sends prompt text, and a governance report can carry that assessment's reasoning, which may quote the prompt. Claude Chat prompts are not judged against use cases or mined for processes.
 
 ## The OpenAI Compliance API pull
@@ -466,7 +474,7 @@ Because Command Centre runs on infrastructure you control, under your keys, each
 | Service | Role | Personal data involved | Contracted by |
 |---|---|---|---|
 | Anthropic (Claude API) | Model inference for the features in this document | Prompt excerpts as described per feature, display names where stated, pseudonymous ids; for Ask the data, the admin's question and the page figures it needs, which can include people's names, departments and per-person figures | Your organisation |
-| Anthropic (Compliance API) | Source of Claude Chat history | Inbound only: Claude Chat prompts and metadata; outbound key and cursors | Your organisation |
+| Anthropic (Compliance API) | Source of Claude Chat history and of Claude Cowork and Claude Code sessions | Inbound only: Claude Chat prompts and metadata; Claude Cowork and Claude Code prompts, the first 50 words of each reply, and tool names; outbound key and cursors | Your organisation |
 | Anthropic (Analytics API) | Source of daily per-person usage counts, the organisation's seat count and cost, and members' spend limits | Inbound only: each person's Anthropic user identifier, email address and daily activity counts; organisation seat count and cost by product, model and type; each member's name, email address, spend limit, spend so far and any pending request for more usage; outbound key, dates and cursors | Your organisation, optional |
 | Anthropic (Admin API, on the roadmap) | Source of a Claude Console organisation's cost when no Analytics API key is set | Inbound only: organisation cost by product, model and type; outbound key and query parameters | Your organisation, optional |
 | OpenAI (Compliance API) | Source of ChatGPT and Codex activity | Inbound only: each person's email address, prompts, names of attached files, reply models and times, skill and connector names, Codex turns and tool calls, and hourly cost; stored as described under [The OpenAI Compliance API pull](#the-openai-compliance-api-pull). Outbound: the key, workspace and organisation IDs and how far the sync has read | Your organisation, optional |
