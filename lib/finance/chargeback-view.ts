@@ -11,6 +11,7 @@ import { officeSpendByUser, summariseOfficeSpend } from '@/lib/finance/office-sp
 import { buildFinopsProjection } from '@/lib/finance/finops-projection';
 import { buildInsightFacts, composeInsightNarrative, type InsightFacts } from '@/lib/finance/insights';
 import { getSeatsSummary, getChatgptSeatsSummary } from '@/lib/finance/seats';
+import { getEnterpriseCost } from '@/lib/finance/enterprise-cost';
 
 /** Prior calendar month for a 'YYYY-MM' period string (UTC). */
 function priorPeriodOf(period: string): string {
@@ -71,21 +72,31 @@ export async function buildChargebackView(period: string) {
   const { start, end } = monthBounds(period);
   const officeShown = (await getAllConfig()).claudeInOfficeShown !== 'false';
   const FAILED = Symbol('failed');
-  const [seatsResult, chatgptSeatsResult, officeResult] = await Promise.all([
+  // Anthropic's reported cost (Analytics or Admin API key): by product and by person, shown as
+  // reported and never added to grandTotalUsd. Kept with the rest of this view for a few minutes,
+  // so page loads stay inside Anthropic's 60 requests a minute.
+  const [seatsResult, chatgptSeatsResult, officeResult, anthropicResult] = await Promise.all([
     getSeatsSummary(nowS).catch(() => FAILED),
     openaiShown().then(shown => (shown ? getChatgptSeatsSummary(nowS).catch(() => FAILED) : null)),
     officeShown
       ? officeSpendByUser(start, end).then(rows => summariseOfficeSpend(rows, { allApps: true })).catch(() => FAILED)
       : null,
+    getEnterpriseCost(period).then(r => ({
+      source: r.source,
+      byProduct: r.data?.byProduct ?? [],
+      byPerson: r.data?.byPerson ?? [],
+    })).catch(() => FAILED),
   ]);
   // Listed in the same order as the panels: seats, the ChatGPT licence (also 'seats'), Office.
   const failed: string[] = [];
   if (seatsResult === FAILED) failed.push('seats');
   if (chatgptSeatsResult === FAILED) failed.push('seats');
   if (officeResult === FAILED) failed.push('office');
+  if (anthropicResult === FAILED) failed.push('anthropic');
   const seats = seatsResult === FAILED ? null : seatsResult;
   const chatgptSeats = chatgptSeatsResult === FAILED ? null : chatgptSeatsResult;
   const office = officeResult === FAILED ? null : officeResult;
+  const anthropicCost = anthropicResult === FAILED ? null : anthropicResult;
 
-  return { ...current, projection, projectionByVendor, insight, seats, chatgptSeats, office, failed };
+  return { ...current, projection, projectionByVendor, insight, seats, chatgptSeats, office, anthropicCost, failed };
 }

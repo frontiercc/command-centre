@@ -15,6 +15,7 @@ import Leaderboard, { type LeaderboardEntry } from '@/components/finance/Leaderb
 import InsightCard, { type InsightFacts } from '@/components/finance/InsightCard';
 import ModelEfficiencySection from '@/components/finance/ModelEfficiencySection';
 import OfficeSpendPanel, { type OfficeSpendData } from '@/components/finance/OfficeSpendPanel';
+import AnthropicCostPanel, { type AnthropicCostData } from '@/components/finance/AnthropicCostPanel';
 import WhereItGoes from '@/components/finance/WhereItGoes';
 import FinopsFold from '@/components/finance/FinopsFold';
 import { PageBody, Toolbar, Panel, Strip, Figure, Tag, Pill, T, B, Notice, Empty, Bar, cx, Muted, LOAD_FAILED } from '@/components/precision/ui';
@@ -103,6 +104,8 @@ interface ChargebackReport {
   } | null;
   /** Claude in Office, estimated from tokens; never in the totals. null without Office activity. */
   office?: OfficeSpendData | null;
+  /** Anthropic's own figures for the month (Analytics or Admin API key); never in the totals. */
+  anthropicCost?: AnthropicCostData | null;
 }
 
 /** Shown when the server refuses the role, which is not a load failure. */
@@ -763,6 +766,11 @@ export default function CostChargebackPage() {
                 <OfficeSpendPanel data={report.office} />
               </FinopsFold>
             ) : officeFailed ? <FinopsFold title="Claude in Office and Google (estimate)"><Panel><Muted>{LOAD_FAILED}</Muted></Panel></FinopsFold> : null}
+
+            {/* Anthropic's reported cost: by product and by person, never in the totals */}
+            <FinopsFold title="Anthropic’s reported cost">
+              <AnthropicCostPanel data={(report.failed ?? []).includes('anthropic') ? null : report.anthropicCost ?? { source: 'none', byProduct: [], byPerson: [] }} />
+            </FinopsFold>
 
             <FinopsFold title="This month in cost and spend concentration">
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
