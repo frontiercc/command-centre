@@ -207,7 +207,10 @@ describe('getEnterpriseCost selector', () => {
 
   it('keeps the mock fixture internally consistent', () => {
     const m = MOCK_ENTERPRISE_COST;
-    const total = m.bySurface.chat.usd + m.bySurface.code.usd + m.bySurface.cowork.usd + m.otherUsd;
+    const total = m.bySurface.chat.usd + m.bySurface.code.usd + m.bySurface.cowork.usd + m.chatCoworkUnifiedUsd + m.officeAgentUsd + m.otherUsd;
+    expect(total).toBeCloseTo(3013.5, 6);
+    expect(m.byProduct.reduce((s, x) => s + x.usd, 0)).toBeCloseTo(total, 6);
+    expect(m.byPerson.reduce((s, x) => s + x.usd, 0)).toBeCloseTo(total, 2);
     expect(m.byModel.reduce((s, x) => s + x.usd, 0)).toBeCloseTo(total, 6);
     expect(m.byType.tokens + m.byType.webSearch + m.byType.codeExecution + m.byType.sessionUsage).toBeCloseTo(total, 6);
     expect(m.contextWindow.standardUsd + m.contextWindow.longUsd).toBeCloseTo(total, 6);

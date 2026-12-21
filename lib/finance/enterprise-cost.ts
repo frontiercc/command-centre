@@ -292,26 +292,59 @@ export async function fetchEnterpriseCost(
 
 /**
  * Deterministic fixture used when `getEnterpriseCost` resolves to the mock
- * source. Numbers are internally consistent (bySurface + otherUsd, byModel,
- * byType, contextWindow and fast/standard mode all sum to the same $3,013.50
- * grand total, and tokenTypeUsd to byType.tokens) so cross-checks look sane in
- * a demo. Chat is kept non-zero so the Chat tile lights up.
+ * source. Numbers are internally consistent (the surfaces, Chat and Cowork
+ * unified, Claude in Office and otherUsd; byProduct; byPerson; byModel; byType;
+ * contextWindow and fast/standard mode all sum to the same $3,013.50 grand
+ * total, and tokenTypeUsd to byType.tokens) so cross-checks look sane in a demo.
+ * Chat is kept non-zero so the Chat tile lights up. The people are fictional.
  */
+const MOCK_PRODUCTS: Array<{ product: string; usd: number }> = [
+  { product: 'claude_code', usd: 1560.25 },
+  { product: 'cowork', usd: 610.75 },
+  { product: 'chat', usd: 600 },
+  { product: 'chat_cowork_unified', usd: 180 },
+  { product: 'office_agent', usd: 62.5 },
+];
+/** Each fictional person's share of each product (every product's shares add up to 1). */
+const MOCK_PEOPLE: Array<{ name: string; email: string; shares: Record<string, number> }> = [
+  { name: 'Tomasz Kowalski', email: 'tomasz.kowalski@acmecorp.example', shares: { claude_code: 0.4, cowork: 0.1, chat: 0.1, chat_cowork_unified: 0.1, office_agent: 0 } },
+  { name: 'Emma Williams', email: 'emma.williams@acmecorp.example', shares: { claude_code: 0.25, cowork: 0.2, chat: 0.15, chat_cowork_unified: 0.2, office_agent: 0.2 } },
+  { name: 'James Thornton', email: 'james.thornton@acmecorp.example', shares: { claude_code: 0.2, cowork: 0.1, chat: 0.1, chat_cowork_unified: 0, office_agent: 0 } },
+  { name: 'Clara Rossi', email: 'clara.rossi@acmecorp.example', shares: { claude_code: 0, cowork: 0.3, chat: 0.2, chat_cowork_unified: 0.3, office_agent: 0.4 } },
+  { name: 'Pierre Dubois', email: 'pierre.dubois@acmecorp.example', shares: { claude_code: 0.15, cowork: 0.1, chat: 0.15, chat_cowork_unified: 0.1, office_agent: 0 } },
+  { name: 'Julia Brennan', email: 'julia.brennan@acmecorp.example', shares: { claude_code: 0, cowork: 0.2, chat: 0.3, chat_cowork_unified: 0.3, office_agent: 0.4 } },
+];
+/** Splits each product's cost by the shares in whole cents; the largest share takes any odd cents, so every split adds up. */
+const mockPeople = (): EnterprisePersonCost[] => {
+  const cents = MOCK_PEOPLE.map(() => new Map<string, number>());
+  for (const { product, usd } of MOCK_PRODUCTS) {
+    const totalCents = Math.round(usd * 100);
+    const parts = MOCK_PEOPLE.map(p => Math.floor(totalCents * (p.shares[product] ?? 0)));
+    let largest = 0;
+    MOCK_PEOPLE.forEach((p, i) => { if ((p.shares[product] ?? 0) > (MOCK_PEOPLE[largest].shares[product] ?? 0)) largest = i; });
+    parts[largest] += totalCents - parts.reduce((n, c) => n + c, 0);
+    parts.forEach((c, i) => { if (c > 0) cents[i].set(product, c); });
+  }
+  return MOCK_PEOPLE
+    .map((p, i) => {
+      const byProduct = [...cents[i]].map(([product, c]) => ({ product, usd: c / 100 })).sort((a, b) => b.usd - a.usd);
+      const total = [...cents[i].values()].reduce((n, c) => n + c, 0) / 100;
+      return { userId: `user_demo_${i + 1}`, email: p.email, name: p.name, deleted: false, usd: total, byProduct };
+    })
+    .sort((a, b) => b.usd - a.usd);
+};
+
 export const MOCK_ENTERPRISE_COST: EnterpriseCost = {
   bySurface: {
-    chat: { usd: 842.5 },
+    chat: { usd: 600 },
     code: { usd: 1560.25 },
     cowork: { usd: 610.75 },
   },
-  chatCoworkUnifiedUsd: 0,
-  officeAgentUsd: 0,
+  chatCoworkUnifiedUsd: 180,
+  officeAgentUsd: 62.5,
   otherUsd: 0,
-  byProduct: [
-    { product: 'claude_code', usd: 1560.25 },
-    { product: 'chat', usd: 842.5 },
-    { product: 'cowork', usd: 610.75 },
-  ],
-  byPerson: [],
+  byProduct: MOCK_PRODUCTS,
+  byPerson: mockPeople(),
   byModel: [
     { model: 'claude-opus-4-6-20260115', usd: 1680.4 },
     { model: 'claude-sonnet-5-20260115', usd: 980.6 },
