@@ -1,10 +1,10 @@
 # Changelog
 
-## 1.6.0 (unreleased)
+## 1.6.0 (2026-12-21)
 
-- Claude Cowork and Claude Code from Anthropic's Compliance API, when a Compliance Access Key is set (Claude for Enterprise). A prompt that telemetry sent redacted gets its words, a session telemetry never sent is added with the names of the tools Claude used, and each prompt is stored once. Where telemetry saw a session, its prompts decide what counts.
-- The first 50 words of Claude's reply show under each Claude Cowork and Claude Code prompt in the Audit Log, with the reply's length and model, from the Compliance API or from Claude Code's telemetry. Claude Code clients with prompt logging on send reply text unless `OTEL_LOG_ASSISTANT_RESPONSES` is set to `0`.
-- Anthropic's reported cost now includes each person's cost, and Chat and Cowork unified and Claude in Office as figures of their own. No page shows them yet.
+- Claude Cowork and Claude Code from the Compliance API, when a Compliance Access Key is set.
+- The first 50 words of Claude's reply under each Claude Cowork and Claude Code prompt in the Audit Log.
+- FinOps: Anthropic's reported cost by product and by person.
 - Migration 0066.
 
 ## 1.5.1 (2026-12-19)
