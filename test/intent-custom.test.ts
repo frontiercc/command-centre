@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { NextRequest } from 'next/server';
 import type { TestSql } from './helpers/sql';
 import { createTestDatabase } from './helpers/db';
 
@@ -69,5 +70,24 @@ describe('custom intent categories', () => {
   it('returns empty array on malformed JSON in config', async () => {
     await sql.run("INSERT INTO config (key, value) VALUES ('intent_custom_categories', 'not json') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
     expect(await getCustomCategories()).toEqual([]);
+  });
+
+  it('answers an error, not an empty list, to the page that edits them when the database does not answer', async () => {
+    vi.doMock('@/lib/auth/admin-auth', () => ({ getAdminSession: async () => ({ authenticated: true, role: 'admin' }), requireAdmin: async () => true }));
+    const { GET } = await import('../app/api/intent-categories/route');
+    const tiers = await import('../app/api/pulse/admin/tiers/route');
+    const status = async (get: (r: NextRequest) => Promise<Response>) => (await get(new NextRequest('http://localhost/api/x'))).status;
+    await sql.exec('ALTER TABLE config RENAME TO config_away');
+    try {
+      expect(await status(GET)).toBe(500);
+      expect(await status(tiers.GET)).toBe(500); // the Work Pulse rubric's editor, for the same reason
+      expect(await getCustomCategories()).toEqual([]); // ingest carries on
+    } finally {
+      await sql.exec('ALTER TABLE config_away RENAME TO config');
+    }
+    const body = await (await GET(new NextRequest('http://localhost/api/intent-categories'))).json();
+    expect(body.custom).toEqual([]);
+    expect(body.builtIn.length).toBeGreaterThan(5);
+    expect(await status(tiers.GET)).toBe(200);
   });
 });

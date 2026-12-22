@@ -25,6 +25,7 @@
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { vendorClause } from '@/lib/dashboard/product-sql';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
 import { readSessionsPerPerson, readWorkSessions, type WorkSession } from '@/lib/pulse/cowork/work-sessions';
@@ -145,7 +146,7 @@ export function groupsFrom(department: string, people: Person[]): WorkGroups {
 /** The judged prompts in [since, until), on every platform the vendor covers. */
 export async function readPromptRows(vendor: Vendor, since: number, until = Number.MAX_SAFE_INTEGER): Promise<PromptRow[]> {
   const client = await getTypedClient();
-  return (await (client as unknown as { execute: (query: SQL) => Promise<{ rows: unknown[] }> }).execute(sql`
+  return rawAll<PromptRow>(client, sql`
     SELECT pc.user_id, ${departmentSql()} AS department, pc.tier, pc.task_type, cm.session_id, cm.occurred_at
     FROM pulse_classifications pc
     ${PC_MESSAGE}
@@ -154,7 +155,7 @@ export async function readPromptRows(vendor: Vendor, since: number, until = Numb
     WHERE pc.classifier_status = 'classified'
       AND ${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(vendor, 'cm.'))}
       AND cm.occurred_at >= ${since} AND cm.occurred_at < ${until}
-  `)).rows as PromptRow[];
+  `);
 }
 
 /** Everything So What reads for the window, on every platform the vendor covers. */

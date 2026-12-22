@@ -5,8 +5,8 @@
 // standard pattern: getTypedClient() + schema.<table> for
 // straightforward selects/aggregates (bigint columns like created_at/
 // updated_at get decoded to `number` automatically via the query builder's
-// schema-aware codec), and a local rawAll() facade (mirrors lib/db/queries.ts
-// + app/api/pulse/cio/route.ts) for the usage reads.
+// schema-aware codec), and rawAll() (lib/db/raw.ts)
+// for the usage reads.
 // The usage figures (daily counts, top users, totals) are raw reads over one
 // per-entry source chosen by entry type, the same uses the Board list counts.
 // Every raw-SQL COUNT/AVG aggregate is
@@ -24,6 +24,7 @@ import { isEntryAuthor } from '@/lib/library/author';
 import { and, eq, sql } from 'drizzle-orm';
 import { notBoardHiddenConnector } from '@/lib/library/built-in-connectors';
 import { canAccessOrgOverview, canAccessPulseAdmin, getAdminSession } from '@/lib/auth/admin-auth';
+import { rawAll } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getAllConfig } from '@/lib/config';
@@ -32,16 +33,6 @@ import { deleteLibraryEntry } from '@/lib/library/delete-entry';
 import { logAccess } from '@/lib/audit/log';
 
 export const dynamic = 'force-dynamic';
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
 
 export async function GET(
   req: NextRequest,

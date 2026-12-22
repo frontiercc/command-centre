@@ -137,16 +137,22 @@ export const DEFAULT_TIER_CONFIG: TierConfig = {
 
 // ─── Reader ───────────────────────────────────────────────────────────────────
 
-export async function getTierConfig(): Promise<TierConfig> {
+/** The stored rubric, or the shipped one when none that makes sense is saved. Throws when the database does not answer, so the page that edits it never opens on the shipped one instead. */
+export async function readTierConfig(): Promise<TierConfig> {
+  const raw = await getConfigValue('pulseClassifierConfig');
+  if (!raw) return { ...DEFAULT_TIER_CONFIG };
   try {
-    const raw = await getConfigValue('pulseClassifierConfig');
-    if (!raw) return { ...DEFAULT_TIER_CONFIG };
     const parsed = JSON.parse(raw) as TierConfig;
     // A config saved before the evidence rules were editable keeps the rules it always had.
     return { ...parsed, evidenceRules: parsed.evidenceRules ?? DEFAULT_EVIDENCE_RULES };
   } catch {
-    return { ...DEFAULT_TIER_CONFIG };
+    return { ...DEFAULT_TIER_CONFIG }; // not JSON: nothing in it to keep
   }
+}
+
+/** The rubric for everything that only uses it: the shipped one when it cannot be read. */
+export async function getTierConfig(): Promise<TierConfig> {
+  return readTierConfig().catch(() => ({ ...DEFAULT_TIER_CONFIG }));
 }
 
 /** What this customer calls each tier, for the pages. Falls back to the shipped names. */

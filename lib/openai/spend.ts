@@ -16,14 +16,10 @@ import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { getCodeModelRates, priceTokens, type ModelRates } from '@/lib/pulse/code/rates';
 import { valueChatgptCost } from '@/lib/openai/cost-value';
+import { rawAll as rawAllOn } from '@/lib/db/raw';
 
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[] }>;
-}
 async function rawAll<T>(query: unknown): Promise<T[]> {
-  const client = (await getTypedClient()) as unknown as RawFacade;
-  const res = await client.execute(query);
-  return res.rows as T[];
+  return rawAllOn<T>(await getTypedClient(), query);
 }
 
 function people(column: SQL, userIds: string[] | undefined): SQL {
@@ -99,25 +95,43 @@ export interface CodexSpend {
   unpricedModels: string[];
 }
 
+interface CodexRow {
+  model: string | null; turns: string | number; uncached: string | number; cached: string | number;
+  output: string | number; openai_usd: string | number | null;
+}
+
+const CODEX_SUMS = sql`model, COUNT(*) AS turns,
+           COALESCE(SUM(uncached_input_tokens), 0) AS uncached,
+           COALESCE(SUM(cached_input_tokens), 0) AS cached,
+           COALESCE(SUM(output_tokens), 0) AS output,
+           COALESCE(SUM(openai_cost_usd), 0) AS openai_usd`;
+
+const started = (opts: { since: number; until?: number }) =>
+  sql`started_at >= ${opts.since} ${opts.until !== undefined ? sql`AND started_at < ${opts.until}` : sql``}`;
+
 /** Codex spend since `since`, for everyone or the given people. */
 export async function codexSpend(
   opts: { since: number; until?: number; userIds?: string[] },
   rates?: ModelRates,
 ): Promise<CodexSpend> {
-  const rows = await rawAll<{
-    model: string | null; turns: string | number; uncached: string | number; cached: string | number;
-    output: string | number; openai_usd: string | number | null;
-  }>(sql`
-    SELECT model, COUNT(*) AS turns,
-           COALESCE(SUM(uncached_input_tokens), 0) AS uncached,
-           COALESCE(SUM(cached_input_tokens), 0) AS cached,
-           COALESCE(SUM(output_tokens), 0) AS output,
-           COALESCE(SUM(openai_cost_usd), 0) AS openai_usd
-    FROM codex_turns
-    WHERE started_at >= ${opts.since} ${opts.until !== undefined ? sql`AND started_at < ${opts.until}` : sql``} AND ${people(sql`user_id`, opts.userIds)}
+  const rows = await rawAll<CodexRow>(sql`
+    SELECT ${CODEX_SUMS} FROM codex_turns
+    WHERE ${started(opts)} AND ${people(sql`user_id`, opts.userIds)}
     GROUP BY model
   `);
-  const r = rates ?? await getCodeModelRates();
+  return codexTotals(rows, rates ?? await getCodeModelRates());
+}
+
+/** codexSpend for each person on their own, in one query. Someone with no turn is not in it. */
+export async function codexSpendByPerson(opts: { since: number; until?: number }, rates: ModelRates): Promise<Map<string, CodexSpend>> {
+  const rows = await rawAll<CodexRow & { user_id: string }>(sql`
+    SELECT user_id, ${CODEX_SUMS} FROM codex_turns WHERE ${started(opts)} GROUP BY user_id, model`);
+  const byPerson = new Map<string, CodexRow[]>();
+  for (const r of rows) byPerson.set(r.user_id, [...(byPerson.get(r.user_id) ?? []), r]);
+  return new Map([...byPerson].map(([id, own]) => [id, codexTotals(own, rates)]));
+}
+
+export function codexTotals(rows: CodexRow[], r: ModelRates): CodexSpend {
   let usd: number | null = null;
   let openaiUsd = 0;
   let turns = 0;

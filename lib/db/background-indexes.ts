@@ -10,6 +10,7 @@
 // correct. A build that fails leaves an invalid index behind, which is dropped and built again.
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll, rawRun } from '@/lib/db/raw';
 
 interface BackgroundIndex { name: string; definition: string }
 
@@ -27,19 +28,17 @@ export const BACKGROUND_INDEXES: readonly BackgroundIndex[] = [
   },
 ];
 
-type Exec = { execute: (q: unknown) => Promise<{ rows: Array<Record<string, unknown>> }> };
-
 /** Builds any missing or invalid background index. Returns the names it built. */
 export async function ensureBackgroundIndexes(): Promise<string[]> {
-  const db = (await getTypedClient()) as unknown as Exec;
+  const db = await getTypedClient();
   const built: string[] = [];
   for (const ix of BACKGROUND_INDEXES) {
-    const { rows } = await db.execute(sql`
+    const rows = await rawAll<{ valid: boolean }>(db, sql`
       SELECT i.indisvalid AS valid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
        WHERE c.relname = ${ix.name} AND c.relnamespace = current_schema()::regnamespace`);
     if (rows.length && rows[0].valid) continue;
-    if (rows.length) await db.execute(sql.raw(`DROP INDEX CONCURRENTLY IF EXISTS "${ix.name}"`));
-    await db.execute(sql.raw(`CREATE INDEX CONCURRENTLY IF NOT EXISTS "${ix.name}" ${ix.definition}`));
+    if (rows.length) await rawRun(db, sql.raw(`DROP INDEX CONCURRENTLY IF EXISTS "${ix.name}"`));
+    await rawRun(db, sql.raw(`CREATE INDEX CONCURRENTLY IF NOT EXISTS "${ix.name}" ${ix.definition}`));
     built.push(ix.name);
   }
   return built;

@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { PageBody, Panel, Tag, B, cx } from '@/components/precision/ui';
 import { ToggleRow, Field } from '@/components/admin/precision-admin';
 
@@ -69,6 +70,8 @@ function ModelSelect({
 
 export default function UseCasesAdminPage() {
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const { showToast } = useToast();
 
   const [models, setModels] = useState<{ id: string; display_name: string }[]>([]);
@@ -97,52 +100,59 @@ export default function UseCasesAdminPage() {
   const [skillDraftModel, setSkillDraftModel] = useState('claude-sonnet-5');
   const [useCasesSaving, setUseCasesSaving] = useState(false);
 
+  const loadSettings = () => getJson('/api/config')
+    .then(configData => {
+      setUseCasesEnabled(!!configData.useCasesEnabled);
+      if (configData.useCasesExtractModel) setUseCasesExtractModel(String(configData.useCasesExtractModel));
+      if (configData.useCasesIdeateModel) setUseCasesIdeateModel(String(configData.useCasesIdeateModel));
+      if (configData.useCasesAdoptedMinWeeks) setUseCasesAdoptedMinWeeks(String(configData.useCasesAdoptedMinWeeks));
+      if (configData.useCasesAdoptedMinUsers) setUseCasesAdoptedMinUsers(String(configData.useCasesAdoptedMinUsers));
+      if (configData.useCasesAtRiskQuietWeeks) setUseCasesAtRiskQuietWeeks(String(configData.useCasesAtRiskQuietWeeks));
+      if (configData.useCasesNotSeenQuietWeeks) setUseCasesNotSeenQuietWeeks(String(configData.useCasesNotSeenQuietWeeks));
+      if (configData.useCasesTrackerIntervalHours) setUseCasesTrackerIntervalHours(String(configData.useCasesTrackerIntervalHours));
+      if (configData.useCaseJudgeModel) setUseCaseJudgeModel(String(configData.useCaseJudgeModel));
+      // Unset, the job follows the ideation model, so show that.
+      setProcessMiningModel(String(configData.processMiningModel || configData.useCasesIdeateModel || 'claude-sonnet-5'));
+      if (configData.useCasesSuggestExcludedSignals) {
+        try {
+          const parsed = JSON.parse(String(configData.useCasesSuggestExcludedSignals));
+          if (Array.isArray(parsed)) setUseCasesSuggestExcludedSignals(parsed.join('\n'));
+        } catch { /* ignore malformed stored value */ }
+      }
+      setUseCasesSuggestUseContent(configData.useCasesSuggestUseContent === 'true' || configData.useCasesSuggestUseContent === true);
+      if (configData.processMiningDenylist) {
+        try {
+          const parsed = JSON.parse(String(configData.processMiningDenylist));
+          if (Array.isArray(parsed)) setProcessMiningDenylist(parsed.join('\n'));
+        } catch { /* ignore malformed stored value */ }
+      }
+      if (configData.useCasesMinutesSavedPerSession) setUseCasesMinutesSavedPerSession(String(configData.useCasesMinutesSavedPerSession));
+      if (configData.useCasesLoadedCompAnnual) setUseCasesLoadedCompAnnual(String(configData.useCasesLoadedCompAnnual));
+      if (configData.skillDraftMinPeople) setSkillDraftMinPeople(String(configData.skillDraftMinPeople));
+      if (configData.skillDraftMinPrompts) setSkillDraftMinPrompts(String(configData.skillDraftMinPrompts));
+      if (configData.skillDraftMinDays) setSkillDraftMinDays(String(configData.skillDraftMinDays));
+      if (configData.skillDraftMinFollowUps) setSkillDraftMinFollowUps(String(configData.skillDraftMinFollowUps));
+      if (configData.skillDraftSoloMinDays) setSkillDraftSoloMinDays(String(configData.skillDraftSoloMinDays));
+      if (configData.skillDraftSoloMinWeeks) setSkillDraftSoloMinWeeks(String(configData.skillDraftSoloMinWeeks));
+      if (configData.skillDraftModel !== undefined) setSkillDraftModel(String(configData.skillDraftModel));
+      setLoaded(true);
+    })
+    .catch(console.error);
+
+  const retry = () => {
+    setRetrying(true);
+    loadSettings().finally(() => setRetrying(false));
+  };
+
   useEffect(() => {
-    fetch('/api/config')
-      .then(r => r.json())
-      .then(configData => {
-        setUseCasesEnabled(!!configData.useCasesEnabled);
-        if (configData.useCasesExtractModel) setUseCasesExtractModel(String(configData.useCasesExtractModel));
-        if (configData.useCasesIdeateModel) setUseCasesIdeateModel(String(configData.useCasesIdeateModel));
-        if (configData.useCasesAdoptedMinWeeks) setUseCasesAdoptedMinWeeks(String(configData.useCasesAdoptedMinWeeks));
-        if (configData.useCasesAdoptedMinUsers) setUseCasesAdoptedMinUsers(String(configData.useCasesAdoptedMinUsers));
-        if (configData.useCasesAtRiskQuietWeeks) setUseCasesAtRiskQuietWeeks(String(configData.useCasesAtRiskQuietWeeks));
-        if (configData.useCasesNotSeenQuietWeeks) setUseCasesNotSeenQuietWeeks(String(configData.useCasesNotSeenQuietWeeks));
-        if (configData.useCasesTrackerIntervalHours) setUseCasesTrackerIntervalHours(String(configData.useCasesTrackerIntervalHours));
-        if (configData.useCaseJudgeModel) setUseCaseJudgeModel(String(configData.useCaseJudgeModel));
-        // Unset, the job follows the ideation model, so show that.
-        setProcessMiningModel(String(configData.processMiningModel || configData.useCasesIdeateModel || 'claude-sonnet-5'));
-        if (configData.useCasesSuggestExcludedSignals) {
-          try {
-            const parsed = JSON.parse(String(configData.useCasesSuggestExcludedSignals));
-            if (Array.isArray(parsed)) setUseCasesSuggestExcludedSignals(parsed.join('\n'));
-          } catch { /* ignore malformed stored value */ }
-        }
-        setUseCasesSuggestUseContent(configData.useCasesSuggestUseContent === 'true' || configData.useCasesSuggestUseContent === true);
-        if (configData.processMiningDenylist) {
-          try {
-            const parsed = JSON.parse(String(configData.processMiningDenylist));
-            if (Array.isArray(parsed)) setProcessMiningDenylist(parsed.join('\n'));
-          } catch { /* ignore malformed stored value */ }
-        }
-        if (configData.useCasesMinutesSavedPerSession) setUseCasesMinutesSavedPerSession(String(configData.useCasesMinutesSavedPerSession));
-        if (configData.useCasesLoadedCompAnnual) setUseCasesLoadedCompAnnual(String(configData.useCasesLoadedCompAnnual));
-        if (configData.skillDraftMinPeople) setSkillDraftMinPeople(String(configData.skillDraftMinPeople));
-        if (configData.skillDraftMinPrompts) setSkillDraftMinPrompts(String(configData.skillDraftMinPrompts));
-        if (configData.skillDraftMinDays) setSkillDraftMinDays(String(configData.skillDraftMinDays));
-        if (configData.skillDraftMinFollowUps) setSkillDraftMinFollowUps(String(configData.skillDraftMinFollowUps));
-        if (configData.skillDraftSoloMinDays) setSkillDraftSoloMinDays(String(configData.skillDraftSoloMinDays));
-        if (configData.skillDraftSoloMinWeeks) setSkillDraftSoloMinWeeks(String(configData.skillDraftSoloMinWeeks));
-        if (configData.skillDraftModel !== undefined) setSkillDraftModel(String(configData.skillDraftModel));
-      })
-      .catch(console.error)
-      .finally(() => setLoading(false));
+    loadSettings().finally(() => setLoading(false));
 
     fetch('/api/anthropic/models')
       .then(r => r.json())
       .then(d => setModels(d.models ?? []))
       .catch(() => setModels([]))
       .finally(() => setModelsLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleSaveUseCases = async () => {
@@ -202,6 +212,15 @@ export default function UseCasesAdminPage() {
     <>
       <TopBar title="Use Cases" subtitle="Capture, register, and track AI use cases against real telemetry" />
       <LoadingSpinner />
+    </>
+  );
+
+  if (!loaded) return (
+    <>
+      <TopBar title="Use Cases" subtitle="Capture, register, and track AI use cases against real telemetry" />
+      <PageBody className="max-w-[1000px]">
+        <LoadFailed onRetry={retry} retrying={retrying} />
+      </PageBody>
     </>
   );
 

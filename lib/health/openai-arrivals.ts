@@ -15,6 +15,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawGet } from '@/lib/db/raw';
 
 export interface OpenAiArrivals {
   chatgpt: number | null;
@@ -25,7 +26,7 @@ const num = (v: unknown): number | null => (v === null || v === undefined ? null
 
 export async function readOpenAiLastArrivals(): Promise<OpenAiArrivals> {
   const client = await getTypedClient();
-  const res = await client.execute(sql`
+  const row = await rawGet<{ chatgpt: unknown; codex: unknown }>(client, sql`
     SELECT
       GREATEST(
         (SELECT MAX(ingested_at) FROM cowork_messages WHERE source IN ('chatgpt_chat', 'chatgpt_work')),
@@ -36,6 +37,5 @@ export async function readOpenAiLastArrivals(): Promise<OpenAiArrivals> {
         (SELECT MAX(ingested_at) FROM codex_turns),
         (SELECT MAX(ingested_at) FROM codex_actions),
         (SELECT MAX(ingested_at) FROM openai_costs WHERE product = 'codex')) AS codex`);
-  const row = (res as unknown as { rows: Array<{ chatgpt: unknown; codex: unknown }> }).rows[0];
   return { chatgpt: num(row?.chatgpt), codex: num(row?.codex) };
 }

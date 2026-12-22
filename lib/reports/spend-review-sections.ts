@@ -10,7 +10,7 @@
 //
 // PERIOD: Spend Review works on a calendar month (UTC), so the section covers
 // the month containing the report's END date and says so, as FinOps does.
-import { buildSpendReviewIndex, buildSpendReview, priorPeriod, EFFICIENCY_MIN_SESSIONS, type SpendReviewIndex, type SpendReview, type ReviewRoute, type EfficiencyEntry } from '@/lib/finance/spend-review';
+import { buildSpendReviewIndex, buildSpendReview, shareColleagues, priorPeriod, EFFICIENCY_MIN_SESSIONS, type SpendReviewIndex, type SpendReview, type ReviewRoute, type EfficiencyEntry } from '@/lib/finance/spend-review';
 import { getSpendLimits, indexByEmail, primaryRow, shareUsed, NEAR_LIMIT_SHARE, type SpendLimitsSnapshot } from '@/lib/anthropic/spend-limits';
 import { formatModelLabel } from '@/lib/pulse/code/model-label';
 import { monthOf, periodMatchesMonth, reportOfficeSpend } from '@/lib/reports/finops-sections';
@@ -240,10 +240,11 @@ export function renderSpendReviewSection(input: SpendReviewSectionInput): string
 /** Build the section. Reads only. */
 export async function buildSpendReviewSection(periodStart: string, periodEnd: string): Promise<string> {
   const period = monthOf(periodEnd);
-  const index = await buildSpendReviewIndex(period);
+  const colleagues = shareColleagues();
+  const index = await buildSpendReviewIndex(period, undefined, colleagues);
   const top = [...index.people].filter(p => !p.unpricedOnly).sort((a, b) => b.totalUsd - a.totalUsd).slice(0, REPORT_PEOPLE);
   const reviews: SpendReview[] = [];
-  for (const p of top) reviews.push(await buildSpendReview(p.userId, period));
+  for (const p of top) reviews.push(await buildSpendReview(p.userId, period, undefined, colleagues));
   const nowMs = Date.now();
   const isCurrent = period === currentPeriod(Math.floor(nowMs / 1000));
   const limits = isCurrent ? await getSpendLimits() : null;

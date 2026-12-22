@@ -10,6 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCoworkPulse, canAccessCorePlatform, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 
@@ -46,22 +47,7 @@ export async function GET(request: NextRequest) {
       const allowed = ownDept ? dept === ownDept : canAccessCorePlatform(session.role);
       if (!allowed) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     } else {
-      // "Me" is resolved exactly as /api/pulse/me does: the linked cowork
-      // user first, then a users row with the same email.
-      const linked = await client
-        .select({ id: schema.adminUsers.linked_cowork_user_id })
-        .from(schema.adminUsers)
-        .where(eq(schema.adminUsers.email, session.email!))
-        .limit(1);
-      let me = linked[0]?.id ?? null;
-      if (!me) {
-        const byEmail = await client
-          .select({ id: schema.users.id })
-          .from(schema.users)
-          .where(eq(schema.users.email, session.email!))
-          .limit(1);
-        me = byEmail[0]?.id ?? null;
-      }
+      const me = await ownUserId(session);
       if (!me || me !== userId) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }

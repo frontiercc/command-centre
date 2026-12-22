@@ -10,7 +10,7 @@ import { officeSentence } from '@/lib/reports/spend-review-sections';
 import { workByProductLines } from '@/lib/pulse/briefings/work-by-product';
 import type { OfficeSpendSummary } from '@/lib/finance/office-spend';
 
-const tok = (n: number) => ({ inputTokens: n, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 });
+const tok = (n: number) => ({ inputTokens: n, outputTokens: 0, cacheReadTokens: 20, cacheCreationTokens: 10 });
 
 const office: OfficeSpendSummary = {
   byProduct: [
@@ -28,10 +28,10 @@ describe('FinOps report: Claude in Office block', () => {
   it('lists apps with activity as an estimate, names unpriced models, never $0', () => {
     const text = officeBlock(office);
     expect(text).toContain('### Claude in Office and Google (estimate)');
-    expect(text).toContain('| Google Sheets | 1 | 2 | 200 | about $1.10 |');
+    expect(text).toContain('| Google Sheets | 1 | 2 | 200 | 30 | about $1.10 |');
     expect(text).toContain('not included in any total above');
-    expect(text).toContain('| Excel | 3 | 12 | 1,000 | about $4.35 |');
-    expect(text).toContain('| Word | 1 | 4 | 500 | not priced |');
+    expect(text).toContain('| Excel | 3 | 12 | 1,000 | 30 | about $4.35 |');
+    expect(text).toContain('| Word | 1 | 4 | 500 | 30 | not priced |');
     expect(text).not.toContain('| PowerPoint |');
     expect(text).toContain('claude-opus-5-5');
     expect(text).not.toContain('$0.00');

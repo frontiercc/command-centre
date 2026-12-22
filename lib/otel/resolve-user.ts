@@ -28,6 +28,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { and, eq, sql } from 'drizzle-orm';
 import type { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { userIdByEmail } from '@/lib/db/user-by-email';
 import { insertAlert } from '@/lib/db/queries';
 import { STALE_OTEL_AUTO_REASON } from '@/lib/jobs/user-cleanup';
 
@@ -45,15 +46,6 @@ export async function aliasUserId(client: Client, lowerEmail: string): Promise<s
     .where(eq(schema.otelIdentityAliases.email, lowerEmail))
     .limit(1);
   return rows[0]?.user_id ?? null;
-}
-
-async function userIdByEmail(client: Client, lowerEmail: string): Promise<string | null> {
-  const rows = await client
-    .select({ id: schema.users.id })
-    .from(schema.users)
-    .where(sql`lower(${schema.users.email}) = ${lowerEmail}`)
-    .limit(1);
-  return rows[0]?.id ?? null;
 }
 
 /** Who, if anyone other than this email, already holds `id` in users or admin_users. */

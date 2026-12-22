@@ -3,7 +3,7 @@
 
 // The Work Pulse Users list (app/api/pulse/admin/users). Async Drizzle on Postgres. Follows the
 // standard pattern (app/api/pulse/code/depts/route.ts): a
-// local rawAll() facade for the "latest metrics row per user" correlated
+// rawAll() for the "latest metrics row per user" correlated
 // subqueries + LEFT JOIN — clearer as raw SQL than the query builder here.
 // The optional dept filter is built as a CONDITIONAL SQL fragment (omitted when
 // no filter is supplied), the same shape depts/route.ts uses. Do not use a
@@ -19,19 +19,10 @@
 // numbers, so they pass through unchanged.
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
-import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
+import { isWorkPulseSurface, classifiableSource, classifyChatgptOn, awaitsGrade } from '@/lib/pulse/work-surfaces';
 import { productExpr } from '@/lib/dashboard/product-sql';
 import type { Vendor } from '@/lib/dashboard/vendor';
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
+import { rawAll } from '@/lib/db/raw';
 
 interface RawUserRow {
   id: string;
@@ -90,11 +81,7 @@ export async function buildUsersList(deptFilter: string | undefined, vendor: Ven
         WHERE ${isWorkPulseSurface(sql`cm2.surface`)}
           AND cm2.message_type = 'cowork_user_message'
           AND ${classifiableSource(sql`cm2.source`, await classifyChatgptOn())}
-          AND cm2.id NOT IN (
-            SELECT cowork_message_id FROM pulse_classifications
-            WHERE classifier_status = 'classified'
-               OR classifier_attempts >= 5
-          )
+          AND ${awaitsGrade(sql`cm2.id`)}
         GROUP BY cm2.user_id
      ) pend ON pend.user_id = u.id
      LEFT JOIN (

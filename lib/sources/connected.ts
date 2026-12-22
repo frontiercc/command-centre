@@ -9,6 +9,7 @@
 // an OpenAI-only install needs it too.
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { getConfigValue } from '@/lib/config';
 import { vendorClause } from '@/lib/dashboard/product-sql';
 import type { ConnectedProducts } from './connected-shared';
@@ -16,10 +17,6 @@ import { openaiShown } from './openai-visibility';
 
 export type { ConnectedProducts } from './connected-shared';
 export { isOpenAiOnly, openAiConnected } from './connected-shared';
-
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[] }>;
-}
 
 const CLAUDE_KEYS = ['complianceAccessKey', 'anthropicAdminApiKey', 'anthropicAnalyticsApiKey'] as const;
 
@@ -33,11 +30,10 @@ export async function getConnectedProducts(): Promise<ConnectedProducts> {
   const openaiKey = !!keys[CLAUDE_KEYS.length];
   if (claudeKey && openaiKey) return { claude: true, openai: shown, openaiConnected: true };
 
-  const client = (await getTypedClient()) as unknown as RawFacade;
+  const client = await getTypedClient();
   const exists = async (q: unknown): Promise<boolean> => {
     try {
-      const res = await client.execute(q);
-      return res.rows.length > 0;
+      return (await rawAll<unknown>(client, q)).length > 0;
     } catch {
       return false;
     }

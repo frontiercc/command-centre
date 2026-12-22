@@ -3,7 +3,7 @@
 
 // Async Drizzle on Postgres. Follows the
 // standard pattern: getTypedClient() + schema.<table> for
-// plain selects/joins, and a local rawAll()/rawGet() facade for the NOT-IN-
+// plain selects/joins, and rawAll()/rawGet() for the NOT-IN-
 // subquery / GROUP BY analytic reads (mirrors lib/pulse/classifier.ts + app/
 // api/pulse/me/route.ts). Every raw-SQL COUNT/MIN/MAX aggregate is Number()-
 // coerced (bigint/numeric come back as STRINGS on Postgres). The
@@ -14,27 +14,14 @@ import { STRIPPED_MARKER } from '@/lib/retention/cleanup';
 import { NextRequest, NextResponse } from 'next/server';
 import { desc, eq, sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { rawAll, rawGet } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
-import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
+import { isWorkPulseSurface, classifiableSource, classifyChatgptOn, awaitsGrade } from '@/lib/pulse/work-surfaces';
 import { productExpr } from '@/lib/dashboard/product-sql';
 import { getTierNames } from '@/lib/pulse/tier-config';
 
 export const dynamic = 'force-dynamic';
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
-async function rawGet<T>(client: unknown, query: unknown): Promise<T | undefined> {
-  const rows = await rawAll<T>(client, query);
-  return rows[0];
-}
 
 /** Affected-row count for UPDATE/DELETE (mirrors lib/db/queries.ts's rowsAffected). */
 function rowsAffected(result: unknown): number {
@@ -64,10 +51,7 @@ export async function GET(request: NextRequest) {
        AND message_type = 'cowork_user_message'
        AND ${classifiableSource(sql`source`, await classifyChatgptOn())}
        AND COALESCE(content_full, content_preview, '') <> ${STRIPPED_MARKER}
-       AND id NOT IN (
-         SELECT cowork_message_id FROM pulse_classifications
-         WHERE classifier_status = 'classified' OR classifier_attempts >= 5
-       )
+       AND ${awaitsGrade(sql`cowork_messages.id`)}
   `);
   const queueDepth = Number(queueDepthRow?.cnt ?? 0);
 

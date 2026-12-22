@@ -9,6 +9,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import type { ActionOutcome } from '@/lib/agent-actions/describe';
 import { STRIPPED_MARKER } from '@/lib/retention/marker';
 
@@ -103,10 +104,10 @@ export function groupActions(rows: ActionRow[]): ActionSession[] {
 }
 
 export async function searchAgentActions(f: ActionFilters): Promise<{ sessions: ActionSession[]; truncated: boolean }> {
-  const db = (await getTypedClient()) as unknown as { execute: (q: unknown) => Promise<{ rows: unknown[] }> };
+  const db = await getTypedClient();
   const text = (v: string | null | undefined) => v?.trim() || null;
   const person = text(f.person), machine = text(f.machine), command = text(f.command);
-  const rows = (await db.execute(sql`
+  const rows = await rawAll<ActionRow>(db, sql`
     WITH a AS (
       SELECT a.*, COALESCE(NULLIF(au.display_name, ''), u.display_name) AS person, u.email,
              COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) AS department
@@ -136,6 +137,6 @@ export async function searchAgentActions(f: ActionFilters): Promise<{ sessions: 
          LIMIT 1
       ) p ON true
      ORDER BY a.occurred_at DESC, a.id
-  `)).rows as ActionRow[];
+  `);
   return { sessions: groupActions(rows.slice(0, MAX_STEPS)), truncated: rows.length > MAX_STEPS };
 }

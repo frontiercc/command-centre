@@ -38,3 +38,18 @@ export function classifiableSource(column: unknown, classifyChatgpt: boolean): S
   const list = sql.join(OPENAI_SOURCES.map(s => sql`${s}`), sql`, `);
   return sql`(${column} IS NULL OR ${column} NOT IN (${list}))`;
 }
+
+/** Attempts at grading a prompt before it is left alone. */
+export const MAX_CLASSIFIER_ATTEMPTS = 5;
+
+/**
+ * SQL: a prompt still waiting to be graded, `id` being its cowork_messages id. NOT EXISTS, not
+ * NOT IN: with many graded prompts Postgres reads a NOT IN list again for every prompt.
+ */
+export function awaitsGrade(id: SQL): SQL {
+  return sql`NOT EXISTS (
+         SELECT 1 FROM pulse_classifications graded
+         WHERE graded.cowork_message_id = ${id}
+           AND (graded.classifier_status = 'classified' OR graded.classifier_attempts >= ${MAX_CLASSIFIER_ATTEMPTS})
+       )`;
+}

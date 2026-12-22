@@ -4,11 +4,10 @@
 // The Developer Pulse Users list. Built by lib/pulse/code/users-list.ts.
 import { NextRequest, NextResponse } from 'next/server';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
-import { sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCodePulse, isDeptScoped, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
-import { getTypedClient } from '@/lib/db/client';
+import { ownUserId } from '@/lib/auth/own-user';
 import { keptFigures } from '@/lib/kept-figures';
-import { buildCodeUsersList, rawAll } from '@/lib/pulse/code/users-list';
+import { buildCodeUsersList } from '@/lib/pulse/code/users-list';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,13 +45,7 @@ export async function GET(request: NextRequest) {
   // Each person's spend: admins and managers see everyone's. Anyone else gets only their own, with
   // the list in name order, so neither a figure nor the order says what a colleague spent.
   if (!canAccessPulseAdmin(session.role)) {
-    const mine = await rawAll<{ id: string }>(await getTypedClient(), sql`
-      SELECT COALESCE(
-        (SELECT linked_cowork_user_id FROM admin_users WHERE id = ${session.userId ?? ''} LIMIT 1),
-        (SELECT id FROM users WHERE email = ${session.email ?? ''} LIMIT 1)
-      ) AS id
-    `);
-    const me = mine[0]?.id ?? null;
+    const me = await ownUserId(session);
     const hidden = rows
       .map(r => (r.user_id === me ? r : { ...r, spend_usd: null, spend_hidden: true }))
       .sort((a, b) => (a.display_name ?? a.email ?? '').localeCompare(b.display_name ?? b.email ?? ''));

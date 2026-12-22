@@ -24,16 +24,7 @@ import { monthBounds, isCurrentMonth } from '@/lib/finance/period';
 import { priceTokens, getCodeModelRates, spendIsPartlyEstimated, normalizeModelId, type ModelRates } from '@/lib/pulse/code/rates';
 import { valueChatgptCost } from '@/lib/openai/cost-value';
 import { resolveDeptToCentre } from '@/lib/finance/cost-centres';
-
-// ─── Phase 3 raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
-}
+import { rawAll, type Executes } from '@/lib/db/raw';
 
 export interface ChargebackUser {
   userId: string;
@@ -209,7 +200,7 @@ export interface ChargebackShared {
   lookups?: Promise<ChargebackLookups>;
 }
 
-async function loadLookups(db: unknown): Promise<ChargebackLookups> {
+async function loadLookups(db: Executes): Promise<ChargebackLookups> {
   const [rates, userRows, deptToCentre, openaiRows, shown] = await Promise.all([
     getCodeModelRates(),
     rawAll<{ id: string; display_name: string | null; department: string | null }>(

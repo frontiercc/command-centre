@@ -369,7 +369,7 @@ export async function buildCodeOrgSummary(vendorParam: string | null) {
       const turns = Number(r.turns);
       const e = byName.get(name) ?? { name, turns: 0, tokens: 0, spend: 0, anyPriced: false };
       e.turns += turns;
-      e.tokens += inp + outp + cw + cr;
+      e.tokens += inp + outp;
       const usd = priceTokens(r.model as string, { inputTokens: inp, outputTokens: outp, cacheCreationTokens: cw, cacheReadTokens: cr }, rates);
       if (usd !== null) { e.spend += usd; e.anyPriced = true; }
       byName.set(name, e);

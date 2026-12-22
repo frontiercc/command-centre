@@ -11,29 +11,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { eq, sql } from 'drizzle-orm';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 
 export const dynamic = 'force-dynamic';
 
 async function resolveUserId(request: NextRequest, session: Awaited<ReturnType<typeof getAdminSession>>): Promise<string | null> {
-  const client = await getTypedClient();
   const queryUserId = request.nextUrl.searchParams.get('userId');
   if (queryUserId && canAccessPulseAdmin(session.role)) {
     return queryUserId;
   }
-  const au = schema.adminUsers;
-  const u = schema.users;
-  // Check linked_cowork_user_id first, fall back to email match
-  const linkedRows = await client
-    .select({ linked_cowork_user_id: au.linked_cowork_user_id })
-    .from(au)
-    .where(eq(au.email, session.email!))
-    .limit(1);
-  const linked = linkedRows[0];
-  if (linked?.linked_cowork_user_id) return linked.linked_cowork_user_id;
-  const byEmailRows = await client.select({ id: u.id }).from(u).where(eq(u.email, session.email!)).limit(1);
-  return byEmailRows[0]?.id ?? null;
+  return ownUserId(session);
 }
 
 export async function GET(request: NextRequest) {

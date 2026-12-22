@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, gte, inArray, sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
 import { getCollectorConnection } from '@/lib/setup/collector';
@@ -55,7 +56,7 @@ export async function GET(request: NextRequest) {
   // People first seen through any capture path: Claude's telemetry, Anthropic's
   // Compliance API or OpenAI's. Each is labelled with the product of their
   // earliest surviving prompt, or their arrival route when none survives.
-  const recentRows = (await client.execute(sql`
+  const recentRows = await rawAll<Record<string, unknown>>(client, sql`
     SELECT u.id, u.display_name, u.email, u.department, u.last_seen_at, u.source,
            fp.product AS first_product, fp.app AS first_app
       FROM users u
@@ -68,7 +69,7 @@ export async function GET(request: NextRequest) {
       ) fp ON TRUE
      WHERE u.source IN (${sql.join(FIRST_SEEN_USER_SOURCES.map(v => sql`${v}`), sql`, `)})
      ORDER BY u.last_seen_at DESC
-     LIMIT 10`) as unknown as { rows: Array<Record<string, unknown>> }).rows;
+     LIMIT 10`);
   const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
   const recentOtelUsers = recentRows.map(r => ({
     id: String(r.id),

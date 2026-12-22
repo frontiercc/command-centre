@@ -3,8 +3,8 @@
 
 // Async Drizzle on Postgres. Follows the
 // standard pattern: getTypedClient() + schema.<table> for
-// most reads (inArray for dynamic member-id lists), and a local rawAll()
-// facade for the two "latest row per scope" tuple-IN-subquery reads
+// most reads (inArray for dynamic member-id lists), and rawAll()
+// for the two "latest row per scope" tuple-IN-subquery reads
 // (teamMetricsRow, memberMetrics) — far clearer as raw SQL than a Drizzle
 // query-builder equivalent, and the exact shape
 // test/pulse-granularity-readers.test.ts already pins for this route's
@@ -19,12 +19,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { and, desc, eq, gte, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
 import { getAdminSession, isDeptScoped, canAccessCoworkPulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { ownUserId } from '@/lib/auth/own-user';
+import { rawAll } from '@/lib/db/raw';
 import { buildMyPeriod, type MyPeriod, type PulsePeriod } from '@/lib/pulse/my-period';
 import { getTierNames } from '@/lib/pulse/tier-config';
 import { vendorClause } from '@/lib/dashboard/product-sql';
 import { monthSpend } from '@/lib/finance/month-spend';
 import { humanTimeOn } from '@/lib/pulse/human-time-flags';
-import { buildFrontierView, resolveViewerUserId } from '@/lib/pulse/frontier-view';
+import { buildFrontierView } from '@/lib/pulse/frontier-view';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getDocSessions } from '@/lib/pulse/cowork/doc-sessions';
@@ -45,16 +47,6 @@ import { keptFigures } from '@/lib/kept-figures';
 import { errorResponse } from '@/lib/api/errors';
 
 export const dynamic = 'force-dynamic';
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
 
 export async function GET(
   request: NextRequest,
@@ -232,12 +224,17 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
        u.email,
        pm.dds,
        pm.oti,
-       -- When they last worked: the time of their latest classified prompt, not
-       -- when the classifier got to it (on a fresh install that is everyone at once).
-       (SELECT MAX(cm.occurred_at) FROM pulse_classifications pc
-        ${PC_MESSAGE}
-        WHERE pc.user_id = u.id AND pc.classifier_status = 'classified') AS last_active
+       act.last_active
      FROM users u
+     -- When they last worked: the time of their latest classified prompt, not when the
+     -- classifier got to it (on a fresh install that is everyone at once). Worked out for the
+     -- department in one pass: asked person by person, Postgres searches everyone's prompts each time.
+     LEFT JOIN (
+       SELECT pc.user_id, MAX(cm.occurred_at) AS last_active FROM pulse_classifications pc
+        ${PC_MESSAGE}
+        WHERE pc.user_id IN (SELECT id FROM users WHERE department = ${dept}) AND pc.classifier_status = 'classified'
+        GROUP BY pc.user_id
+     ) act ON act.user_id = u.id
      LEFT JOIN (
        SELECT scope_id AS user_id, dds, oti
        FROM ${metricsTable}
@@ -280,7 +277,7 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
     try {
       return await buildFrontierView({ dept }, now, {
         seeAllDetail: canAccessPulseAdmin(session.role),
-        ownUserId: await resolveViewerUserId(session.email),
+        ownUserId: await ownUserId(session),
       }, vendor);
     } catch (err) {
       console.error('[pulse/dept] frontier view failed', err);

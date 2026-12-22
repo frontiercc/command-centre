@@ -21,6 +21,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll, rawRun, type Executes } from '@/lib/db/raw';
 import { withTx } from '@/lib/db/with-tx';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 
@@ -44,8 +45,6 @@ const READY = sql`EXISTS (SELECT 1 FROM config WHERE key = 'code_usage_daily_rea
 
 /** The start of the UTC day containing `s`. */
 export const dayStart = (s: number) => s - (((s % DAY) + DAY) % DAY);
-
-interface RawFacade { execute: (q: unknown) => Promise<{ rows: unknown[] }> }
 
 /**
  * The summary columns worked out from `source`: code_assistant_meta rows with `day` (the day the row
@@ -91,9 +90,8 @@ export async function recomputeCodeUsageDays(pairs: Array<{ sid: string; day: nu
   const db = await getTypedClient();
   const values = sql.join(pairs.map(p => sql`(${p.sid}::text, ${p.day}::bigint)`), sql`, `);
   return withTx(db, async (tx) => {
-    const t = tx as unknown as RawFacade;
-    await t.execute(sql`DELETE FROM code_usage_daily WHERE (session_id, day_start) IN (SELECT sid, day FROM (VALUES ${values}) AS v(sid, day))`);
-    const written = await t.execute(sql`
+    await rawRun(tx, sql`DELETE FROM code_usage_daily WHERE (session_id, day_start) IN (SELECT sid, day FROM (VALUES ${values}) AS v(sid, day))`);
+    const written = await rawAll<unknown>(tx, sql`
       INSERT INTO code_usage_daily (session_id, day_start, user_id, model, agent_name, skill_name, effort, query_source, source,
         calls, model_prompts, skill_prompts, agent_prompts, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
         commit_count, error_count, tool_use_count, first_at, last_at)
@@ -101,7 +99,7 @@ export async function recomputeCodeUsageDays(pairs: Array<{ sid: string; day: nu
         SELECT m.*, p.day, p.day AS grp, (m.occurred_at >= p.day) AS counted FROM (VALUES ${values}) AS p(sid, day)
           JOIN code_assistant_meta m ON m.session_id = p.sid AND m.occurred_at >= p.day - ${DAY} AND m.occurred_at < p.day + ${DAY}`)}
       RETURNING 1`);
-    return written.rows.length;
+    return written.length;
   });
 }
 
@@ -110,11 +108,10 @@ export async function recomputeCodeUsageDays(pairs: Array<{ sid: string; day: nu
  * still kept, so the summary never holds calls that retention has deleted. Runs inside the
  * retention transaction (`tx`).
  */
-export async function pruneCodeUsageDaily(tx: unknown, cutoff: number): Promise<void> {
-  const t = tx as RawFacade;
+export async function pruneCodeUsageDaily(tx: Executes, cutoff: number): Promise<void> {
   const day = dayStart(cutoff);
-  await t.execute(sql`DELETE FROM code_usage_daily WHERE day_start <= ${day}`);
-  await t.execute(sql`
+  await rawRun(tx, sql`DELETE FROM code_usage_daily WHERE day_start <= ${day}`);
+  await rawRun(tx, sql`
     INSERT INTO code_usage_daily (session_id, day_start, user_id, model, agent_name, skill_name, effort, query_source, source,
       calls, model_prompts, skill_prompts, agent_prompts, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
       commit_count, error_count, tool_use_count, first_at, last_at)
@@ -129,7 +126,7 @@ function parseCursor(raw: string): { ts: number; id: string } {
 
 /** Brings code_usage_daily up to date with the model calls that arrived since the last run. */
 export async function runCodeUsageDaily(nowS = Math.floor(Date.now() / 1000)): Promise<{ calls: number; days: number; done: boolean }> {
-  const db = (await getTypedClient()) as unknown as RawFacade;
+  const db = await getTypedClient();
   const settled = nowS - SETTLE_SECONDS;
   const started = Date.now();
   const pending = new Map<string, { sid: string; day: number }>();
@@ -150,11 +147,11 @@ export async function runCodeUsageDaily(nowS = Math.floor(Date.now() / 1000)): P
   };
 
   for (;;) {
-    const page = (await db.execute(sql`
+    const page = await rawAll<{ id: string; session_id: string; occurred_at: number | string; ingested_at: number | string }>(db, sql`
       SELECT id, session_id, occurred_at, ingested_at FROM code_assistant_meta
        WHERE ingested_at <= ${settled} AND (ingested_at, id) > (${cursor.ts}, ${cursor.id})
        ORDER BY ingested_at, id LIMIT ${PAGE}
-    `)).rows as Array<{ id: string; session_id: string; occurred_at: number | string; ingested_at: number | string }>;
+    `);
     if (page.length === 0) { done = true; break; }
     for (const r of page) {
       const day = dayStart(Number(r.occurred_at));
@@ -222,6 +219,5 @@ export function codeUsageIn(start: number, end: number, opts: { nowS?: number; r
 
 /** Runs a query over codeUsageIn and returns its rows. */
 export async function readCodeUsage<T>(query: SQL): Promise<T[]> {
-  const db = (await getTypedClient()) as unknown as RawFacade;
-  return (await db.execute(query)).rows as T[];
+  return rawAll<T>(await getTypedClient(), query);
 }

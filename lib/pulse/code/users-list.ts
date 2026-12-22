@@ -3,7 +3,7 @@
 
 // The Developer Pulse Users list (app/api/pulse/code/users). Async Drizzle on Postgres. Follows the
 // standard pattern (lib/pulse/code/dept.ts): getTypedClient()
-// + a local rawAll() facade for the "latest row per scope" MAX(id) derived-
+// + rawAll() for the "latest row per scope" MAX(id) derived-
 // table join (clearer as raw SQL than the query builder here; `NULLS LAST` is
 // native SQL on Postgres). `cm.spend_usd` (numeric) and the bigint
 // `cm.computed_at` are Number()-coerced (Postgres returns bigint and numeric as strings): a raw query returns
@@ -15,15 +15,7 @@ import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import type { Vendor } from '@/lib/dashboard/vendor';
 import { hasCodexData, pickCodeMetricsSource, latestRunStart } from '@/lib/pulse/code/vendor-view';
-
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-export async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
+import { rawAll } from '@/lib/db/raw';
 
 interface RawUserRow {
   user_id: string;

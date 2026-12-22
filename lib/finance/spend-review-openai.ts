@@ -19,6 +19,7 @@ import { schema } from '@/lib/db/schema';
 import { priceTokens, type ModelRates, type TokenUsage } from '@/lib/pulse/code/rates';
 import { valueChatgptCost } from '@/lib/openai/cost-value';
 import type { getTypedClient } from '@/lib/db/client';
+import { anyOf, inChunks } from '@/lib/finance/spend-review/batches';
 
 type Client = Awaited<ReturnType<typeof getTypedClient>>;
 
@@ -109,14 +110,6 @@ export function shareHourlyCosts(costs: HourlyCost[], replies: Reply[], rates: M
 
 export type OpenAiFilter = { all: true } | { userId: string } | { sessionIds: string[] };
 
-const CHUNK = 1000;
-async function inChunks<T, R>(ids: T[], fn: (part: T[]) => Promise<R[]>): Promise<R[]> {
-  const out: R[] = [];
-  // One row at a time: spreading a large part into push() overflows the call stack.
-  for (let i = 0; i < ids.length; i += CHUNK) for (const row of await fn(ids.slice(i, i + CHUNK))) out.push(row);
-  return out;
-}
-
 /** ChatGPT cost per conversation over [start, end). A session filter is resolved to its people. */
 export async function chatgptSessionShares(client: Client, rates: ModelRates, start: number, end: number, filter: OpenAiFilter): Promise<SharedCosts> {
   const oc = schema.openaiCosts;
@@ -125,7 +118,7 @@ export async function chatgptSessionShares(client: Client, rates: ModelRates, st
   if ('userId' in filter) userIds = [filter.userId];
   if ('sessionIds' in filter) {
     if (filter.sessionIds.length === 0) return { bySession: new Map(), byReply: new Map(), unmatchedByUser: new Map(), unpricedModels: new Set() };
-    const rows = await inChunks(filter.sessionIds, part => client.selectDistinct({ user_id: or.user_id }).from(or).where(inArray(or.session_id, part)));
+    const rows = await inChunks(filter.sessionIds, part => client.selectDistinct({ user_id: or.user_id }).from(or).where(anyOf(or.session_id, part)));
     userIds = [...new Set(rows.map(r => r.user_id))];
     if (userIds.length === 0) return { bySession: new Map(), byReply: new Map(), unmatchedByUser: new Map(), unpricedModels: new Set() };
   }
@@ -136,12 +129,12 @@ export async function chatgptSessionShares(client: Client, rates: ModelRates, st
   };
   const costRows = userIds === null
     ? await client.select(costSelect).from(oc).where(costWhere)
-    : await inChunks(userIds, part => client.select(costSelect).from(oc).where(and(costWhere, inArray(oc.user_id, part))));
+    : await inChunks(userIds, part => client.select(costSelect).from(oc).where(and(costWhere, anyOf(oc.user_id, part))));
   const replyWhere = and(gte(or.occurred_at, start), lt(or.occurred_at, end));
   const replySelect = { user_id: or.user_id, session_id: or.session_id, model: or.model, occurred_at: or.occurred_at };
   const replyRows = userIds === null
     ? await client.select(replySelect).from(or).where(replyWhere)
-    : await inChunks(userIds, part => client.select(replySelect).from(or).where(and(replyWhere, inArray(or.user_id, part))));
+    : await inChunks(userIds, part => client.select(replySelect).from(or).where(and(replyWhere, anyOf(or.user_id, part))));
 
   const shared = shareHourlyCosts(
     costRows.filter(r => r.user_id).map(r => ({
@@ -176,7 +169,7 @@ export async function codexSessionTurns(client: Client, rates: ModelRates, start
     ? await client.select(select).from(ct).where(where)
     : 'userId' in filter
     ? await client.select(select).from(ct).where(and(where, eq(ct.user_id, filter.userId)))
-    : await inChunks(filter.sessionIds, part => client.select(select).from(ct).where(and(where, inArray(ct.session_id, part))));
+    : await inChunks(filter.sessionIds, part => client.select(select).from(ct).where(and(where, anyOf(ct.session_id, part))));
   const bySession = new Map<string, CodexSessionTurns>();
   const unpricedModels = new Set<string>();
   // Group per session and model first, so each model is priced once per session.

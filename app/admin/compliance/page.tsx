@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import TopBar from '@/components/layout/TopBar';
 import { PageBody, Panel, Bar, Dot, Muted, B, C, cx, type Tone } from '@/components/precision/ui';
 import { Switch, ToggleRow, Field } from '@/components/admin/precision-admin';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { useToast } from '@/components/shared/ToastProvider';
 import { complianceFieldStatuses } from '@/lib/admin/compliance-declarations';
 
@@ -29,30 +30,38 @@ export default function AdminCompliancePage() {
   const [ripdDate, setRipdDate] = useState('');
 
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const loadSettings = () => getJson('/api/config')
+    .then(data => {
+      if (data.dpiaCompleted !== undefined) setDpiaCompleted(data.dpiaCompleted === true || data.dpiaCompleted === 'true');
+      if (data.dpiaDate) setDpiaDate(String(data.dpiaDate));
+      if (data.dataProtectionOfficer) setDataProtectionOfficer(String(data.dataProtectionOfficer));
+      if (data.aiActRiskTier) setAiActRiskTier(String(data.aiActRiskTier));
+      if (data.aiActTransparencyNotice !== undefined) setAiActTransparencyNotice(data.aiActTransparencyNotice === true || data.aiActTransparencyNotice === 'true');
+      if (data.isoControlOwner) setIsoControlOwner(String(data.isoControlOwner));
+      if (data.isoCertificationStatus) setIsoCertificationStatus(String(data.isoCertificationStatus));
+      if (data.iso42001Owner) setIso42001Owner(String(data.iso42001Owner));
+      if (data.iso42001AssessmentStatus) setIso42001AssessmentStatus(String(data.iso42001AssessmentStatus));
+      if (data.gdprApplicable !== undefined) setGdprApplicable(data.gdprApplicable === true || data.gdprApplicable === 'true');
+      if (data.lgpdApplicable !== undefined) setLgpdApplicable(data.lgpdApplicable === true || data.lgpdApplicable === 'true');
+      if (data.dataProtectionEncarregado) setDataProtectionEncarregado(String(data.dataProtectionEncarregado));
+      if (data.ripdCompleted !== undefined) setRipdCompleted(data.ripdCompleted === true || data.ripdCompleted === 'true');
+      if (data.ripdDate) setRipdDate(String(data.ripdDate));
+      setLoaded(true);
+    })
+    .catch(() => showToast('Failed to load compliance settings', 'error'));
+
+  const retry = () => {
+    setRetrying(true);
+    loadSettings().finally(() => setRetrying(false));
+  };
+
   useEffect(() => {
-    fetch('/api/config')
-      .then(r => r.json())
-      .then(data => {
-        if (data.dpiaCompleted !== undefined) setDpiaCompleted(data.dpiaCompleted === true || data.dpiaCompleted === 'true');
-        if (data.dpiaDate) setDpiaDate(String(data.dpiaDate));
-        if (data.dataProtectionOfficer) setDataProtectionOfficer(String(data.dataProtectionOfficer));
-        if (data.aiActRiskTier) setAiActRiskTier(String(data.aiActRiskTier));
-        if (data.aiActTransparencyNotice !== undefined) setAiActTransparencyNotice(data.aiActTransparencyNotice === true || data.aiActTransparencyNotice === 'true');
-        if (data.isoControlOwner) setIsoControlOwner(String(data.isoControlOwner));
-        if (data.isoCertificationStatus) setIsoCertificationStatus(String(data.isoCertificationStatus));
-        if (data.iso42001Owner) setIso42001Owner(String(data.iso42001Owner));
-        if (data.iso42001AssessmentStatus) setIso42001AssessmentStatus(String(data.iso42001AssessmentStatus));
-        if (data.gdprApplicable !== undefined) setGdprApplicable(data.gdprApplicable === true || data.gdprApplicable === 'true');
-        if (data.lgpdApplicable !== undefined) setLgpdApplicable(data.lgpdApplicable === true || data.lgpdApplicable === 'true');
-        if (data.dataProtectionEncarregado) setDataProtectionEncarregado(String(data.dataProtectionEncarregado));
-        if (data.ripdCompleted !== undefined) setRipdCompleted(data.ripdCompleted === true || data.ripdCompleted === 'true');
-        if (data.ripdDate) setRipdDate(String(data.ripdDate));
-      })
-      .catch(() => showToast('Failed to load compliance settings', 'error'))
-      .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load the settings once, on first render
+    loadSettings().finally(() => setLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleSave = async () => {
@@ -107,6 +116,20 @@ export default function AdminCompliancePage() {
     return (
       <div className="flex items-center justify-center h-64 text-[#8F8F8F] text-[14px]">
         Loading...
+      </div>
+    );
+  }
+
+  if (!loaded) {
+    return (
+      <div>
+        <TopBar
+          title="Compliance"
+          subtitle="GDPR, LGPD, EU AI Act, ISO 27001, and ISO 42001 declarations"
+        />
+        <PageBody>
+          <LoadFailed onRetry={retry} retrying={retrying} />
+        </PageBody>
       </div>
     );
   }

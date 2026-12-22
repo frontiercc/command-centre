@@ -3,7 +3,7 @@
 
 // Async Drizzle on Postgres. Follows the
 // standard pattern (lib/pulse/code/dept.ts): getTypedClient()
-// + a local rawAll() facade for the "latest row per scope" MAX(id) derived-
+// + rawAll() for the "latest row per scope" MAX(id) derived-
 // table join — clearer as raw SQL than the query builder here, matching
 // dept.ts's exact convention (`NULLS LAST` is native SQL on Postgres).
 // `cm.spend_usd` (numeric) and the correlated COUNT(*) member_count (bigint on
@@ -15,19 +15,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCodePulse, isDeptScoped } from '@/lib/auth/admin-auth';
+import { rawAll } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
 import { hasCodexData, pickCodeMetricsSource } from '@/lib/pulse/code/vendor-view';
 
 export const dynamic = 'force-dynamic';
-
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
 
 interface RawDeptRow {
   department: string;

@@ -134,7 +134,7 @@ The table lists every model call in the application. Defaults are the values a f
 | Ask the data | `lib/ask/run.ts`, with its lookups in `lib/ask/lookups.ts` |
 | Intent severity | `lib/intent/assess.ts` |
 | Personal-data confirmation | `lib/pii/confirm.ts` |
-| Governance reports and anomaly analysis | `lib/anthropic/ai.ts` |
+| Governance reports and anomaly analysis | `lib/anthropic/ai/` |
 | Use case session judging | `lib/usecases/session-judge.ts` |
 | Process mining | `lib/usecases/process-mining.ts` |
 | Transcript extraction | `lib/usecases/extract.ts` |

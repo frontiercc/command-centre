@@ -21,6 +21,11 @@ import { buildCodeUsersList } from '@/lib/pulse/code/users-list';
 import { buildChargebackView } from '@/lib/finance/chargeback-view';
 import { buildSpendTrend } from '@/lib/finance/trend';
 import { buildModelEfficiency } from '@/lib/finance/model-efficiency';
+import { loadWorkData } from '@/lib/pulse/cowork/work-groups';
+import { getCoworkCoachingFigures } from '@/lib/pulse/cowork/coaching-figures';
+import { getCoachingFigures } from '@/lib/pulse/code/coaching-figures';
+import { buildSpendReviewIndex, pageColleagues } from '@/lib/finance/spend-review';
+import { cached, FRESH_MS } from '@/lib/finance/spend-review-cache';
 
 let registered = false;
 
@@ -40,6 +45,14 @@ export async function warmViews(): Promise<WarmView[]> {
     );
   }
 
+  // So What, Team Coaching and the board pack share these, in the view they open on.
+  const opening = await visibleVendor(null);
+  views.push(
+    { key: `so-what-data:${opening}`, build: () => loadWorkData(opening) },
+    { key: `coaching-figures:${opening}`, build: () => getCoworkCoachingFigures(opening) },
+    { key: `code-coaching-figures:${opening}`, build: () => getCoachingFigures(opening) },
+  );
+
   const config = await getAllConfig();
   if (config.chargebackEnabled === true) {
     const period = currentPeriod(Math.floor(Date.now() / 1000));
@@ -52,6 +65,12 @@ export async function warmViews(): Promise<WarmView[]> {
         views.push({ key: `model-efficiency:${surface}:${period}`, build: () => buildModelEfficiency(surface, period, Math.floor(Date.now() / 1000)) });
       }
     }
+  }
+  if (config.chargebackEnabled === true) {
+    // Last: the longest to build on a big hub. Kept by Spend Review's own cache, which its page reads.
+    const nowS = Math.floor(Date.now() / 1000);
+    const period = currentPeriod(nowS);
+    views.push({ key: `spend-review:${period}`, build: async () => (await cached(`index:${period}`, FRESH_MS, () => buildSpendReviewIndex(period, nowS, pageColleagues), { force: true })).computedAt });
   }
   return views;
 }

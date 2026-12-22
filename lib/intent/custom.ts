@@ -25,17 +25,21 @@ import type { IntentCategory } from './types';
 
 const CONFIG_KEY = 'intent_custom_categories';
 
-export async function getCustomCategories(): Promise<IntentCategory[]> {
+/** The stored categories. Throws when the database does not answer, so an editor never opens on an empty list and saves it. */
+export async function readCustomCategories(): Promise<IntentCategory[]> {
+  const db = await getTypedClient();
+  const t = schema.config;
+  const rows = await db.select({ value: t.value }).from(t).where(eq(t.key, CONFIG_KEY)).limit(1);
   try {
-    const db = await getTypedClient();
-    const t = schema.config;
-    const rows = await db.select({ value: t.value }).from(t).where(eq(t.key, CONFIG_KEY)).limit(1);
-    const row = rows[0];
-    if (!row) return [];
-    return JSON.parse(row.value);
+    return rows[0] ? JSON.parse(rows[0].value) : [];
   } catch {
-    return [];
+    return []; // not JSON: nothing in it to keep
   }
+}
+
+/** For ingest: none when they cannot be read, so a prompt is still stored and checked against the built-in ones. */
+export async function getCustomCategories(): Promise<IntentCategory[]> {
+  return readCustomCategories().catch(() => []);
 }
 
 export async function saveCustomCategories(categories: IntentCategory[]): Promise<void> {

@@ -14,7 +14,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { getAdminSession, isDeptScoped, canAccessCoworkPulse } from '@/lib/auth/admin-auth';
 import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
+import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { vendorClause } from '@/lib/dashboard/product-sql';
@@ -28,7 +30,6 @@ const KINDS = ['realwork', 'tasks', 'capabilities', 'humantime'] as const;
 type Kind = (typeof KINDS)[number];
 const LIMIT = 60;
 
-interface Exec { execute: (q: SQL) => Promise<{ rows: unknown[] }> }
 const num = (v: unknown) => Number(v ?? 0);
 
 export async function GET(request: NextRequest) {
@@ -43,20 +44,10 @@ export async function GET(request: NextRequest) {
 
   try {
     const client = await getTypedClient();
-    const raw = client as unknown as Exec;
-
-    const myId = async (): Promise<string | null> => {
-      const linked = await client.select({ id: schema.adminUsers.linked_cowork_user_id })
-        .from(schema.adminUsers).where(eq(schema.adminUsers.email, session.email!)).limit(1);
-      if (linked[0]?.id) return linked[0].id;
-      const byEmail = await client.select({ id: schema.users.id })
-        .from(schema.users).where(eq(schema.users.email, session.email!)).limit(1);
-      return byEmail[0]?.id ?? null;
-    };
 
     const asked = p.get('userId');
     const askedDept = p.get('dept');
-    const mine = await myId();
+    const mine = await ownUserId(session);
     // Whose work: one person, or every member of a department.
     let userIds: string[] = [];
     const names = new Map<string, string>();
@@ -101,12 +92,12 @@ export async function GET(request: NextRequest) {
     const msgVendor = sql.raw(vendorClause(vendor, 'cm.'));
 
     if (kind === 'capabilities') {
-      const rows = (await raw.execute(sql`
+      const rows = await rawAll<{ user_id: string; title: string; status: string; detected_at: number | string; confirmed_at: number | string | null }>(client, sql`
         SELECT user_id, title, status, detected_at, confirmed_at FROM pulse_events
         WHERE user_id IN (${who}) AND event_type = 'capability_creation'
           AND (status = 'candidate' OR (confirmed_at >= ${start} AND confirmed_at < ${end}))
         ORDER BY COALESCE(confirmed_at, detected_at) DESC LIMIT ${LIMIT}
-      `)).rows as Array<{ user_id: string; title: string; status: string; detected_at: number | string; confirmed_at: number | string | null }>;
+      `);
       return NextResponse.json({
         items: rows.map(r => ({
           at: num(r.confirmed_at ?? r.detected_at), title: r.title, status: r.status, name: nameOf(r.user_id),
@@ -129,7 +120,7 @@ export async function GET(request: NextRequest) {
         FROM chatgpt_session_time g
         WHERE g.user_id IN (${who}) AND g.first_at >= ${start} AND g.first_at < ${end}
           AND g.human_minutes_likely IS NOT NULL AND g.active_secs > 0`);
-      const rows = parts.length === 0 ? [] : (await raw.execute(sql`
+      const rows = parts.length === 0 ? [] : await rawAll<{ session_id: string; user_id: string; at: number | string; likely: number | string; secs: number | string; description: string | null; outputs: string | null }>(client, sql`
         SELECT x.session_id, x.user_id, x.at, x.likely, x.secs,
                d.description AS description,
                (SELECT STRING_AGG(DISTINCT cm.output_name, ', ') FROM cowork_messages cm
@@ -137,7 +128,7 @@ export async function GET(request: NextRequest) {
         FROM (${sql.join(parts, sql` UNION ALL `)}) x
         LEFT JOIN cowork_session_descriptions d ON d.session_id = x.session_id
         ORDER BY x.likely DESC LIMIT ${LIMIT}
-      `)).rows as Array<{ session_id: string; user_id: string; at: number | string; likely: number | string; secs: number | string; description: string | null; outputs: string | null }>;
+      `);
       return NextResponse.json({
         items: rows.map(r => ({
           sessionId: r.session_id, at: num(r.at), name: nameOf(r.user_id),
@@ -150,7 +141,7 @@ export async function GET(request: NextRequest) {
     }
 
     const onlyReal = kind === 'realwork' ? sql`AND pc.tier >= 2` : sql``;
-    const rows = (await raw.execute(sql`
+    const rows = await rawAll<{ session_id: string; user_id: string; at: number | string; tier: number | string; task_type: string; text: string | null; description: string | null; outputs: string | null }>(client, sql`
       SELECT cm.session_id, pc.user_id, cm.occurred_at AS at, pc.tier, pc.task_type,
              COALESCE(cm.content_full, cm.content_preview) AS text,
              d.description AS description,
@@ -162,7 +153,7 @@ export async function GET(request: NextRequest) {
       WHERE pc.user_id IN (${who}) AND pc.classifier_status = 'classified' ${onlyReal}
         AND cm.occurred_at >= ${start} AND cm.occurred_at < ${end} AND ${msgVendor}
       ORDER BY cm.occurred_at DESC LIMIT ${LIMIT}
-    `)).rows as Array<{ session_id: string; user_id: string; at: number | string; tier: number | string; task_type: string; text: string | null; description: string | null; outputs: string | null }>;
+    `);
 
     return NextResponse.json({
       items: rows.map(r => ({

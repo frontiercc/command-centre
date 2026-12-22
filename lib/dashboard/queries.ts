@@ -18,14 +18,10 @@ import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { kindExpr, vendorClause, vendorExpr, codeSessionVendorClause, productExpr } from './product-sql';
 import { zeroCounts, sumShown, type Product, type ProductCounts, type ProductId, type Vendor, type VendorSplit, type WorkKind } from './vendor';
+import { rawAll as rawAllOn } from '@/lib/db/raw';
 
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[] }>;
-}
 async function rawAll<T>(query: unknown): Promise<T[]> {
-  const client = (await getTypedClient()) as unknown as RawFacade;
-  const res = await client.execute(query);
-  return res.rows as T[];
+  return rawAllOn<T>(await getTypedClient(), query);
 }
 
 const DAY = 86400;

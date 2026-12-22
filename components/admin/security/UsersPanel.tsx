@@ -1,0 +1,721 @@
+// Copyright 2026 Lee James
+// SPDX-License-Identifier: Apache-2.0
+
+'use client';
+
+// Sign-in accounts: add, role, department, linked person, single sign-on, password, MFA reset and delete.
+import { useMemo, useState } from 'react';
+import { useToast } from '@/components/shared/ToastProvider';
+import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
+import { Panel, Tag, Muted, T, B, cx } from '@/components/precision/ui';
+import { sortByLabel, sortLabels } from '@/lib/ui/alphabetical';
+import LinkedPersonSelect from './LinkedPersonSelect';
+import { CHECKBOX, ROW_LINK, FormField, Modal, RolePill, Switch, relativeTime, type AdminUser, type AgentRow } from './parts';
+
+export default function UsersPanel({ initialUsers, agents, currentUserId, departments }: {
+  initialUsers: AdminUser[];
+  agents: AgentRow[];
+  currentUserId: string | null;
+  /** Departments on monitored users. */
+  departments: string[];
+}) {
+  const sortedAgents = useMemo(() => sortByLabel(agents, a => a.display_name ?? a.id), [agents]);
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>(initialUsers);
+  const [linkingAgentFor, setLinkingAgentFor] = useState<string | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newEmail, setNewEmail] = useState('');
+  const [newDisplayName, setNewDisplayName] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newRole, setNewRole] = useState<'admin' | 'viewer' | 'manager' | 'cowork' | 'code' | 'pulse'>('admin');
+  const [newDepartment, setNewDepartment] = useState('');
+  const [creatingUser, setCreatingUser] = useState(false);
+
+  // The suggestion list must be the UNION of departments on monitored users
+  // and those already assigned to login accounts. Sourcing it from /api/users
+  // alone left the picker empty on any instance where departments had only
+  // ever been set on accounts — which is every instance that hasn't had
+  // department data pushed onto its monitored users. Same union rule the rest
+  // of the platform uses (users.department ∪ admin_users.department).
+  const allDepartments = useMemo(
+    () => sortLabels([
+      ...new Set([
+        ...departments,
+        ...adminUsers.map(u => u.department).filter((d): d is string => Boolean(d)),
+      ]),
+    ]),
+    [departments, adminUsers],
+  );
+
+  // --- Set department modal state ---
+  const [settingDeptFor, setSettingDeptFor] = useState<string | null>(null);
+  const [newDeptValue, setNewDeptValue] = useState('');
+  /** True when the picker is in "add a new department" mode and newDeptValue
+   *  is being typed rather than chosen. */
+  const [deptAddingNew, setDeptAddingNew] = useState(false);
+
+  // --- Change password state ---
+  const [changingPasswordFor, setChangingPasswordFor] = useState<string | null>(null);
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [savingPw, setSavingPw] = useState(false);
+
+  // --- Admin MFA reset state ---
+  const [resettingMfaFor, setResettingMfaFor] = useState<string | null>(null);
+
+  // --- Accounts bulk SSO selection ---
+  const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
+  const [bulkEnablingSso, setBulkEnablingSso] = useState(false);
+
+  const { showToast } = useToast();
+
+  const handleChangeRole = async (user: AdminUser, newRole: AdminUser['role']) => {
+    try {
+      const res = await fetch(`/api/admin/users/${user.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: newRole }),
+      });
+      if (res.ok) {
+        setAdminUsers(prev =>
+          prev.map(u => (u.id === user.id ? { ...u, role: newRole } : u))
+        );
+        showToast(`Role updated to ${newRole}`, 'success');
+      } else {
+        const data = await res.json();
+        showToast(data.error || 'Failed to update role', 'error');
+      }
+    } catch {
+      showToast('Failed to update role', 'error');
+    }
+  };
+
+  const handleDeleteUser = async (user: AdminUser) => {
+    if (!window.confirm(`Delete user "${user.email}"? This cannot be undone.`)) return;
+    try {
+      const res = await fetch(`/api/admin/users/${user.id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setAdminUsers(prev => prev.filter(u => u.id !== user.id));
+        showToast('User deleted', 'success');
+      } else {
+        const data = await res.json();
+        showToast(data.error || 'Failed to delete user', 'error');
+      }
+    } catch {
+      showToast('Failed to delete user', 'error');
+    }
+  };
+
+  const handleCreateUser = async () => {
+    if (!newEmail || !newPassword) {
+      showToast('Email and password are required', 'error');
+      return;
+    }
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      showToast(PASSWORD_TOO_SHORT, 'error');
+      return;
+    }
+    setCreatingUser(true);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: newEmail,
+          password: newPassword,
+          displayName: newDisplayName || undefined,
+          role: newRole,
+          department: newRole !== 'admin' ? (newDepartment || null) : null,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAdminUsers(prev => [...prev, data.user]);
+        setShowAddForm(false);
+        setNewEmail('');
+        setNewDisplayName('');
+        setNewPassword('');
+        setNewRole('admin');
+        setNewDepartment('');
+        showToast('Admin user created', 'success');
+      } else {
+        const data = await res.json();
+        showToast(data.error || 'Failed to create user', 'error');
+      }
+    } catch {
+      showToast('Failed to create user', 'error');
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const handleSetDepartment = async (userId: string) => {
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ department: newDeptValue || null }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAdminUsers(prev => prev.map(u => u.id === userId ? { ...u, department: data.user.department } : u));
+        setSettingDeptFor(null);
+        setNewDeptValue('');
+        setDeptAddingNew(false);
+        showToast(data.user.department ? `Department set to "${data.user.department}"` : 'Department restriction removed', 'success');
+      } else {
+        const data = await res.json();
+        showToast(data.message || 'Failed to update department', 'error');
+      }
+    } catch {
+      showToast('Failed to update department', 'error');
+    }
+  };
+
+  const handleChangePassword = async (userId: string) => {
+    if (newPw.length < MIN_PASSWORD_LENGTH) {
+      showToast(PASSWORD_TOO_SHORT, 'error');
+      return;
+    }
+    if (newPw !== confirmPw) {
+      showToast('Passwords do not match', 'error');
+      return;
+    }
+    setSavingPw(true);
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: newPw }),
+      });
+      if (res.ok) {
+        setChangingPasswordFor(null);
+        setNewPw('');
+        setConfirmPw('');
+        showToast('Password updated, user sessions invalidated', 'success');
+      } else {
+        const data = await res.json();
+        showToast(data.message || 'Failed to update password', 'error');
+      }
+    } catch {
+      showToast('Failed to update password', 'error');
+    } finally {
+      setSavingPw(false);
+    }
+  };
+
+  const handleToggleUserSso = async (userId: string, nextEnabled: boolean) => {
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sso_enabled: nextEnabled ? 1 : 0 }),
+      });
+      if (res.ok) {
+        setAdminUsers(prev => prev.map(u => u.id === userId ? { ...u, ssoEnabled: nextEnabled } : u));
+      } else {
+        const data = await res.json();
+        showToast(data.message || 'Failed to update SSO access', 'error');
+      }
+    } catch {
+      showToast('Failed to update SSO access', 'error');
+    }
+  };
+
+  const toggleSelectUser = (userId: string) => {
+    setSelectedUserIds(prev => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  };
+
+  const handleBulkEnableSso = async () => {
+    if (selectedUserIds.size === 0) return;
+    setBulkEnablingSso(true);
+    try {
+      const ids = Array.from(selectedUserIds);
+      const results = await Promise.all(
+        ids.map(id =>
+          fetch(`/api/admin/users/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sso_enabled: 1 }),
+          })
+        )
+      );
+      const succeeded = new Set(ids.filter((_, i) => results[i].ok));
+      setAdminUsers(prev => prev.map(u => succeeded.has(u.id) ? { ...u, ssoEnabled: true } : u));
+      setSelectedUserIds(new Set());
+      if (succeeded.size === ids.length) {
+        showToast(`SSO enabled for ${succeeded.size} user${succeeded.size === 1 ? '' : 's'}`, 'success');
+      } else {
+        showToast(`SSO enabled for ${succeeded.size} of ${ids.length} users`, 'error');
+      }
+    } catch {
+      showToast('Failed to bulk-enable SSO', 'error');
+    } finally {
+      setBulkEnablingSso(false);
+    }
+  };
+
+  const handleLinkAgent = async (userId: string, linkedCoworkUserId: string | null) => {
+    setLinkingAgentFor(userId);
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ linkedCoworkUserId }),
+      });
+      if (res.ok) {
+        setAdminUsers(prev =>
+          prev.map(u => u.id === userId ? { ...u, linkedCoworkUserId } : u)
+        );
+        showToast(linkedCoworkUserId ? 'Person linked' : 'Person unlinked', 'success');
+      } else {
+        showToast('Failed to update the link', 'error');
+      }
+    } catch {
+      showToast('Failed to update the link', 'error');
+    } finally {
+      setLinkingAgentFor(null);
+    }
+  };
+
+  const handleResetMfa = async (userId: string, email: string) => {
+    if (!confirm(`Reset MFA for ${email}? They will need to set it up again next login.`)) return;
+    setResettingMfaFor(userId);
+    try {
+      const res = await fetch(`/api/admin/users/${userId}/reset-mfa`, { method: 'POST' });
+      if (res.ok) {
+        showToast(`MFA reset for ${email}`, 'success');
+        setAdminUsers(prev => prev.map(u => u.id === userId ? { ...u, totpEnabled: false } : u));
+      } else {
+        showToast('Failed to reset MFA', 'error');
+      }
+    } catch {
+      showToast('Failed to reset MFA', 'error');
+    } finally {
+      setResettingMfaFor(null);
+    }
+  };
+
+  const adminCount = Array.isArray(adminUsers) ? adminUsers.filter(u => u.role === 'admin').length : 0;
+
+  return (
+    <>
+      {/* Users */}
+      <Panel
+        title="Users"
+        right={!showAddForm ? (
+          <button type="button" onClick={() => setShowAddForm(true)} className={B.secondary}>
+            + Add user
+          </button>
+        ) : undefined}
+        flush
+      >
+        {/* Add user form */}
+        {showAddForm && (
+          <div className="px-4 py-4 border-b border-[#EAEAEA] bg-[#FAFAFA]">
+            <p className="m-0 mb-3 text-[14px] font-semibold text-[#0A0A0A]">New admin user</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl">
+              <FormField label={<>Email <span className="text-[#B42318]">*</span></>}>
+                <input
+                  type="email"
+                  value={newEmail}
+                  onChange={e => setNewEmail(e.target.value)}
+                  className={cx(B.input, 'w-full')}
+                  placeholder="user@example.com"
+                />
+              </FormField>
+              <FormField label="Display name">
+                <input
+                  type="text"
+                  value={newDisplayName}
+                  onChange={e => setNewDisplayName(e.target.value)}
+                  className={cx(B.input, 'w-full')}
+                  placeholder="Optional"
+                />
+              </FormField>
+              <FormField label={<>Password <span className="text-[#B42318]">*</span></>}>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={e => setNewPassword(e.target.value)}
+                  className={cx(B.input, 'w-full')}
+                  placeholder={`Min ${MIN_PASSWORD_LENGTH} characters`}
+                />
+              </FormField>
+              <FormField label="Role">
+                <select
+                  value={newRole}
+                  onChange={e => { setNewRole(e.target.value as 'admin' | 'viewer' | 'manager' | 'cowork' | 'code' | 'pulse'); setNewDepartment(''); }}
+                  className={cx(B.select, 'w-full text-[14px]')}
+                >
+                  <option value="admin">Admin</option>
+                  <option value="manager">Manager</option>
+                  <option value="viewer">Viewer</option>
+                  <option value="cowork">Work Pulse</option>
+                  <option value="code">Developer Pulse</option>
+                  <option value="pulse">Pulse (Work and Developer)</option>
+                </select>
+              </FormField>
+              {(newRole === 'viewer' || newRole === 'cowork') && (
+                <FormField
+                  label={<>Department restriction <span className="text-[#8F8F8F] font-normal">(optional, leave blank for all departments)</span></>}
+                  hint={newRole === 'cowork' ? (
+                    <span className="text-[#B54708]">Required for Cowork users: scopes their Pulse data to this department.</span>
+                  ) : undefined}
+                >
+                  <select
+                    value={newDepartment}
+                    onChange={e => setNewDepartment(e.target.value)}
+                    className={cx(B.select, 'w-full text-[14px]')}
+                  >
+                    <option value="">No restriction (all departments)</option>
+                    {allDepartments.map(d => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                </FormField>
+              )}
+            </div>
+            <div className="flex gap-2 pt-4">
+              <button
+                type="button"
+                onClick={handleCreateUser}
+                disabled={creatingUser}
+                className={B.primary}
+              >
+                {creatingUser ? 'Creating...' : 'Create'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddForm(false);
+                  setNewEmail('');
+                  setNewDisplayName('');
+                  setNewPassword('');
+                  setNewRole('admin');
+                  setNewDepartment('');
+                }}
+                className={B.secondary}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Users table */}
+        {adminUsers.length === 0 ? (
+          <div className="p-4"><Muted>No admin users found.</Muted></div>
+        ) : (
+          <>
+            {selectedUserIds.size > 0 && (
+              <div className="flex items-center justify-between gap-3 flex-wrap px-4 py-2 border-b border-[#F2F2F2] bg-[#F5F8FF]">
+                <span className="text-[13px] text-[#185A71] font-medium tabular-nums">
+                  {selectedUserIds.size} user{selectedUserIds.size === 1 ? '' : 's'} selected
+                </span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleBulkEnableSso}
+                    disabled={bulkEnablingSso}
+                    className={B.primary}
+                  >
+                    {bulkEnablingSso ? 'Enabling...' : 'Enable SSO for selected'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedUserIds(new Set())}
+                    className={B.link}
+                  >
+                    Clear selection
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className={T.table}>
+                <thead>
+                  <tr className={T.headRow}>
+                    <th className={cx(T.th, 'w-8')}>
+                      <input
+                        type="checkbox"
+                        checked={adminUsers.length > 0 && selectedUserIds.size === adminUsers.length}
+                        onChange={e => setSelectedUserIds(e.target.checked ? new Set(adminUsers.map(u => u.id)) : new Set())}
+                        aria-label="Select all users"
+                        className={CHECKBOX}
+                      />
+                    </th>
+                    <th className={T.th}>Email</th>
+                    <th className={T.th}>Display name</th>
+                    <th className={T.th}>Role</th>
+                    <th className={T.th}>Department</th>
+                    <th className={T.th}>Linked person</th>
+                    <th className={T.th}>SSO</th>
+                    <th className={T.th}>Last login</th>
+                    <th className={T.thRight}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {adminUsers.map(user => {
+                    const isSelf = user.id === currentUserId;
+                    const isLastAdmin = user.role === 'admin' && adminCount === 1;
+                    const actionsDisabled = isSelf || isLastAdmin;
+
+                    return (
+                      <tr key={user.id} className={T.row}>
+                        <td className={T.td}>
+                          <input
+                            type="checkbox"
+                            checked={selectedUserIds.has(user.id)}
+                            onChange={() => toggleSelectUser(user.id)}
+                            aria-label={`Select ${user.email}`}
+                            className={CHECKBOX}
+                          />
+                        </td>
+                        <td className={cx(T.td, 'text-[#0A0A0A]')}>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {user.email}
+                            {isSelf && (
+                              <span className="text-[13px] text-[#8F8F8F]">(you)</span>
+                            )}
+                            {user.autoEnrolled && (
+                              <Tag title="Auto-enrolled via OTel, password not yet set">auto-enrolled</Tag>
+                            )}
+                          </div>
+                        </td>
+                        <td className={T.tdMute}>
+                          {user.displayName || <span className="text-[#B3B3B3]">not set</span>}
+                        </td>
+                        <td className={T.td}>
+                          <RolePill role={user.role} />
+                        </td>
+                        <td className={cx(T.tdMute, 'text-[13px]')}>
+                          {user.role !== 'admin'
+                            ? (user.department || <span className="text-[#B3B3B3]">All</span>)
+                            : <span className="text-[#B3B3B3]">not applicable</span>}
+                        </td>
+                        <td className={T.td}>
+                          <LinkedPersonSelect
+                            value={user.linkedCoworkUserId ?? ''}
+                            people={sortedAgents}
+                            disabled={linkingAgentFor === user.id}
+                            onChange={id => handleLinkAgent(user.id, id)}
+                          />
+                        </td>
+                        <td className={T.td}>
+                          <Switch
+                            checked={Boolean(user.ssoEnabled)}
+                            onChange={() => handleToggleUserSso(user.id, !user.ssoEnabled)}
+                            title={user.ssoEnabled ? 'SSO enabled. Click to disable' : 'SSO disabled. Click to enable'}
+                            label={`SSO for ${user.email}`}
+                          />
+                        </td>
+                        <td className={cx(T.tdMute, 'text-[13px] whitespace-nowrap')}>
+                          {relativeTime(user.lastLoginAt)}
+                        </td>
+                        <td className={T.td}>
+                          <div className="flex items-center justify-end gap-3 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setChangingPasswordFor(user.id);
+                                setNewPw('');
+                                setConfirmPw('');
+                              }}
+                              className={ROW_LINK}
+                            >
+                              Change password
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettingDeptFor(user.id);
+                                setNewDeptValue(user.department || '');
+                                setDeptAddingNew(false);
+                              }}
+                              className={ROW_LINK}
+                            >
+                              Set dept
+                            </button>
+                            {user.totpEnabled && (
+                              <button
+                                type="button"
+                                onClick={() => handleResetMfa(user.id, user.email)}
+                                disabled={resettingMfaFor === user.id}
+                                className="text-[13px] font-medium text-[#B54708] hover:underline disabled:text-[#B3B3B3] disabled:no-underline disabled:cursor-not-allowed"
+                              >
+                                {resettingMfaFor === user.id ? 'Resetting...' : 'Reset MFA'}
+                              </button>
+                            )}
+                            <select
+                              value={user.role}
+                              disabled={actionsDisabled}
+                              title={
+                                isSelf
+                                  ? 'Cannot change your own role'
+                                  : isLastAdmin
+                                  ? 'Cannot demote the last admin'
+                                  : undefined
+                              }
+                              aria-label={`Role for ${user.email}`}
+                              onChange={e => handleChangeRole(user, e.target.value as AdminUser['role'])}
+                              className={cx(B.select, 'py-1 disabled:text-[#B3B3B3] disabled:cursor-not-allowed')}
+                            >
+                              <option value="admin">Admin</option>
+                              <option value="manager">Manager</option>
+                              <option value="viewer">Viewer</option>
+                              <option value="cowork">Work Pulse</option>
+                              <option value="code">Developer Pulse</option>
+                              <option value="pulse">Pulse (Work and Developer)</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(user)}
+                              disabled={actionsDisabled}
+                              title={
+                                isSelf
+                                  ? 'Cannot delete your own account'
+                                  : isLastAdmin
+                                  ? 'Cannot delete the last admin'
+                                  : undefined
+                              }
+                              className="text-[13px] font-medium text-[#B42318] hover:underline disabled:text-[#B3B3B3] disabled:no-underline disabled:cursor-not-allowed"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </Panel>
+
+      {/* Change Password Modal */}
+      {changingPasswordFor && (() => {
+        const target = adminUsers.find(u => u.id === changingPasswordFor);
+        return (
+          <Modal title="Change password" subtitle={target?.email} labelId="change-password-title">
+            <div className="flex flex-col gap-3">
+              <FormField label="New password">
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  autoFocus
+                  value={newPw}
+                  onChange={e => setNewPw(e.target.value)}
+                  className={cx(B.input, 'w-full')}
+                  placeholder={`Min ${MIN_PASSWORD_LENGTH} characters`}
+                />
+              </FormField>
+              <FormField label="Confirm password">
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPw}
+                  onChange={e => setConfirmPw(e.target.value)}
+                  className={cx(B.input, 'w-full')}
+                  placeholder="••••••••"
+                />
+              </FormField>
+              <p className="m-0 text-[13px] text-[#8F8F8F]">All active sessions for this user will be signed out.</p>
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleChangePassword(changingPasswordFor)}
+                  disabled={savingPw}
+                  className={B.primary}
+                >
+                  {savingPw ? 'Saving...' : 'Update password'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setChangingPasswordFor(null); setNewPw(''); setConfirmPw(''); }}
+                  className={B.secondary}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
+
+      {/* Set Department Modal */}
+      {settingDeptFor && (() => {
+        const target = adminUsers.find(u => u.id === settingDeptFor);
+        return (
+          <Modal title="Set department" subtitle={target?.email} labelId="set-department-title">
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="set-dept-select" className="text-[14px] font-medium text-[#0A0A0A]">Department restriction</label>
+                <select
+                  id="set-dept-select"
+                  autoFocus
+                  value={deptAddingNew ? '__new__' : newDeptValue}
+                  onChange={e => {
+                    if (e.target.value === '__new__') {
+                      setDeptAddingNew(true);
+                      setNewDeptValue('');
+                    } else {
+                      setDeptAddingNew(false);
+                      setNewDeptValue(e.target.value);
+                    }
+                  }}
+                  className={cx(B.select, 'w-full text-[14px]')}
+                >
+                  <option value="">No restriction (all departments)</option>
+                  {allDepartments.map(d => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                  <option value="__new__">+ Add a new department…</option>
+                </select>
+                {deptAddingNew && (
+                  <input
+                    autoFocus
+                    type="text"
+                    value={newDeptValue}
+                    onChange={e => setNewDeptValue(e.target.value)}
+                    placeholder="New department name"
+                    aria-label="New department name"
+                    className={cx(B.input, 'w-full')}
+                  />
+                )}
+              </div>
+              <p className="m-0 text-[13px] text-[#8F8F8F]">
+                {newDeptValue
+                  ? `This user will only see data for "${newDeptValue}".`
+                  : 'This user will see data for all departments.'}
+              </p>
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleSetDepartment(settingDeptFor)}
+                  className={B.primary}
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSettingDeptFor(null); setNewDeptValue(''); setDeptAddingNew(false); }}
+                  className={B.secondary}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
+    </>
+  );
+}

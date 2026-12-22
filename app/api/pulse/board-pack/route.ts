@@ -13,6 +13,7 @@ import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { logAccess } from '@/lib/audit/log';
 import { errorResponse } from '@/lib/api/errors';
 import { keptFigures } from '@/lib/kept-figures';
+import { mapLimit } from '@/lib/util/map-limit';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { coachingScope } from '@/lib/pulse/coaching-scope';
 import { listDoneActions } from '@/lib/pulse/coaching-store';
@@ -77,19 +78,18 @@ export async function GET(request: NextRequest) {
       const all = f.teams.map(t => t.department).sort((a, b) => a.localeCompare(b));
       const scope = coachingScope(session, all, null);
       if ('error' in scope) return { error: scope.error };
-      const out: TeamPack[] = [];
-      for (const department of scope.teams) {
+      // A few teams at a time: every team at once would take all the hub's database connections.
+      return mapLimit(scope.teams, 3, async (department): Promise<TeamPack> => {
         const done = await listDoneActions(surface, department);
         const plan = surface === 'cowork'
           ? buildCoworkCoachingPlan(department, cowork, done, nowS)
           : buildCoachingPlan(department, code, done, nowS);
-        out.push({
+        return {
           department,
           targets: await targetRowsFor(surface, f, department, vendor),
           tried: plan ? tried([...plan.actions, ...plan.pastActions] as PlanAction[]) : [],
-        });
-      }
-      return out;
+        };
+      });
     };
     const [coworkTeams, codeTeams] = [await pack('cowork'), await pack('code')];
     if ('error' in coworkTeams && 'error' in codeTeams) {
@@ -97,7 +97,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: coworkTeams.error }, { status: 403 });
     }
     await log('success');
-    const [coworkHead, codeHead] = [await headline('cowork'), await headline('code')];
+    const [coworkHead, codeHead] = await Promise.all([headline('cowork'), headline('code')]);
     return NextResponse.json({
       cowork: 'error' in coworkTeams ? [] : coworkTeams,
       code: 'error' in codeTeams ? [] : codeTeams,

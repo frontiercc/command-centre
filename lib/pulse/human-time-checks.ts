@@ -16,6 +16,7 @@
 // shown. Each item names its product.
 import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { humanTimeOn } from '@/lib/pulse/human-time-flags';
 import { classifyChatgptOn } from '@/lib/pulse/work-surfaces';
@@ -51,15 +52,16 @@ export async function drawChecks(surface: Surface, period: string, nowS = Math.f
   const order = sql`md5(session_id || ${period})`;
   // Codex sessions ('codex:' ids) only while ChatGPT and Codex are shown, as the Work draw's ChatGPT.
   const codexClause = surface === 'code' && !(await openaiShown()) ? sql`AND s.session_id NOT LIKE 'codex:%'` : sql``;
-  const picked = surface === 'code'
-    ? await client.execute(sql`
+  type Picked = { session_id: string; likely: number | string };
+  const rows = surface === 'code'
+    ? await rawAll<Picked>(client, sql`
         SELECT s.session_id, k.human_minutes_likely AS likely
         FROM code_session_stats s JOIN code_session_classifications k ON k.session_id = s.session_id
         WHERE k.human_minutes_likely IS NOT NULL AND s.active_secs > 0 AND s.first_at >= ${since}
           ${codexClause}
         ORDER BY md5(s.session_id || ${period}) LIMIT ${CHECKS_PER_MONTH}`)
     : (await drawChatgpt())
-      ? await client.execute(sql`
+      ? await rawAll<Picked>(client, sql`
           SELECT session_id, likely FROM (
             SELECT session_id, human_minutes_likely AS likely FROM cowork_session_stats
             WHERE human_minutes_likely IS NOT NULL AND active_secs > 0 AND first_event_at >= ${since}
@@ -69,11 +71,10 @@ export async function drawChecks(surface: Surface, period: string, nowS = Math.f
               AND session_id LIKE 'chatgpt:%'
           ) w
           ORDER BY ${order} LIMIT ${CHECKS_PER_MONTH}`)
-      : await client.execute(sql`
+      : await rawAll<Picked>(client, sql`
           SELECT session_id, human_minutes_likely AS likely FROM cowork_session_stats
           WHERE human_minutes_likely IS NOT NULL AND active_secs > 0 AND first_event_at >= ${since}
           ORDER BY ${order} LIMIT ${CHECKS_PER_MONTH}`);
-  const rows = (picked as unknown as { rows: Array<{ session_id: string; likely: number | string }> }).rows;
   const t = schema.humanTimeChecks;
   for (const r of rows) {
     await client.insert(t).values({

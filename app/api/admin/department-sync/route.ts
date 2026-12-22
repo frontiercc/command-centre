@@ -6,7 +6,7 @@
 // access-logged. The switch and the name map are ordinary settings saved
 // through /api/config.
 import { NextRequest, NextResponse } from 'next/server';
-import { eq, inArray, or } from 'drizzle-orm';
+import { eq, inArray, or, sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 import { logAccess } from '@/lib/audit/log';
 import { getTypedClient } from '@/lib/db/client';
@@ -150,8 +150,9 @@ export async function POST(request: NextRequest) {
       } else {
         const rows = await db.select({ linked: schema.adminUsers.linked_cowork_user_id, email: schema.adminUsers.email }).from(schema.adminUsers).where(eq(schema.adminUsers.id, id));
         if (rows.length === 0) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+        const sameEmail = sql`lower(${schema.users.email}) = lower(${String(rows[0].email)})`;
         const users = await db.select({ id: schema.users.id }).from(schema.users)
-          .where(rows[0].linked ? or(eq(schema.users.id, rows[0].linked), eq(schema.users.email, String(rows[0].email))) : eq(schema.users.email, String(rows[0].email)));
+          .where(rows[0].linked ? or(eq(schema.users.id, rows[0].linked), sameEmail) : sameEmail);
         await returnToDirectory({ adminUserId: id, userIds: users.map(u => u.id) });
       }
       await logAccess({ ...g.actor, detail: `return:${kind}` });

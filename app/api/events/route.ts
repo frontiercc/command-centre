@@ -4,7 +4,7 @@
 // Async Drizzle on Postgres. The three
 // audit-projection helpers below are dynamic multi-JOIN, multi-filter reads
 // (one with a derived-table subquery) — kept as raw `sql` templates through
-// the local rawAll() facade (mirrors lib/db/queries.ts's getDepartmentBreakdown
+// rawAll() (mirrors lib/db/queries.ts's getDepartmentBreakdown
 // precedent for "aliased LEFT JOIN derived tables, clearer as raw SQL").
 // Every `${value}` interpolation is a bound parameter (drizzle-orm's
 // sql tag), never string concatenation. The free-text search uses
@@ -18,6 +18,7 @@ import { getComplianceEvents, getComplianceEventById } from '@/lib/db/queries';
 import { getTypedClient } from '@/lib/db/client';
 import { getAdminSession, canAccessAuditLog } from '@/lib/auth/admin-auth';
 import { lacksDepartment, noDepartmentResponse } from '@/lib/auth/content-access';
+import { rawAll } from '@/lib/db/raw';
 import { logAccess } from '@/lib/audit/log';
 import { getCodeModelRates, priceModelsJson, priceTokens } from '@/lib/pulse/code/rates';
 import { isOpenAiSource, type OpenAiSource } from '@/lib/openai/sources';
@@ -25,16 +26,6 @@ import { isProductId, type ProductId } from '@/lib/dashboard/vendor';
 import { productClause, vendorClause } from '@/lib/dashboard/product-sql';
 import { chatgptSessionShares } from '@/lib/finance/spend-review-openai';
 import { PRODUCT_ORDER, productsIn } from '@/lib/pulse/cowork/products';
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
 
 /** Case-insensitive LIKE: ILIKE, since Postgres LIKE is case-sensitive. */
 function likeKeyword(): SQL {
@@ -163,7 +154,7 @@ async function getCoworkEventsForAudit(filters: {
       pii_verdict_reason: string | null;
       prompt_id: string | null;
       git_branch: string | null; cwd: string | null; total_commits: number | string | null; total_errors: number | string | null;
-      code_input_tokens: number | string | null; code_output_tokens: number | string | null;
+      cached_tokens: number | string | null; code_input_tokens: number | string | null; code_output_tokens: number | string | null;
       code_tool_use_count: number | null; code_models_json: string | null; code_active_secs: number | null;
     }>(client, sql`
        SELECT cm.id, cm.session_id, cm.user_id, cm.message_type, cm.role, cm.content_preview, cm.content_full, cm.flagged, cm.flag_reason, cm.pii_verdict_reason, cm.occurred_at, cm.ingested_at, cm.surface, cm.source, cm.prompt_id, cm.product,
@@ -171,6 +162,7 @@ async function getCoworkEventsForAudit(filters: {
               css.total_cost_usd, css.total_input_tokens, css.total_output_tokens, css.tool_call_count, css.unique_tools, css.models_used, css.duration_secs,
               cs.files_uploaded,
               cam.git_branch, cam.cwd, cam.total_commits, cam.total_errors,
+              COALESCE(cds.cache_creation_tokens + cds.cache_read_tokens, css.total_cache_creation_tokens + css.total_cache_read_tokens) AS cached_tokens,
               cds.input_tokens AS code_input_tokens, cds.output_tokens AS code_output_tokens,
               cds.tool_use_count AS code_tool_use_count, cds.models_json AS code_models_json, cds.active_secs AS code_active_secs
        FROM (
@@ -208,7 +200,7 @@ async function getCoworkEventsForAudit(filters: {
     // same rates table), actions from codex_actions. Their code_session_stats
     // row carries none of these, so reading it would show $0.
     const codexIds = [...new Set(rows.map(r => r.session_id).filter((id): id is string => !!id && id.startsWith('codex:')))];
-    const codexStats = new Map<string, { cost: number | null; input: number; output: number; models: string[]; actions: number }>();
+    const codexStats = new Map<string, { cost: number | null; input: number; cached: number; output: number; models: string[]; actions: number }>();
     if (codexIds.length > 0) {
       const idList = sql.join(codexIds.map(id => sql`${id}`), sql`, `);
       const turns = await rawAll<{ session_id: string; model: string | null; inp: number | string; cached: number | string; outp: number | string }>(client, sql`
@@ -219,8 +211,9 @@ async function getCoworkEventsForAudit(filters: {
         SELECT session_id, COUNT(*) AS n FROM codex_actions WHERE session_id IN (${idList}) GROUP BY session_id
       `);
       for (const t of turns) {
-        const e = codexStats.get(t.session_id) ?? { cost: null, input: 0, output: 0, models: [], actions: 0 };
-        e.input += Number(t.inp) + Number(t.cached);
+        const e = codexStats.get(t.session_id) ?? { cost: null, input: 0, cached: 0, output: 0, models: [], actions: 0 };
+        e.input += Number(t.inp);
+        e.cached += Number(t.cached);
         e.output += Number(t.outp);
         if (t.model) {
           e.models.push(t.model);
@@ -230,7 +223,7 @@ async function getCoworkEventsForAudit(filters: {
         codexStats.set(t.session_id, e);
       }
       for (const a of actions) {
-        const e = codexStats.get(a.session_id) ?? { cost: null, input: 0, output: 0, models: [], actions: 0 };
+        const e = codexStats.get(a.session_id) ?? { cost: null, input: 0, cached: 0, output: 0, models: [], actions: 0 };
         e.actions = Number(a.n);
         codexStats.set(a.session_id, e);
       }
@@ -241,7 +234,7 @@ async function getCoworkEventsForAudit(filters: {
     // estimate: OpenAI reports cost per hour), active time from
     // chatgpt_session_time. Same sharing as FinOps and Spend Review.
     const chatgptIds = [...new Set(rows.map(r => r.session_id).filter((id): id is string => !!id && id.startsWith('chatgpt:')))];
-    const chatgptStats = new Map<string, { cost: number | null; input: number; output: number; models: string[]; activeSecs: number | null }>();
+    const chatgptStats = new Map<string, { cost: number | null; input: number; cached: number; output: number; models: string[]; activeSecs: number | null }>();
     if (chatgptIds.length > 0) {
       const idList = sql.join(chatgptIds.map(id => sql`${id}`), sql`, `);
       const span = await rawAll<{ lo: number | string | null; hi: number | string | null }>(client, sql`
@@ -252,9 +245,10 @@ async function getCoworkEventsForAudit(filters: {
       if (Number.isFinite(lo) && Number.isFinite(hi)) {
         const shared = await chatgptSessionShares(client, codeRates, Math.floor(lo / 3600) * 3600, Math.floor(hi / 3600) * 3600 + 3600, { sessionIds: chatgptIds });
         for (const [sid, e] of shared.bySession) {
-          const s = { cost: null as number | null, input: 0, output: 0, models: [] as string[], activeSecs: null as number | null };
+          const s = { cost: null as number | null, input: 0, cached: 0, output: 0, models: [] as string[], activeSecs: null as number | null };
           for (const p of e.parts) {
-            s.input += p.usage.inputTokens + p.usage.cacheReadTokens;
+            s.input += p.usage.inputTokens;
+            s.cached += p.usage.cacheReadTokens;
             s.output += p.usage.outputTokens;
             if (p.model && !s.models.includes(p.model)) s.models.push(p.model);
             if (p.usd !== null) s.cost = (s.cost ?? 0) + p.usd;
@@ -266,7 +260,7 @@ async function getCoworkEventsForAudit(filters: {
         SELECT session_id, active_secs FROM chatgpt_session_time WHERE session_id IN (${idList})
       `);
       for (const t of times) {
-        const s = chatgptStats.get(t.session_id) ?? { cost: null, input: 0, output: 0, models: [], activeSecs: null };
+        const s = chatgptStats.get(t.session_id) ?? { cost: null, input: 0, cached: 0, output: 0, models: [], activeSecs: null };
         s.activeSecs = Number(t.active_secs);
         chatgptStats.set(t.session_id, s);
       }
@@ -297,6 +291,7 @@ async function getCoworkEventsForAudit(filters: {
           return JSON.stringify({
             cost_usd: g.cost,
             input_tokens: g.input,
+            cached_tokens: g.cached,
             output_tokens: g.output,
             tool_call_count: null,
             unique_tools: null,
@@ -310,6 +305,7 @@ async function getCoworkEventsForAudit(filters: {
           return JSON.stringify({
             cost_usd: codex.cost,
             input_tokens: codex.input,
+            cached_tokens: codex.cached,
             output_tokens: codex.output,
             tool_call_count: codex.actions,
             unique_tools: null,
@@ -338,6 +334,7 @@ async function getCoworkEventsForAudit(filters: {
         return JSON.stringify({
           cost_usd: costUsd,
           input_tokens: inputTokens,
+          cached_tokens: Number(r.cached_tokens ?? 0),
           output_tokens: outputTokens,
           tool_call_count: toolCallCount,
           // Code doesn't capture individual tool names (only a count) — never

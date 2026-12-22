@@ -12,6 +12,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { getAdminSession, canAccessCodePulse, canAccessCoworkPulse, canAccessOrgOverview, isDeptScoped } from '@/lib/auth/admin-auth';
 import { logPromptRead, promptTextVisibleFor } from '@/lib/auth/content-access';
+import { ownUserId } from '@/lib/auth/own-user';
 import { getConfigValue } from '@/lib/config';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
@@ -52,13 +53,7 @@ export async function GET(request: NextRequest) {
     const client = await getTypedClient();
     const au = schema.adminUsers;
     const u = schema.users;
-    const resolveMine = async (): Promise<string | null> => {
-      const linked = await client.select({ id: au.linked_cowork_user_id }).from(au).where(eq(au.email, session.email!)).limit(1);
-      if (linked[0]?.id) return linked[0].id;
-      const byEmail = await client.select({ id: u.id }).from(u).where(eq(u.email, session.email!)).limit(1);
-      return byEmail[0]?.id ?? null;
-    };
-    const mine = await resolveMine();
+    const mine = await ownUserId(session);
     let userId = mine;
     const asked = params.get('userId');
     if (asked && asked !== mine) {

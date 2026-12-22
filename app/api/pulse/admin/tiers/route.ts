@@ -7,11 +7,12 @@
 // classifications are kept.
 import { validateTaxonomy } from '@/lib/pulse/taxonomy-validate';
 import { NextRequest, NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api/errors';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { setConfigValue } from '@/lib/config';
-import { getTierConfig, buildClassifierSystemMessage, DEFAULT_TIER_CONFIG, type TierConfig } from '@/lib/pulse/tier-config';
+import { readTierConfig, buildClassifierSystemMessage, DEFAULT_TIER_CONFIG, type TierConfig } from '@/lib/pulse/tier-config';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +22,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const config = await getTierConfig();
+  let config: TierConfig;
+  try {
+    config = await readTierConfig();
+  } catch (err) {
+    return errorResponse('pulse/admin/tiers', err);
+  }
   const promptPreview = buildClassifierSystemMessage(config);
 
   return NextResponse.json({ config, promptPreview, defaults: DEFAULT_TIER_CONFIG });

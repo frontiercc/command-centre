@@ -21,8 +21,8 @@
 //     that full call-site audit first.
 //   • email uniqueness: only `admin_users.email` is `citext` (case-INSENSITIVE
 //     equality + unique constraint). `users.email` is deliberately plain
-//     `text` UNIQUE (case-SENSITIVE); making it citext would change how
-//     existing matches behave (the OTel receiver matches users.email exactly).
+//     `text` UNIQUE (case-SENSITIVE), so two spellings of one address can both
+//     be stored; look a person up with userIdByEmail (lib/db/user-by-email.ts).
 
 import {
   pgTable, text, integer, bigint, doublePrecision, numeric, jsonb,
@@ -618,6 +618,8 @@ export const complianceSessions = pgTable('compliance_sessions', {
     synced_at: bigint({ mode: 'number' }).notNull(),
     otel_seen: integer().notNull().default(0),
     prompts: integer().notNull().default(0),
+    /** Prompts older than this were too old to read at the last read (epoch seconds; migration 0072). NULL: read before it was kept. */
+    read_from: bigint({ mode: 'number' }),
 }, (t) => [
     index('idx_compliance_sessions_updated').on(t.updated_at),
 ]);

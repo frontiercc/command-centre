@@ -9,7 +9,8 @@
 // per key at a time; a forced refresh waits for its own build.
 //
 // Per instance, by design: a hub behind several instances keeps one cache
-// each, which costs a duplicate build, never a wrong answer.
+// each, which costs a duplicate build. Clearing reaches its own instance only:
+// another can serve what it kept once more, then rebuilds.
 
 export const FRESH_MS = 5 * 60 * 1000;
 export const PAST_MONTH_FRESH_MS = 60 * 60 * 1000;
@@ -18,10 +19,14 @@ const MAX_ENTRIES = 500;
 
 interface Entry<T> { value: T; computedAt: number; }
 
-const entries = new Map<string, Entry<unknown>>();
-const inFlight = new Map<string, Promise<Entry<unknown>>>();
+// One store per process, on globalThis: Next.js loads this file once for the route handlers and again
+// for the scheduler, and an index the scheduler built must be the one the page finds.
+interface Store { entries: Map<string, Entry<unknown>>; inFlight: Map<string, Promise<Entry<unknown>>> }
+const holder = globalThis as unknown as { __spendReviewCache?: Store };
+holder.__spendReviewCache ??= { entries: new Map(), inFlight: new Map() };
+const { entries, inFlight } = holder.__spendReviewCache;
 
-/** Test hook. */
+/** Drops every kept result (a person was erased, or a test starts). A build already running is not kept. */
 export function clearSpendReviewCache(): void {
   entries.clear();
   inFlight.clear();
@@ -30,15 +35,16 @@ export function clearSpendReviewCache(): void {
 function build<T>(key: string, fn: () => Promise<T>, now: () => number): Promise<Entry<T>> {
   const running = inFlight.get(key) as Promise<Entry<T>> | undefined;
   if (running) return running;
-  const p = fn()
+  const p: Promise<Entry<T>> = fn()
     .then(value => {
       const entry: Entry<T> = { value, computedAt: now() };
+      if (inFlight.get(key) !== p) return entry; // cleared while it was building
       entries.delete(key); // re-insert so Map order is least-recently-built first
       entries.set(key, entry);
       while (entries.size > MAX_ENTRIES) entries.delete(entries.keys().next().value as string);
       return entry;
     })
-    .finally(() => inFlight.delete(key));
+    .finally(() => { if (inFlight.get(key) === p) inFlight.delete(key); });
   inFlight.set(key, p as Promise<Entry<unknown>>);
   return p;
 }

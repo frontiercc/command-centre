@@ -14,6 +14,7 @@ import { and, asc, eq, isNotNull, ne } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { userIdByEmail } from '@/lib/db/user-by-email';
 import { suggestBaselineProcessCountForDept } from '@/lib/pulse/metrics/psr';
 
 export const dynamic = 'force-dynamic';
@@ -131,13 +132,9 @@ export async function POST(request: NextRequest) {
   // set_by pointing at a users.id that was never created and the second
   // insert below failing its FK. Prefer the existing row for that email.
   if (session.email) {
-    const existingByEmail = await client
-      .select({ id: schema.users.id })
-      .from(schema.users)
-      .where(eq(schema.users.email, session.email))
-      .limit(1);
-    if (existingByEmail[0]) {
-      setBy = existingByEmail[0].id;
+    const existingByEmail = await userIdByEmail(client, session.email);
+    if (existingByEmail) {
+      setBy = existingByEmail;
     } else {
       await client
         .insert(schema.users)

@@ -13,16 +13,9 @@ import { Panel } from '@/components/precision/ui';
 import { PRODUCT_COLOR } from '@/lib/ui/chart-colours';
 import { usdWhole } from '@/lib/finance/spend-review-format';
 import { BASIS_TEXT, type SurfaceSpend, type SurfaceSummary } from '@/components/finance/SurfaceTiles';
+import { splitTokens, tokensText } from '@/lib/ui/tokens';
 
 const fmtUsd = usdWhole;
-
-const fmtTokensCompact = (n: number) =>
-  n >= 1e9 ? `${(n / 1e9).toFixed(1)}B`
-  : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
-  : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K`
-  : String(n);
-
-const tokensTotal = (t: SurfaceSpend['tokens']) => t.input + t.output + t.cacheWrite + t.cacheRead;
 
 interface Item {
   key: string;
@@ -89,12 +82,12 @@ export default function WhereItGoes({ surfaces, openaiOnly = false, right, child
             {measured.map(i => {
               const usd = i.spend.usd ?? 0;
               const share = sharePct(usd, totalUsd);
-              const tokens = tokensTotal(i.spend.tokens);
+              const { tokens, cached } = splitTokens(i.spend.tokens);
               return (
                 <span
                   key={i.key}
                   className="inline-flex items-center gap-1.5"
-                  title={`${i.label}: ${tokens > 0 ? `${fmtTokensCompact(tokens)} tokens` : 'no tokens'}, ${BASIS_TEXT[i.spend.basis]}`}
+                  title={`${i.label}: ${tokens + cached > 0 ? tokensText(tokens, cached) : 'no tokens'}, ${BASIS_TEXT[i.spend.basis]}`}
                 >
                   <span className="w-2.5 h-2.5 rounded-[2px] shrink-0" style={{ background: i.colour }} aria-hidden="true" />
                   {i.label} <span className="text-[#0A0A0A] font-medium">{fmtUsd(usd)}</span>

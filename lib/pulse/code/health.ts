@@ -22,6 +22,7 @@
  */
 import { and, isNotNull, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawGet } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
 import { getCodeModelRates, isEstimatedPricing } from '@/lib/pulse/code/rates';
@@ -30,7 +31,7 @@ import { getConnectedProducts, openAiConnected } from '@/lib/sources/connected';
 const THIRTY_DAYS_S = 30 * 24 * 60 * 60;
 
 export interface CodeHealth {
-  unpricedModels: Array<{ model: string; sessions: number; totalTokens: number }>;
+  unpricedModels: Array<{ model: string; sessions: number; totalTokens: number; cachedTokens: number }>;
   estimatedModels: Array<{ model: string; sessions: number }>;
   unattributedOtel: { rows: number; distinctEmails: number };
   orphanSessions: number;
@@ -74,7 +75,7 @@ export async function getCodePulseHealth(): Promise<CodeHealth> {
     .where(gte(css.last_at, since));
 
   let malformedModelsJson = 0;
-  const perModel = new Map<string, { sessions: Set<string>; totalTokens: number }>();
+  const perModel = new Map<string, { sessions: Set<string>; totalTokens: number; cachedTokens: number }>();
 
   for (const row of statsRows) {
     if (!row.models_json) continue;
@@ -88,12 +89,12 @@ export async function getCodePulseHealth(): Promise<CodeHealth> {
     for (const [model, usage] of Object.entries(parsed)) {
       let entry = perModel.get(model);
       if (!entry) {
-        entry = { sessions: new Set(), totalTokens: 0 };
+        entry = { sessions: new Set(), totalTokens: 0, cachedTokens: 0 };
         perModel.set(model, entry);
       }
       entry.sessions.add(row.session_id);
-      entry.totalTokens += (usage.input ?? 0) + (usage.output ?? 0)
-        + (usage.cache_creation ?? 0) + (usage.cache_read ?? 0);
+      entry.totalTokens += (usage.input ?? 0) + (usage.output ?? 0);
+      entry.cachedTokens += (usage.cache_creation ?? 0) + (usage.cache_read ?? 0);
     }
   }
 
@@ -103,15 +104,17 @@ export async function getCodePulseHealth(): Promise<CodeHealth> {
     .select({
       model: ct.model,
       session_id: ct.session_id,
-      tokens: sql<number | string>`SUM(${ct.uncached_input_tokens} + ${ct.cached_input_tokens} + ${ct.output_tokens})`,
+      tokens: sql<number | string>`SUM(${ct.uncached_input_tokens} + ${ct.output_tokens})`,
+      cached: sql<number | string>`SUM(${ct.cached_input_tokens})`,
     })
     .from(ct)
     .where(and(gte(ct.started_at, since), isNotNull(ct.model)))
     .groupBy(ct.model, ct.session_id);
   for (const r of codexRows) {
-    const entry = perModel.get(r.model as string) ?? { sessions: new Set<string>(), totalTokens: 0 };
+    const entry = perModel.get(r.model as string) ?? { sessions: new Set<string>(), totalTokens: 0, cachedTokens: 0 };
     entry.sessions.add(r.session_id);
     entry.totalTokens += Number(r.tokens ?? 0);
+    entry.cachedTokens += Number(r.cached ?? 0);
     perModel.set(r.model as string, entry);
   }
 
@@ -124,7 +127,7 @@ export async function getCodePulseHealth(): Promise<CodeHealth> {
     if (isEstimatedPricing(model, rates)) {
       estimatedModels.push({ model, sessions: entry.sessions.size });
     } else {
-      unpricedModels.push({ model, sessions: entry.sessions.size, totalTokens: entry.totalTokens });
+      unpricedModels.push({ model, sessions: entry.sessions.size, totalTokens: entry.totalTokens, cachedTokens: entry.cachedTokens });
     }
   }
 
@@ -175,13 +178,13 @@ export async function getCodePulseHealth(): Promise<CodeHealth> {
   // ─── Codex: latest record received, once OpenAI is connected ───────────────
   let codex: CodeHealth['codex'] = null;
   if (openAiConnected(await getConnectedProducts())) {
-    const lastCodexRows = await client.execute(sql`
+    const lastCodex = await rawGet<{ m: number | string | null }>(client, sql`
       SELECT GREATEST(
         (SELECT MAX(ingested_at) FROM codex_turns),
         (SELECT MAX(ingested_at) FROM codex_actions),
         (SELECT MAX(ingested_at) FROM cowork_messages WHERE source = 'codex')
       ) AS m`);
-    const m = (lastCodexRows as unknown as { rows: Array<{ m: number | string | null }> }).rows[0]?.m;
+    const m = lastCodex?.m;
     codex = { lastRecordAt: m != null ? Number(m) : null };
   }
 

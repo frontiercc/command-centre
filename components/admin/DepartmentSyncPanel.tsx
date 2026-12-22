@@ -57,7 +57,7 @@ function summary(s: Stats, label: string): string {
   return `${parts.join('; ')}.`;
 }
 
-/** reloadKey: bumped by the page when the single sign-on settings are saved, so the provider shown here is current. */
+/** reloadKey: bumped by SsoPanel when the single sign-on settings are saved, so the provider shown here is current. */
 export default function DepartmentSyncPanel({ reloadKey = 0 }: { reloadKey?: number }) {
   const { showToast } = useToast();
   const [status, setStatus] = useState<Status | null>(null);

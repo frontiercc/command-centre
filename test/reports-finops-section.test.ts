@@ -52,7 +52,7 @@ function eff(over: Partial<ModelEfficiencyReport> = {}): ModelEfficiencyReport {
     belowVolume: [],
     modelOrder: [],
     cacheEfficiency: { ratio: 0.65, cacheReadTokens: 650, inputSideTokens: 1000 },
-    spendByModel: [{ model: 'claude-opus-5', spendUsd: 60, tokens: 1000, tier: 'premium' }],
+    spendByModel: [{ model: 'claude-opus-5', spendUsd: 60, tokens: 1000, cachedTokens: 0, tier: 'premium' }],
     costByType: { inputUsd: 20, outputUsd: 30, cacheWriteUsd: 5, cacheReadUsd: 5, unclassifiedUsd: 0 },
     ...over,
   } as unknown as ModelEfficiencyReport;

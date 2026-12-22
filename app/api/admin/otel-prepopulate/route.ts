@@ -17,6 +17,7 @@ import { nanoid } from 'nanoid';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { userIdByEmail } from '@/lib/db/user-by-email';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,6 +48,8 @@ export async function POST(request: NextRequest) {
     if (!u.email) continue;
     const id = nanoid();
     const email = u.email.toLowerCase();
+    // Already here, possibly stored with capitals the unique constraint would let through twice.
+    if (await userIdByEmail(client, email)) { skipped++; continue; }
 
     const result = await client
       .insert(schema.users)

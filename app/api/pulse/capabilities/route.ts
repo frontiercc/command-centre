@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
@@ -18,7 +19,7 @@ import { getTierNames } from '@/lib/pulse/tier-config';
 
 export const dynamic = 'force-dynamic';
 
-// GET — list capability candidates (or dismissed) for admin or linked user
+// GET — list capability candidates (or dismissed) for an admin, or the person's own
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated) {
@@ -36,12 +37,7 @@ export async function GET(request: NextRequest) {
 
   let filterUserId: string | null = null;
   if (scopeUser || session.role !== 'admin') {
-    const linkedRows = await client
-      .select({ linked_cowork_user_id: schema.adminUsers.linked_cowork_user_id })
-      .from(schema.adminUsers)
-      .where(eq(schema.adminUsers.id, session.userId!))
-      .limit(1);
-    filterUserId = linkedRows[0]?.linked_cowork_user_id ?? null;
+    filterUserId = await ownUserId(session);
     if (!filterUserId) return NextResponse.json({ candidates: [], pendingCount: 0 });
   }
 
@@ -136,7 +132,6 @@ export async function PATCH(request: NextRequest) {
   const client = await getTypedClient();
   const pe = schema.pulseEvents;
   const u = schema.users;
-  const au = schema.adminUsers;
   const a = schema.alerts;
 
   const now = Math.floor(Date.now() / 1000);
@@ -154,13 +149,8 @@ export async function PATCH(request: NextRequest) {
 
   // Non-admin users can only action their own events
   if (session.role !== 'admin') {
-    const linkedRows = await client
-      .select({ linked_cowork_user_id: au.linked_cowork_user_id })
-      .from(au)
-      .where(eq(au.id, session.userId!))
-      .limit(1);
-    const linked = linkedRows[0];
-    if (!linked?.linked_cowork_user_id || linked.linked_cowork_user_id !== event.user_id) {
+    const own = await ownUserId(session);
+    if (!own || own !== event.user_id) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
   }

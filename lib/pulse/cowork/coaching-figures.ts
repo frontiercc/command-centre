@@ -21,6 +21,7 @@
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { getTierNames } from '@/lib/pulse/tier-config';
 import { MECHANISM_TASK_TYPES } from '@/lib/finance/model-efficiency';
 import { getConfigValue } from '@/lib/config';
@@ -314,12 +315,10 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
   const since = nowS - 30 * DAY;
   const priorSince = nowS - 60 * DAY;
   const client = await getTypedClient();
-  const run = async (q: SQL) =>
-    (await (client as unknown as { execute: (query: SQL) => Promise<{ rows: unknown[] }> }).execute(q)).rows;
   // The prompts Work Pulse judges, on every platform it covers, narrowed by the switch.
   const onWorkPulse = sql`${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(vendor, 'cm.'))}`;
 
-  const rows = (await run(sql`
+  const rows = await rawAll<Row>(client, sql`
     SELECT pc.user_id,
            COALESCE(NULLIF(au.display_name, ''), u.display_name, u.email) AS name,
            ${departmentSql()} AS department,
@@ -333,7 +332,7 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
     WHERE pc.classifier_status = 'classified'
       AND ${onWorkPulse}
       AND cm.occurred_at >= ${priorSince}
-  `)) as Row[];
+  `);
 
   // Sessions are read on their own, so a long session counts once rather than once per prompt.
   const sessionRows: SessionRow[] = (await readWorkSessions({ since, vendor })).map(s => ({
@@ -352,19 +351,19 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
   const sessionsByUser = await readSessionsPerPerson({ since, vendor });
 
   // When each person's very first judged prompt was, so the plan can spot new starters.
-  const firstRows = (await run(sql`
+  const firstRows = await rawAll<{ user_id: string; first_at: number | string }>(client, sql`
     SELECT pc.user_id, MIN(cm.occurred_at) AS first_at
     FROM pulse_classifications pc
     ${PC_MESSAGE}
     WHERE pc.classifier_status = 'classified' AND ${onWorkPulse}
     GROUP BY pc.user_id
-  `)) as Array<{ user_id: string; first_at: number | string }>;
+  `);
   const firstEver = new Map(firstRows.map(r => [r.user_id, n(r.first_at)]));
 
   // Which sessions used a skill at all, for the work worth codifying.
-  const skillRows = (await run(sql`
+  const skillRows = await rawAll<{ session_id: string }>(client, sql`
     SELECT DISTINCT session_id FROM cowork_skill_invocations WHERE occurred_at >= ${since} AND ${skillVendor(vendor)}
-  `)) as Array<{ session_id: string }>;
+  `);
   const sessionsWithSkill = new Set(skillRows.map(r => r.session_id));
 
   const tierNames = await getTierNames();

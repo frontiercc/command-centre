@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react';
 import { Panel, Notice, Muted, SubHead, B, cx } from '@/components/precision/ui';
+import { getJson } from '@/components/admin/load-settings';
 import { sortByLabel } from '@/lib/ui/alphabetical';
 
 interface Mapping { identity: string; user_id: string; display_name: string }
@@ -17,12 +18,12 @@ export default function GithubIdentityPanel({ onToast }: { onToast: (msg: string
   const [users, setUsers] = useState<UserOpt[]>([]);
   const [pick, setPick] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
 
   const load = () => {
-    fetch('/api/pulse/code/github/identity')
-      .then(r => r.json())
-      .then(d => { setMappings(d.mappings ?? []); setUnmatched(d.unmatched ?? []); setLoadFailed(false); })
+    getJson<{ mappings?: Mapping[]; unmatched?: Unmatched[] }>('/api/pulse/code/github/identity')
+      .then(d => { setMappings(d.mappings ?? []); setUnmatched(d.unmatched ?? []); setLoaded(true); setLoadFailed(false); })
       .catch(() => { setLoadFailed(true); });
   };
   useEffect(() => {
@@ -72,8 +73,12 @@ export default function GithubIdentityPanel({ onToast }: { onToast: (msg: string
 
       {loadFailed ? (
         <div className="px-4 pb-4">
-          <Notice tone="warn">Couldn&apos;t load mapping data. Refresh to retry.</Notice>
+          <Notice tone="error" action={<button type="button" onClick={load} className={B.secondary}>Try again</button>}>
+            Couldn&apos;t load mapping data.
+          </Notice>
         </div>
+      ) : !loaded ? (
+        <div className="px-4 pb-4"><Muted>Loading...</Muted></div>
       ) : (
         <>
           <div className="px-4 pt-3 border-t border-[#F2F2F2]">

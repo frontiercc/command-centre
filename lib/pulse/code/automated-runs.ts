@@ -14,6 +14,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawRun } from '@/lib/db/raw';
 
 /** The stored kind of work for an automated run. Not offered to the classifier. */
 export const AUTOMATED_WORK_TYPE = 'automated';
@@ -37,7 +38,7 @@ export async function markAutomatedRuns(client: Client, nowS: number, quietSecs:
   const since = nowS - AUTOMATED_LOOKBACK_SECS;
   const cutoff = nowS - quietSecs;
   const half = Math.floor(AUTOMATED_WINDOW_SECS / 2);
-  const result = await (client as unknown as { execute: (q: ReturnType<typeof sql>) => Promise<{ rowCount?: number | null }> }).execute(sql`
+  return rawRun(client, sql`
     WITH one_prompt AS (
       SELECT session_id, user_id, first_at, last_at,
              COUNT(*) OVER (
@@ -58,6 +59,5 @@ export async function markAutomatedRuns(client: Client, nowS: number, quietSecs:
       classified_at = EXCLUDED.classified_at, provisional = 0
     WHERE code_session_classifications.work_type <> ${AUTOMATED_WORK_TYPE}
   `);
-  return Number(result.rowCount ?? 0);
 }
 

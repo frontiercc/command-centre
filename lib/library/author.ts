@@ -11,7 +11,7 @@ import { eq } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import type { AdminSessionResult } from '@/lib/auth/admin-auth';
-import { ownUserId } from '@/lib/finance/spend-review-access';
+import { ownUserId } from '@/lib/auth/own-user';
 
 export async function callerPersonId(session: AdminSessionResult): Promise<string | null> {
   if (!session.authenticated) return null;

@@ -8,6 +8,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import type { Vendor } from '@/lib/dashboard/vendor';
 import { hasCodexData, pickCodeMetricsSource } from '@/lib/pulse/code/vendor-view';
 import { PERIOD_SHAPE, type PulsePeriod } from '@/lib/pulse/period-shape';
@@ -76,7 +77,7 @@ export async function buildCodePeriodWork(opts: {
   const { table, only } = await pickCodeMetricsSource(opts.vendor, await hasCodexData());
 
   const client = await getTypedClient();
-  const rows = (await (client as unknown as { execute: (q: ReturnType<typeof sql>) => Promise<{ rows: unknown[] }> }).execute(sql`
+  const rows = await rawAll<Row>(client, sql`
     SELECT period_start, session_count, commit_count, pr_count, active_time_user_s, active_time_cli_s, lines_added,
            spend_usd, autonomy_ratio, cache_hit_ratio, edit_accept_count, edit_reject_count, repo_count
     FROM ${table}
@@ -84,7 +85,7 @@ export async function buildCodePeriodWork(opts: {
       AND period_start >= ${priorStart} AND period_start <= ${lastWeek}
       ${only}
     ORDER BY period_start
-  `)).rows as Row[];
+  `);
 
   const inWindow = rows.filter(r => n(r.period_start) >= start);
   const before = rows.filter(r => n(r.period_start) < start);

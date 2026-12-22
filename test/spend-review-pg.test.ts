@@ -159,6 +159,11 @@ describe('spend review (postgres)', () => {
       const cb = await buildChargeback(PERIOD, NOW);
       const cbToby = [...cb.costCentres.flatMap(c => c.users), ...cb.unallocated.users].find(u => u.userId === 'u-toby')!;
       const index = await buildSpendReviewIndex(PERIOD, NOW);
+      // Colleagues read once and shared give the same answers as each review reading its own.
+      const { shareColleagues, buildSpendReview: reviewOf } = await import('@/lib/finance/spend-review');
+      const colleagues = shareColleagues();
+      expect(await buildSpendReviewIndex(PERIOD, NOW, colleagues)).toEqual(index);
+      for (const p of index.people) expect(await reviewOf(p.userId, PERIOD, NOW, colleagues), p.userId).toEqual(await reviewOf(p.userId, PERIOD, NOW));
       const row = index.people.find(p => p.userId === 'u-toby')!;
       expect(row.totalUsd).toBeCloseTo(cbToby.totalUsd, 6);
       expect(row.totalUsd).toBeCloseTo(review.totals.totalUsd, 6);

@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { Panel, Tag, Notice, Muted, B, cx } from '@/components/precision/ui';
 import { Field } from '@/components/admin/precision-admin';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { buildCodeClassifierSystemMessage, type CodeClassifierConfig } from '@/lib/pulse/code/classifier-prompt';
 
 type TierKey = 'tier1' | 'tier2' | 'tier3';
@@ -20,17 +21,28 @@ export default function CodeClassifierTab() {
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetch('/api/pulse/code/classifier')
-      .then(r => r.json())
+  const [retrying, setRetrying] = useState(false);
+
+  const load = () =>
+    getJson<{ config: CodeClassifierConfig; defaults?: CodeClassifierConfig }>('/api/pulse/code/classifier')
       .then(d => { setConfig(d.config); setOriginal(d.config); setDefaults(d.defaults ?? null); })
+      .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+
+  const retryLoad = () => {
+    setRetrying(true);
+    load().finally(() => setRetrying(false));
+  };
+
+  useEffect(() => { load(); }, []);
 
   const preview = config ? buildCodeClassifierSystemMessage(config) : '';
 
-  if (loading || !config) {
+  if (loading) {
     return <Panel><Muted>Loading classifier rubric…</Muted></Panel>;
+  }
+  if (!config) {
+    return <LoadFailed onRetry={retryLoad} retrying={retrying} />;
   }
 
   const patchTier = (k: TierKey, field: 'name' | 'description', v: string) =>

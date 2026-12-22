@@ -9,6 +9,7 @@ import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { and, desc, eq, gte, inArray, ne } from 'drizzle-orm';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import { getAdminSession, isDeptScoped, canAccessCodePulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getCodeDeptMembers } from '@/lib/pulse/code/dept';
@@ -196,14 +197,7 @@ export async function GET(
   // and a colleague's reads as hidden. The department's own total above is not about one person.
   let membersOut: Array<(typeof members)[number] & { spend_hidden?: boolean }> = members;
   if (!canAccessPulseAdmin(session.role)) {
-    const au = schema.adminUsers;
-    const linked = session.userId
-      ? await client.select({ id: au.linked_cowork_user_id }).from(au).where(eq(au.id, session.userId)).limit(1)
-      : [];
-    const byEmail = session.email
-      ? await client.select({ id: u.id }).from(u).where(eq(u.email, session.email)).limit(1)
-      : [];
-    const me = linked[0]?.id ?? byEmail[0]?.id ?? null;
+    const me = await ownUserId(session);
     membersOut = members.map(m => (m.user_id === me ? m : { ...m, spend_usd: null, spend_hidden: true }));
   }
 

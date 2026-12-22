@@ -30,6 +30,7 @@ import { createAnthropicClient, LONG_AI_CALL_TIMEOUT_MS } from '@/lib/anthropic/
 import { extractText } from '@/lib/anthropic/constants';
 import { getAllConfig, getConfigValue, setConfigValue } from '@/lib/config';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { queueAiCall } from '@/lib/ingestion/scheduler';
 import { weekStart } from '@/lib/pulse/period';
@@ -198,7 +199,7 @@ async function loadReadySessions(nowS: number): Promise<ReadySession[]> {
   const client = await getTypedClient();
   const since = nowS - JUDGE_WINDOW_DAYS * 86400;
   const idleBefore = nowS - JUDGE_IDLE_SECS;
-  const res = await client.execute(sql`
+  const rows = await rawAll<Record<string, unknown>>(client, sql`
     WITH s AS (
       SELECT 'cowork' AS surface, session_id, user_id, first_event_at AS first_at, last_event_at AS last_at
         FROM cowork_session_stats
@@ -223,7 +224,6 @@ async function loadReadySessions(nowS: number): Promise<ReadySession[]> {
       LEFT JOIN admin_users au ON au.linked_cowork_user_id = s.user_id
       LEFT JOIN use_case_session_judgements j ON j.session_id = s.session_id
      ORDER BY s.last_at DESC`);
-  const rows = (res as unknown as { rows: Array<Record<string, unknown>> }).rows;
   return rows.map(r => ({
     surface: r.surface === 'code' ? 'code' : 'cowork',
     session_id: String(r.session_id),

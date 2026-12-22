@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.3 (2026-12-22)
+
+- Much faster with many people, especially the Users list and Spend Review.
+- Cached tokens are shown separately.
+- Settings that fail to load can no longer be saved over.
+- Fixes to matching Claude sessions and email addresses.
+- Migration 0072.
+
 ## 1.8.2 (2026-12-22)
 
 - The Audit Log shows the right token count for a session.

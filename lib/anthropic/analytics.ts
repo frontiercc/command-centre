@@ -25,6 +25,7 @@
 // through Bedrock will not appear in these snapshots.
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { userIdByEmail } from '@/lib/db/user-by-email';
 import { withTx } from '@/lib/db/with-tx';
 import { sql, eq } from 'drizzle-orm';
 import { getConfigValue, setConfigValue } from '@/lib/config';
@@ -143,12 +144,8 @@ async function upsertUser(
   // email gets updated in place (by its own id), never fought over with a
   // second row under a different id.
   if (email) {
-    const existing = await tx
-      .select({ id: schema.users.id })
-      .from(schema.users)
-      .where(eq(schema.users.email, email));
-    const other = existing.find(r => r.id !== userId);
-    if (other) {
+    const existing = await userIdByEmail(tx, email);
+    if (existing) {
       await tx
         .update(schema.users)
         .set({
@@ -156,11 +153,11 @@ async function upsertUser(
           department: sql`COALESCE(${departmentArg}, ${schema.users.department})`,
           last_seen_at: nowS,
         })
-        .where(eq(schema.users.id, other.id));
+        .where(eq(schema.users.id, existing));
       // The caller must attribute this activity to the row that actually
       // exists — never the id the Analytics API reported, which would
       // dangle analytics_snapshots.user_id's FK to a row we didn't create.
-      return other.id;
+      return existing;
     }
   }
 

@@ -5,7 +5,7 @@
 // standard pattern: getTypedClient() + schema.<table> for
 // plain selects (Number()-safe since Drizzle's own column codecs decode
 // integer/doublePrecision/bigint({mode:'number'}) correctly),
-// and a local rawAll()/rawGet() facade for the NOT-IN-subquery / GROUP BY
+// and rawAll()/rawGet() for the NOT-IN-subquery / GROUP BY
 // analytic reads (mirrors lib/pulse/classifier.ts + lib/db/queries.ts). Every
 // raw-SQL COUNT/SUM aggregate is Number()-coerced (bigint/numeric
 // come back as STRINGS on Postgres).
@@ -14,8 +14,10 @@ import { getTierNames } from '@/lib/pulse/tier-config';
 import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { and, desc, eq, lte, sql } from 'drizzle-orm';
 import { getAdminSession, isDeptScoped, canAccessCoworkPulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
-import { buildFrontierView, resolveViewerUserId } from '@/lib/pulse/frontier-view';
+import { buildFrontierView } from '@/lib/pulse/frontier-view';
 import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
+import { ownUserId } from '@/lib/auth/own-user';
+import { rawGet } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getCoworkFrictionIndex } from '@/lib/pulse/aggregator';
@@ -25,7 +27,7 @@ import { getPublishedAgreement } from '@/lib/pulse/audit/cycle';
 import { readHumanTime } from '@/lib/pulse/human-time-summary';
 import { getAllConfig } from '@/lib/config';
 import { canViewSpendReview } from '@/lib/finance/spend-review-access';
-import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
+import { isWorkPulseSurface, classifiableSource, classifyChatgptOn, awaitsGrade } from '@/lib/pulse/work-surfaces';
 import { buildMyPeriod, type MyPeriod, type PulsePeriod } from '@/lib/pulse/my-period';
 import { humanTimeOn } from '@/lib/pulse/human-time-flags';
 import { monthSpend } from '@/lib/finance/month-spend';
@@ -40,20 +42,6 @@ import { errorResponse } from '@/lib/api/errors';
 
 export const dynamic = 'force-dynamic';
 
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
-async function rawGet<T>(client: unknown, query: unknown): Promise<T | undefined> {
-  const rows = await rawAll<T>(client, query);
-  return rows[0];
-}
-
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated) {
@@ -65,25 +53,8 @@ export async function GET(request: NextRequest) {
 
   const client = await getTypedClient();
 
-  // Resolve the cowork user_id by matching admin_users.email → users.email
-  // Admins can also pass ?userId= to view another user's data
+  // The person's own record (lib/auth/own-user.ts). Admins can also pass ?userId= to view another user's data
   let userId: string | null = null;
-
-  // Resolve "my" cowork user ID: check linked_cowork_user_id first, fall back to email match
-  async function resolveMyUserId(): Promise<string | null> {
-    const linkedRows = await client
-      .select({ linked_cowork_user_id: schema.adminUsers.linked_cowork_user_id })
-      .from(schema.adminUsers)
-      .where(eq(schema.adminUsers.email, session.email!))
-      .limit(1);
-    if (linkedRows[0]?.linked_cowork_user_id) return linkedRows[0].linked_cowork_user_id;
-    const byEmailRows = await client
-      .select({ id: schema.users.id })
-      .from(schema.users)
-      .where(eq(schema.users.email, session.email!))
-      .limit(1);
-    return byEmailRows[0]?.id ?? null;
-  }
 
   const queryUserId = request.nextUrl.searchParams.get('userId');
   if (queryUserId) {
@@ -109,9 +80,9 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
     }
-    if (!userId) userId = await resolveMyUserId();
+    if (!userId) userId = await ownUserId(session);
   } else {
-    userId = await resolveMyUserId();
+    userId = await ownUserId(session);
   }
 
   if (!userId) {
@@ -131,7 +102,7 @@ export async function GET(request: NextRequest) {
     // ?fresh=1 after an action on the page. A result with a part that failed is not kept.
     const key = ['me', userId, sp.get('vendor') ?? '', sp.get('period') ?? '', session.role ?? '', session.email ?? ''].join('\u0000');
     const forUser = userId;
-    const { promptRead, ...body } = await keptFigures(key, () => buildMe(sp, session, forUser, resolveMyUserId), { keep: b => b.failed.length === 0, force: sp.get('fresh') === '1' });
+    const { promptRead, ...body } = await keptFigures(key, () => buildMe(sp, session, forUser), { keep: b => b.failed.length === 0, force: sp.get('fresh') === '1' });
     // Every visit that shows someone else's prompt text is recorded, whether kept or built.
     if (promptRead) await logPromptRead(request, session, 'pulse/me/capability-candidates');
     return NextResponse.json(body);
@@ -144,7 +115,6 @@ async function buildMe(
   searchParams: URLSearchParams,
   session: Awaited<ReturnType<typeof getAdminSession>>,
   userId: string,
-  resolveMyUserId: () => Promise<string | null>,
 ) {
   const client = await getTypedClient();
   const now = Math.floor(Date.now() / 1000);
@@ -264,18 +234,14 @@ async function buildMe(
     .limit(1) : [];
   const teamOrs = deptOrsRows[0]?.ors ?? teamOrsRows[0]?.ors ?? null;
 
-  // Unclassified messages for this user (pending classification). NOT-IN
-  // subquery kept as one raw statement.
+  // Unclassified messages for this user (pending classification).
   const pendingRow = await rawGet<{ cnt: number | string }>(client, sql`
     SELECT COUNT(*) as cnt FROM cowork_messages cm
     WHERE ${isWorkPulseSurface(sql`cm.surface`)} AND cm.user_id = ${userId}
       AND cm.message_type = 'cowork_user_message'
       AND ${sql.raw(vendorClause(vendor, 'cm.'))}
       AND ${classifiableSource(sql`cm.source`, await classifyChatgptOn())}
-      AND cm.id NOT IN (
-        SELECT cowork_message_id FROM pulse_classifications
-        WHERE classifier_status = 'classified' OR classifier_attempts >= 5
-      )
+      AND ${awaitsGrade(sql`cm.id`)}
   `);
   const pendingClassifications = Number(pendingRow?.cnt ?? 0);
 
@@ -327,7 +293,7 @@ async function buildMe(
   // The person sees their own; anyone else only under the Audit Log rule
   // (admin, or manager in the person's department). A same-department
   // colleague still sees the titles.
-  const isSelf = userId === (await resolveMyUserId());
+  const isSelf = userId === (await ownUserId(session));
   const otherSeesPrompt = !isSelf && pendingCandidates.length > 0
     && (await promptTextVisibleFor(session, [userId])).has(userId);
   // Recorded by the request on every visit, whether the figures were kept or built.
@@ -350,7 +316,7 @@ async function buildMe(
   try {
     frontier = await buildFrontierView({ userId }, now, {
       seeAllDetail: canAccessPulseAdmin(session.role),
-      ownUserId: await resolveViewerUserId(session.email),
+      ownUserId: await ownUserId(session),
     }, vendor);
   } catch (err) {
     console.error('[pulse/me] frontier view failed', err);
@@ -363,7 +329,7 @@ async function buildMe(
 
   // Person-level human time: admins and managers for anyone, everyone else for
   // themselves only (a same-department colleague's page does not carry it).
-  const seesPerson = canAccessPulseAdmin(session.role) || userId === (await resolveMyUserId());
+  const seesPerson = canAccessPulseAdmin(session.role) || userId === (await ownUserId(session));
   const humanTime = seesPerson ? await readHumanTime('cowork', [userId], vendor) : null;
   // Link to this person's Spend Review, for whoever may open it
   // (lib/finance/spend-review-access.ts); it lives under FinOps and is hidden with it.

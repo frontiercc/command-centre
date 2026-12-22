@@ -3,7 +3,7 @@
 
 // Work Pulse's organisation-wide figures (the org-summary route). Async Drizzle on Postgres. Follows the
 // standard pattern: getTypedClient() + schema.<table> for
-// plain selects, and a local rawAll() facade for GROUP BY / analytic reads
+// plain selects, and rawAll() for GROUP BY / analytic reads
 // (mirrors lib/pulse/aggregator.ts + lib/db/queries.ts). Every raw-SQL
 // COUNT/SUM/AVG aggregate is Number()-coerced (bigint/numeric come
 // back as STRINGS on Postgres). otel_events.tool_input is jsonb on Postgres —
@@ -25,21 +25,8 @@ import { messageVendor } from '@/lib/pulse/vendor-filter';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
 import { orgSummaryWindow } from '@/lib/pulse/org-window';
 import type { Vendor } from '@/lib/dashboard/vendor';
+import { rawAll, rawGet } from '@/lib/db/raw';
 
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
-async function rawGet<T>(client: unknown, query: unknown): Promise<T | undefined> {
-  const rows = await rawAll<T>(client, query);
-  return rows[0];
-}
 
 export async function buildOrgSummary(vendor: Vendor, quarterly: boolean) {
   const client = await getTypedClient();

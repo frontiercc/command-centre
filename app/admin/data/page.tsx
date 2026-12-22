@@ -7,6 +7,8 @@
 import { useEffect, useState } from 'react';
 import TopBar from '@/components/layout/TopBar';
 import { PageBody, Panel, Notice, B, cx } from '@/components/precision/ui';
+import type { AppConfig } from '@/lib/config';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { ToggleRow, Field, Modal } from '@/components/admin/precision-admin';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
@@ -14,6 +16,15 @@ import SecretRemoveButton from '@/components/admin/SecretRemoveButton';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { isOpenAiOnly, openAiConnected } from '@/lib/sources/connected-shared';
 import { PRODUCTS } from '@/lib/dashboard/vendor';
+
+interface ArchiveSettings {
+  archiveEnabled: boolean;
+  archiveProvider: string;
+  archiveBucket: string;
+  archiveRegion: string;
+  archiveAccessKeyId: string;
+  archiveSecretAccessKey: string;
+}
 
 export default function AdminDataPage() {
   // Export state
@@ -52,6 +63,10 @@ export default function AdminDataPage() {
   const [archiveSaving, setArchiveSaving] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  const [retentionLoaded, setRetentionLoaded] = useState(false);
+  const [archiveLoaded, setArchiveLoaded] = useState(false);
+  const [retentionRetrying, setRetentionRetrying] = useState(false);
+  const [archiveRetrying, setArchiveRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const { showToast } = useToast();
 
@@ -60,32 +75,47 @@ export default function AdminDataPage() {
   const [clearConfirm, setClearConfirm] = useState('');
   const [clearing, setClearing] = useState(false);
 
-  useEffect(() => {
-    Promise.all([
-      fetch('/api/config').then(r => r.json()),
-      fetch('/api/archive/config').then(r => r.json()),
-    ])
-      .then(([configData, archiveData]) => {
-        if (configData.retentionCoworkDays) setRetentionCoworkDays(String(configData.retentionCoworkDays));
-        if (configData.retentionCodeDays) setRetentionCodeDays(String(configData.retentionCodeDays));
-        if (configData.retentionOtelDays) setRetentionOtelDays(String(configData.retentionOtelDays));
-        if (configData.retentionComplianceDays) setRetentionComplianceDays(String(configData.retentionComplianceDays));
-        if (configData.retentionChatDays) setRetentionChatDays(String(configData.retentionChatDays));
-        if (configData.retentionErrorDays) setRetentionErrorDays(String(configData.retentionErrorDays));
-        if (configData.retentionAlertsDays) setRetentionAlertsDays(String(configData.retentionAlertsDays));
-        if (configData.retentionAnalyticsDays) setRetentionAnalyticsDays(String(configData.retentionAnalyticsDays));
-        if (configData.retentionMode) setRetentionMode(configData.retentionMode);
+  const loadRetention = () => getJson<Partial<AppConfig>>('/api/config')
+    .then(configData => {
+      if (configData.retentionCoworkDays) setRetentionCoworkDays(String(configData.retentionCoworkDays));
+      if (configData.retentionCodeDays) setRetentionCodeDays(String(configData.retentionCodeDays));
+      if (configData.retentionOtelDays) setRetentionOtelDays(String(configData.retentionOtelDays));
+      if (configData.retentionComplianceDays) setRetentionComplianceDays(String(configData.retentionComplianceDays));
+      if (configData.retentionChatDays) setRetentionChatDays(String(configData.retentionChatDays));
+      if (configData.retentionErrorDays) setRetentionErrorDays(String(configData.retentionErrorDays));
+      if (configData.retentionAlertsDays) setRetentionAlertsDays(String(configData.retentionAlertsDays));
+      if (configData.retentionAnalyticsDays) setRetentionAnalyticsDays(String(configData.retentionAnalyticsDays));
+      if (configData.retentionMode) setRetentionMode(configData.retentionMode);
+      setRetentionLoaded(true);
+    })
+    .catch(console.error);
 
-        setArchiveEnabled(archiveData.archiveEnabled || false);
-        setArchiveProvider(archiveData.archiveProvider || '');
-        setArchiveBucket(archiveData.archiveBucket || '');
-        setArchiveRegion(archiveData.archiveRegion || '');
-        setArchiveAccessKeyId(archiveData.archiveAccessKeyId || '');
-        setArchiveSecretAccessKey(archiveData.archiveSecretAccessKey || '');
-      })
-      .catch(console.error)
-      .finally(() => setLoading(false));
+  const loadArchive = () => getJson<ArchiveSettings>('/api/archive/config')
+    .then(archiveData => {
+      setArchiveEnabled(archiveData.archiveEnabled || false);
+      setArchiveProvider(archiveData.archiveProvider || '');
+      setArchiveBucket(archiveData.archiveBucket || '');
+      setArchiveRegion(archiveData.archiveRegion || '');
+      setArchiveAccessKeyId(archiveData.archiveAccessKeyId || '');
+      setArchiveSecretAccessKey(archiveData.archiveSecretAccessKey || '');
+      setArchiveLoaded(true);
+    })
+    .catch(console.error);
+
+  useEffect(() => {
+    Promise.all([loadRetention(), loadArchive()]).finally(() => setLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const retryRetention = () => {
+    setRetentionRetrying(true);
+    loadRetention().finally(() => setRetentionRetrying(false));
+  };
+
+  const retryArchive = () => {
+    setArchiveRetrying(true);
+    loadArchive().finally(() => setArchiveRetrying(false));
+  };
 
   const handleSaveRetention = async () => {
     setSaving(true);
@@ -201,6 +231,9 @@ export default function AdminDataPage() {
         </Panel>
 
         {/* Data retention */}
+        {!retentionLoaded ? (
+          <LoadFailed title="Your retention settings could not be loaded." onRetry={retryRetention} retrying={retentionRetrying} />
+        ) : (
         <Panel
           title="Data retention"
           subtitle="Configure how long content is retained before cleanup. Minimum 7 days."
@@ -354,6 +387,9 @@ export default function AdminDataPage() {
               {saving ? 'Saving...' : 'Save retention settings'}
             </button>
 
+            {!archiveLoaded ? (
+              <span className="text-[13px] text-[#666666]">Cleanup is not available: the archive settings could not be loaded.</span>
+            ) : (
             <button
               type="button"
               onClick={async () => {
@@ -376,6 +412,7 @@ export default function AdminDataPage() {
                 ? (archiveEnabled ? 'Archiving and cleaning up...' : 'Running...')
                 : archiveEnabled ? 'Archive and clean up now' : 'Run cleanup now'}
             </button>
+            )}
           </div>
 
           {cleanupResult ? (
@@ -416,8 +453,12 @@ export default function AdminDataPage() {
             </div>
           ) : null}
         </Panel>
+        )}
 
         {/* Cloud archive */}
+        {!archiveLoaded ? (
+          <LoadFailed title="Your archive settings could not be loaded." onRetry={retryArchive} retrying={archiveRetrying} />
+        ) : (
         <Panel
           title="Cloud archive"
           subtitle={openaiOnly
@@ -582,6 +623,7 @@ export default function AdminDataPage() {
             </>
           )}
         </Panel>
+        )}
 
         {/* Danger zone: clear Audit Log and Alerts */}
         <Panel

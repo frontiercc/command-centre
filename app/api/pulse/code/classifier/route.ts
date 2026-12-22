@@ -6,6 +6,7 @@
 // COUNT/SUM aggregates are Number()-coerced (bigint comes back as
 // a STRING on Postgres).
 import { NextRequest, NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api/errors';
 import { and, eq, sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 import { getTypedClient } from '@/lib/db/client';
@@ -14,7 +15,7 @@ import { getConfigValue, setConfigValue } from '@/lib/config';
 import { runCodeClassifierJob, getClassifierQueueDepth } from '@/lib/pulse/code/classifier';
 import { drainJob } from '@/lib/pulse/drain';
 import { getClassifierHealth, getTierDistribution, getConfidenceHistogram, getCurrentFailures, getClassifierByProduct } from '@/lib/pulse/code/classifier-health';
-import { getCodeClassifierConfig, buildCodeClassifierSystemMessage, DEFAULT_CODE_CLASSIFIER_CONFIG, type CodeClassifierConfig } from '@/lib/pulse/code/tier-config';
+import { readCodeClassifierConfig, buildCodeClassifierSystemMessage, DEFAULT_CODE_CLASSIFIER_CONFIG, type CodeClassifierConfig } from '@/lib/pulse/code/tier-config';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,7 +43,12 @@ export async function GET(request: NextRequest) {
     .where(and(eq(pb.scope_type, 'organisation'), eq(pb.scope_id, 'code-org')));
   const briefings = briefingsRows[0];
 
-  const classifierConfig = await getCodeClassifierConfig();
+  let classifierConfig: CodeClassifierConfig;
+  try {
+    classifierConfig = await readCodeClassifierConfig();
+  } catch (err) {
+    return errorResponse('pulse/code/classifier', err);
+  }
 
   // Per-panel fault tolerance — a query error on one health panel must not
   // 500 the whole GET; each falls back to a safe empty/zeroed default.

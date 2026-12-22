@@ -17,8 +17,11 @@ export interface OpenAiPersonActivity {
   user_id: string;
   codex_turns_24h: number;
   codex_turns_7d: number;
+  /** New input; cached input is counted apart, as everywhere else. */
   codex_input_tokens_24h: number;
   codex_input_tokens_7d: number;
+  codex_cached_input_tokens_24h: number;
+  codex_cached_input_tokens_7d: number;
   codex_output_tokens_24h: number;
   codex_output_tokens_7d: number;
   chatgpt_chat_replies_24h: number;
@@ -34,6 +37,7 @@ function blank(userId: string): OpenAiPersonActivity {
     user_id: userId,
     codex_turns_24h: 0, codex_turns_7d: 0,
     codex_input_tokens_24h: 0, codex_input_tokens_7d: 0,
+    codex_cached_input_tokens_24h: 0, codex_cached_input_tokens_7d: 0,
     codex_output_tokens_24h: 0, codex_output_tokens_7d: 0,
     chatgpt_chat_replies_24h: 0, chatgpt_chat_replies_7d: 0,
     chatgpt_work_replies_24h: 0, chatgpt_work_replies_7d: 0,
@@ -42,8 +46,7 @@ function blank(userId: string): OpenAiPersonActivity {
 }
 
 /**
- * Per person, the last 24 hours and the last 7 days. Input tokens are
- * uncached plus cached input, as Developer Pulse counts Codex input.
+ * Per person, the last 24 hours and the last 7 days.
  */
 export async function getOpenAiActivityByPerson(nowS: number = Math.floor(Date.now() / 1000)): Promise<OpenAiPersonActivity[]> {
   const client = await getTypedClient();
@@ -57,8 +60,10 @@ export async function getOpenAiActivityByPerson(nowS: number = Math.floor(Date.n
       user_id: ct.user_id,
       turns24: sql<number | string>`SUM(CASE WHEN ${ct.started_at} >= ${dayAgo} THEN 1 ELSE 0 END)`,
       turns7: sql<number | string>`COUNT(*)`,
-      in24: sql<number | string>`SUM(CASE WHEN ${ct.started_at} >= ${dayAgo} THEN ${ct.uncached_input_tokens} + ${ct.cached_input_tokens} ELSE 0 END)`,
-      in7: sql<number | string>`SUM(${ct.uncached_input_tokens} + ${ct.cached_input_tokens})`,
+      in24: sql<number | string>`SUM(CASE WHEN ${ct.started_at} >= ${dayAgo} THEN ${ct.uncached_input_tokens} ELSE 0 END)`,
+      in7: sql<number | string>`SUM(${ct.uncached_input_tokens})`,
+      cached24: sql<number | string>`SUM(CASE WHEN ${ct.started_at} >= ${dayAgo} THEN ${ct.cached_input_tokens} ELSE 0 END)`,
+      cached7: sql<number | string>`SUM(${ct.cached_input_tokens})`,
       out24: sql<number | string>`SUM(CASE WHEN ${ct.started_at} >= ${dayAgo} THEN ${ct.output_tokens} ELSE 0 END)`,
       out7: sql<number | string>`SUM(${ct.output_tokens})`,
       last: sql<number | string>`MAX(${ct.started_at})`,
@@ -91,6 +96,8 @@ export async function getOpenAiActivityByPerson(nowS: number = Math.floor(Date.n
     e.codex_turns_7d = Number(t.turns7) || 0;
     e.codex_input_tokens_24h = Number(t.in24) || 0;
     e.codex_input_tokens_7d = Number(t.in7) || 0;
+    e.codex_cached_input_tokens_24h = Number(t.cached24) || 0;
+    e.codex_cached_input_tokens_7d = Number(t.cached7) || 0;
     e.codex_output_tokens_24h = Number(t.out24) || 0;
     e.codex_output_tokens_7d = Number(t.out7) || 0;
     e.last_at = Math.max(e.last_at, Number(t.last) || 0);

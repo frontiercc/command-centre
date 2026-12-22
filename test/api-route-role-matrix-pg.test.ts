@@ -75,9 +75,18 @@ function queryOf(entry: MatrixEntry): string {
   return typeof entry === 'object' && !Array.isArray(entry) ? `?${(entry as { query: string }).query}` : '';
 }
 
+/** The one route that answers a signed-in caller outside its roles with 401. */
+const ANSWERS_401 = 'admin/otel-prepopulate POST';
+const DEPT = 'Role Matrix Dept';
+const COLLEAGUE = 'role-matrix-colleague';
+
 function paramsFor(routePath: string): Record<string, string> {
   const params: Record<string, string> = {};
   for (const m of routePath.matchAll(/\[(\w+)\]/g)) params[m[1]] = 'x';
+  if (routePath === 'library/[id]') params.id = '999999'; // that route answers 404 to a non-number before its role check
+  // The callers' own department and a colleague in it, so only the role check can refuse them.
+  if ('dept' in params) params.dept = DEPT;
+  if ('userId' in params) params.userId = COLLEAGUE;
   return params;
 }
 
@@ -101,6 +110,7 @@ beforeAll(async () => {
   const db = await createTestDatabase();
   cleanup = db.cleanup;
   const { createAdminUser, createSession } = await import('@/lib/db/admin-queries');
+  await db.sql.run('INSERT INTO users (id, email, department) VALUES (?, ?, ?)', [COLLEAGUE, 'role-matrix-colleague@test.local', DEPT]);
   const expiresAt = Math.floor(Date.now() / 1000) + 3600;
   for (const role of ALL_ROLES) {
     const user = await createAdminUser({
@@ -108,10 +118,10 @@ beforeAll(async () => {
       passwordHash: 'x',
       displayName: `Role Matrix ${role}`,
       role,
-      department: 'Role Matrix Dept',
+      department: DEPT,
     });
     const s = await createSession({ userId: user.id, expiresAt });
-    sessionByRole.set(role, s.id);
+    sessionByRole.set(role, s.token); // the cookie carries the token; s.id is only its hash
   }
 }, 120_000);
 
@@ -124,6 +134,15 @@ afterAll(async () => {
 const discovered = discoverHandlers();
 
 describe('API route role matrix', () => {
+  // Signed-out callers are refused everywhere, so without this the whole matrix could pass unsigned.
+  it('signs every role in', async () => {
+    const { getAdminSession } = await import('@/lib/auth/admin-auth');
+    for (const role of ALL_ROLES) {
+      const session = await getAdminSession(buildRequest('x', 'GET', '', sessionByRole.get(role)!));
+      expect(session, role).toMatchObject({ authenticated: true, role });
+    }
+  });
+
   it('covers exactly the discovered route handlers', () => {
     const matrixKeys = Object.keys(ROUTE_ROLE_MATRIX).sort();
     const missing = discovered.filter((k) => !(k in ROUTE_ROLE_MATRIX));
@@ -160,7 +179,8 @@ describe('API route role matrix', () => {
         status = `threw ${(err as Error).message}`;
       }
       assertions++;
-      if (status !== 401 && status !== 403) wrong.push(`${c.label} -> ${status}`);
+      // A signed-in caller must be refused for their role (403), not for being signed out.
+      if (status !== 403 && !(status === 401 && (!c.sessionId || key === ANSWERS_401))) wrong.push(`${c.label} -> ${status}`);
     }
     expect(wrong, `${key} did not refuse:\n${wrong.join('\n')}`).toEqual([]);
   }, 60_000);

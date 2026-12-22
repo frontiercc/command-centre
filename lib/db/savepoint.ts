@@ -6,7 +6,7 @@
 // Postgres aborts the ENTIRE transaction the instant any statement errors:
 // every subsequent statement fails with "current transaction is aborted,
 // commands ignored until end of transaction block". Transactions that catch
-// per-row errors and carry on, such as GDPR user-erasure (lib/db/queries.ts,
+// per-row errors and carry on, such as GDPR user-erasure (lib/db/queries/user-data.ts,
 // ~10 tolerated DELETEs), would otherwise lose every row after the first failure
 // (a partial erasure is a compliance hazard).
 //

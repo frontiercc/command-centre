@@ -18,6 +18,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll, rawRun, type Executes } from '@/lib/db/raw';
 import { withTx } from '@/lib/db/with-tx';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { DAY, dayStart, wholeDays } from '@/lib/pulse/code/usage-daily';
@@ -34,8 +35,6 @@ const READY_KEY = 'coworkUsageDailyReady';
 
 /** True once the first full build has finished; until then readers add up the raw calls (see the Claude Code totals). */
 const READY = sql`EXISTS (SELECT 1 FROM config WHERE key = 'cowork_usage_daily_ready' AND value = 'true')`;
-
-interface RawFacade { execute: (q: unknown) => Promise<{ rows: unknown[] }> }
 
 /** One token_usage field as JavaScript's Number(value) || 0 reads it. */
 const tokenField = (key: string) => sql.raw(`
@@ -74,9 +73,8 @@ export async function recomputeCoworkUsageDays(pairs: Array<{ sid: string; day: 
   const db = await getTypedClient();
   const values = sql.join(pairs.map(p => sql`(${p.sid}::text, ${p.day}::bigint)`), sql`, `);
   await withTx(db, async (tx) => {
-    const t = tx as unknown as RawFacade;
-    await t.execute(sql`DELETE FROM cowork_usage_daily WHERE (session_id, day_start) IN (SELECT sid, day FROM (VALUES ${values}) AS v(sid, day))`);
-    await t.execute(sql`
+    await rawRun(tx, sql`DELETE FROM cowork_usage_daily WHERE (session_id, day_start) IN (SELECT sid, day FROM (VALUES ${values}) AS v(sid, day))`);
+    await rawRun(tx, sql`
       INSERT INTO cowork_usage_daily (${COLUMNS})
       ${aggregateFrom(sql`
         SELECT m.*, p.day FROM (VALUES ${values}) AS p(sid, day)
@@ -90,11 +88,10 @@ export async function recomputeCoworkUsageDays(pairs: Array<{ sid: string; day: 
  * cutoff's own day from the calls still kept. Runs inside the retention transaction (`tx`). In strip
  * mode model calls are kept (they carry no content), so the summary is left alone.
  */
-export async function pruneCoworkUsageDaily(tx: unknown, cutoff: number): Promise<void> {
-  const t = tx as RawFacade;
+export async function pruneCoworkUsageDaily(tx: Executes, cutoff: number): Promise<void> {
   const day = dayStart(cutoff);
-  await t.execute(sql`DELETE FROM cowork_usage_daily WHERE day_start <= ${day} AND surface IN ('cowork', '')`);
-  await t.execute(sql`
+  await rawRun(tx, sql`DELETE FROM cowork_usage_daily WHERE day_start <= ${day} AND surface IN ('cowork', '')`);
+  await rawRun(tx, sql`
     INSERT INTO cowork_usage_daily (${COLUMNS})
     ${aggregateFrom(sql`
       SELECT m.*, ${day}::bigint AS day FROM cowork_messages m
@@ -111,7 +108,7 @@ function parseCursor(raw: string): { ts: number; id: string } | null {
 
 /** Brings cowork_usage_daily up to date with the model calls that arrived since the last run. */
 export async function runCoworkUsageDaily(nowS = Math.floor(Date.now() / 1000)): Promise<{ calls: number; days: number; done: boolean }> {
-  const db = (await getTypedClient()) as unknown as RawFacade;
+  const db = await getTypedClient();
   const settled = nowS - SETTLE_SECONDS;
   const started = Date.now();
   let cursor = parseCursor(await getConfigValue(CURSOR_KEY));
@@ -121,11 +118,11 @@ export async function runCoworkUsageDaily(nowS = Math.floor(Date.now() / 1000)):
   // First run: every session-day there is (older rows may have no arrival time), then carry on
   // from the newest arrival time.
   if (!cursor) {
-    const top = (await db.execute(sql`
-      SELECT COALESCE(MAX(ingested_at), 0) AS ts FROM cowork_messages WHERE message_type = 'cowork_api_request' AND ingested_at <= ${settled}`)).rows[0] as { ts: number | string };
-    const pairs = (await db.execute(sql`
+    const [top] = await rawAll<{ ts: number | string }>(db, sql`
+      SELECT COALESCE(MAX(ingested_at), 0) AS ts FROM cowork_messages WHERE message_type = 'cowork_api_request' AND ingested_at <= ${settled}`);
+    const pairs = await rawAll<{ sid: string; day: number | string }>(db, sql`
       SELECT DISTINCT session_id AS sid, (occurred_at - (((occurred_at % ${DAY}) + ${DAY}) % ${DAY})) AS day
-        FROM cowork_messages WHERE message_type = 'cowork_api_request'`)).rows as Array<{ sid: string; day: number | string }>;
+        FROM cowork_messages WHERE message_type = 'cowork_api_request'`);
     for (let i = 0; i < pairs.length; i += PAIRS_PER_FLUSH) {
       await recomputeCoworkUsageDays(pairs.slice(i, i + PAIRS_PER_FLUSH).map(p => ({ sid: p.sid, day: Number(p.day) })));
     }
@@ -146,11 +143,11 @@ export async function runCoworkUsageDaily(nowS = Math.floor(Date.now() / 1000)):
   };
   let done = false;
   for (;;) {
-    const page = (await db.execute(sql`
+    const page: Array<{ id: string; session_id: string; occurred_at: number | string; ingested_at: number | string }> = await rawAll(db, sql`
       SELECT id, session_id, occurred_at, ingested_at FROM cowork_messages
        WHERE message_type = 'cowork_api_request' AND ingested_at <= ${settled} AND (ingested_at, id) > (${cursor.ts}, ${cursor.id})
        ORDER BY ingested_at, id LIMIT ${PAGE}
-    `)).rows as Array<{ id: string; session_id: string; occurred_at: number | string; ingested_at: number | string }>;
+    `);
     if (page.length === 0) { done = true; break; }
     for (const r of page) {
       const day = dayStart(Number(r.occurred_at));
@@ -193,6 +190,5 @@ export function coworkUsageIn(start: number, end: number, opts: { nowS?: number;
 
 /** Runs a query over coworkUsageIn and returns its rows. */
 export async function readCoworkUsage<T>(query: SQL): Promise<T[]> {
-  const db = (await getTypedClient()) as unknown as RawFacade;
-  return (await db.execute(query)).rows as T[];
+  return rawAll<T>(await getTypedClient(), query);
 }

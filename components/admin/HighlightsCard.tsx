@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { Panel, Notice, B, cx } from '@/components/precision/ui';
 import { ToggleRow } from '@/components/admin/precision-admin';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 
 interface HighlightsStatus {
   enabled: boolean;
@@ -29,6 +30,8 @@ function fmtDate(epochSeconds: number): string {
 
 export default function HighlightsCard() {
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [enabledSaving, setEnabledSaving] = useState(false);
   const [model, setModel] = useState('claude-sonnet-5');
@@ -50,17 +53,21 @@ export default function HighlightsCard() {
 
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const loadStatus = () => {
-    fetch('/api/admin/highlights')
-      .then((r) => r.json())
-      .then((data: HighlightsStatus) => {
+  const loadStatus = () =>
+    getJson<HighlightsStatus>('/api/admin/highlights')
+      .then((data) => {
         setEnabled(!!data.enabled);
         setModel(data.model || 'claude-sonnet-5');
         setIncludeNames(!!data.includeNames);
         setSlackConfigured(!!data.slackConfigured);
+        setLoaded(true);
       })
       .catch(() => {})
       .finally(() => setLoading(false));
+
+  const retryLoad = () => {
+    setRetrying(true);
+    loadStatus().finally(() => setRetrying(false));
   };
 
   useEffect(() => {
@@ -201,6 +208,14 @@ export default function HighlightsCard() {
 
 
   if (loading) return null;
+
+  if (!loaded) {
+    return (
+      <Panel title="Weekly highlights">
+        <LoadFailed onRetry={retryLoad} retrying={retrying} />
+      </Panel>
+    );
+  }
 
   return (
     <Panel title="Weekly highlights" flush>

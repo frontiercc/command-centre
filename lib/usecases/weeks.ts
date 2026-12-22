@@ -17,6 +17,7 @@
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawGet } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { weekStart } from '@/lib/pulse/period';
 
@@ -185,7 +186,7 @@ export async function removeSessionMatches(useCaseId: string, sessionId: string)
 export async function refreshWeekFromJunction(useCaseId: string, weekStartS: number): Promise<void> {
   const client = await getTypedClient();
   await ensureWeekRow(useCaseId, weekStartS);
-  const rows = await client.execute(sql`
+  const r = (await rawGet<Record<string, unknown>>(client, sql`
     WITH s AS (
       SELECT DISTINCT user_id, session_id FROM use_case_week_matches
        WHERE use_case_id = ${useCaseId} AND week_start = ${weekStartS}
@@ -199,8 +200,7 @@ export async function refreshWeekFromJunction(useCaseId: string, weekStartS: num
         (SELECT MAX(pc.tier) FROM pulse_classifications pc ${PC_MESSAGE}
           WHERE cm.session_id IN (SELECT session_id FROM s) AND pc.classifier_status = 'classified'),
         (SELECT MAX(csc.tier) FROM code_session_classifications csc WHERE csc.session_id IN (SELECT session_id FROM s))
-      ) AS tier`);
-  const r = (rows as unknown as { rows: Array<Record<string, unknown>> }).rows[0] ?? {};
+      ) AS tier`)) ?? {};
   const wt = schema.useCaseActivationWeeks;
   await client.update(wt).set({
     distinct_users: Number(r.users ?? 0),
