@@ -48,7 +48,10 @@ export interface ModelSpend {
   model: string;
   tier: number;
   spendUsd: number;
+  /** New input and output. */
   tokens: number;
+  /** Cached input, stored or read back: a count of its own. */
+  cachedTokens: number;
 }
 
 export interface MeasuredBreakdownItem {
@@ -299,9 +302,16 @@ function sumUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
   };
 }
 
-function tokenTotal(u: TokenUsage): number {
-  return u.inputTokens + u.outputTokens + u.cacheCreationTokens + u.cacheReadTokens;
+/** New input and output; cached input is counted apart (cachedTotal). */
+export function tokenTotal(u: TokenUsage): number {
+  return u.inputTokens + u.outputTokens;
 }
+
+export function cachedTotal(u: TokenUsage): number {
+  return u.cacheCreationTokens + u.cacheReadTokens;
+}
+
+const NO_USAGE: TokenUsage = { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 };
 
 /** Sum every activity's already-aggregated per-model `TokenUsage` into one
  * surface-wide total — the input to `computeCacheEfficiency`. Shared by both
@@ -333,7 +343,7 @@ function foldUsageByModel(activities: Map<string, ActivityAcc>): Map<string, Tok
 }
 
 /** Fold every `ActivityRow.byModel` entry into one surface-wide
- * `Map<model, ModelSpend>` (summing `spendUsd` + `tokens`; `tier` is kept
+ * `Map<model, ModelSpend>` (summing `spendUsd` and the tokens; `tier` is kept
  * from whichever activity is folded first — the field is cosmetic here,
  * ordering below is by `spendUsd` not `tier`), then sort `spendUsd`
  * descending. `byModel` is already priced-only (unpriced models never enter
@@ -347,8 +357,9 @@ function foldSpendByModel(activityRows: ActivityRow[]): ModelSpend[] {
       if (existing) {
         existing.spendUsd += m.spendUsd;
         existing.tokens += m.tokens;
+        existing.cachedTokens += m.cachedTokens;
       } else {
-        map.set(m.model, { model: m.model, tier: m.tier, spendUsd: m.spendUsd, tokens: m.tokens });
+        map.set(m.model, { model: m.model, tier: m.tier, spendUsd: m.spendUsd, tokens: m.tokens, cachedTokens: m.cachedTokens });
       }
     }
   }
@@ -580,6 +591,7 @@ async function buildCodeModelEfficiency(period: string, surface: 'code' | 'codex
       tier: idx + 1,
       spendUsd: activity.spendByModel.get(model) ?? 0,
       tokens: activity.tokensByModel.get(model) ?? 0,
+      cachedTokens: cachedTotal(activity.usageByModel.get(model) ?? NO_USAGE),
     }));
 
     const measuredBreakdown = Array.from(activity.breakdown.values())
@@ -955,6 +967,7 @@ async function buildCoworkModelEfficiency(period: string, surface: 'cowork' | 'c
       tier: idx + 1,
       spendUsd: activity.spendByModel.get(model) ?? 0,
       tokens: activity.tokensByModel.get(model) ?? 0,
+      cachedTokens: cachedTotal(activity.usageByModel.get(model) ?? NO_USAGE),
     }));
 
     // Cowork's drill-down entries carry `count`, not `spendUsd` (always 0

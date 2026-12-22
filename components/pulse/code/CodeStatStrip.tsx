@@ -5,13 +5,9 @@
 
 import type { ReactNode } from 'react';
 import { Strip, Figure, cx } from '@/components/precision/ui';
+import { compactTokens as formatTokens } from '@/lib/ui/tokens';
 
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
+export { formatTokens };
 
 export function formatCurrency(n: number): string {
   if (n >= 1000) return `$${Math.round(n).toLocaleString('en-GB')}`;

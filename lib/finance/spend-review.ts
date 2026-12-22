@@ -39,7 +39,7 @@ import { getCodeModelRates, priceTokens, type ModelRates, type TokenUsage } from
 import { rankModelsByPrice, estimateCeilingUsd, modelPrice } from '@/lib/finance/model-tiering';
 import { normalizeModelId, OPENAI_SPECIALIST_MODELS, openaiModelOffered, type OpenAiProduct } from '@/lib/pulse/code/rates';
 import { isBuiltInTool } from '@/lib/finance/spend-review-builtins';
-import { buildSessionTaskTypeMap, computeCostByType, computeCacheEfficiency, type ModelSpend } from '@/lib/finance/model-efficiency';
+import { buildSessionTaskTypeMap, cachedTotal, computeCostByType, computeCacheEfficiency, tokenTotal, type ModelSpend } from '@/lib/finance/model-efficiency';
 import { formatTaskType } from '@/lib/pulse/events/capability';
 import { codeWorkTypeLabel, codeWorkTypeDefinition } from '@/lib/pulse/code/work-type-labels';
 import { getCodeWorkTypeDefinitions } from '@/lib/pulse/code/tier-config';
@@ -1101,9 +1101,11 @@ export async function buildSpendReview(
     for (const [m, u] of a.usageByModel) addUsage(allUsage, m, u);
   }
   const modelOrder = rankModelsByPrice([...allSpend.keys()], rates);
-  const tokensOf = (u: TokenUsage | undefined) => u ? u.inputTokens + u.outputTokens + u.cacheCreationTokens + u.cacheReadTokens : 0;
   const spendByModelList: ModelSpend[] = modelOrder
-    .map((model, i) => ({ model, tier: i + 1, spendUsd: allSpend.get(model) ?? 0, tokens: tokensOf(allUsage.get(model)) }))
+    .map((model, i) => {
+      const u = allUsage.get(model);
+      return { model, tier: i + 1, spendUsd: allSpend.get(model) ?? 0, tokens: u ? tokenTotal(u) : 0, cachedTokens: u ? cachedTotal(u) : 0 };
+    })
     .sort((a, b) => b.spendUsd - a.spendUsd);
   const totalUsage: TokenUsage = { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 };
   for (const m of modelOrder) {

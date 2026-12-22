@@ -12,7 +12,7 @@ describe('cost by token class (allocated by list-rate weights)', () => {
       ['claude-sonnet-5', { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheCreationTokens: 1_000_000, cacheReadTokens: 1_000_000 }],
     ]);
     const rates: ModelRates = { 'claude-sonnet-5': { in: 3, out: 15, cacheWrite: 3.75, cacheRead: 0.30 } };
-    const byModel: ModelSpend[] = [{ model: 'claude-sonnet-5', tier: 3, spendUsd: 22.05, tokens: 4_000_000 }]; // == Σ priceTokens
+    const byModel: ModelSpend[] = [{ model: 'claude-sonnet-5', tier: 3, spendUsd: 22.05, tokens: 4_000_000, cachedTokens: 0 }]; // == Σ priceTokens
 
     const c = computeCostByType(byModel, usageByModel, rates);
 
@@ -29,7 +29,7 @@ describe('cost by token class (allocated by list-rate weights)', () => {
       ['claude-sonnet-5', { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheCreationTokens: 1_000_000, cacheReadTokens: 1_000_000 }],
     ]);
     const rates: ModelRates = { 'claude-sonnet-5': { in: 3, out: 15, cacheWrite: 3.75, cacheRead: 0.30 } }; // Σ priceTokens = 22.05
-    const byModel: ModelSpend[] = [{ model: 'claude-sonnet-5', tier: 3, spendUsd: 10, tokens: 4_000_000 }]; // MEASURED, differs from 22.05
+    const byModel: ModelSpend[] = [{ model: 'claude-sonnet-5', tier: 3, spendUsd: 10, tokens: 4_000_000, cachedTokens: 0 }]; // MEASURED, differs from 22.05
 
     const c = computeCostByType(byModel, usageByModel, rates);
 
@@ -43,7 +43,7 @@ describe('cost by token class (allocated by list-rate weights)', () => {
     const usageByModel = new Map<string, TokenUsage>([
       ['unknown-model', { inputTokens: 9_000_000, outputTokens: 9_000_000, cacheCreationTokens: 0, cacheReadTokens: 0 }],
     ]);
-    const byModel: ModelSpend[] = [{ model: 'unknown-model', tier: 0, spendUsd: 0, tokens: 18_000_000 }];
+    const byModel: ModelSpend[] = [{ model: 'unknown-model', tier: 0, spendUsd: 0, tokens: 18_000_000, cachedTokens: 0 }];
     const rates: ModelRates = {}; // no entry for unknown-model
 
     const c = computeCostByType(byModel, usageByModel, rates);
@@ -59,7 +59,7 @@ describe('cost by token class (allocated by list-rate weights)', () => {
     const usageByModel = new Map<string, TokenUsage>([
       ['free-model', { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheCreationTokens: 0, cacheReadTokens: 0 }],
     ]);
-    const byModel: ModelSpend[] = [{ model: 'free-model', tier: 1, spendUsd: 5, tokens: 2_000_000 }];
+    const byModel: ModelSpend[] = [{ model: 'free-model', tier: 1, spendUsd: 5, tokens: 2_000_000, cachedTokens: 0 }];
     const rates: ModelRates = { 'free-model': { in: 0, out: 0, cacheWrite: 0, cacheRead: 0 } };
 
     const c = computeCostByType(byModel, usageByModel, rates);
@@ -81,8 +81,8 @@ describe('cost by token class (allocated by list-rate weights)', () => {
       'model-b': { in: 1, out: 5, cacheWrite: 1.25, cacheRead: 0.10 },
     };
     const byModel: ModelSpend[] = [
-      { model: 'model-a', tier: 1, spendUsd: 3, tokens: 1_000_000 },
-      { model: 'model-b', tier: 2, spendUsd: 5, tokens: 1_000_000 },
+      { model: 'model-a', tier: 1, spendUsd: 3, tokens: 1_000_000, cachedTokens: 0 },
+      { model: 'model-b', tier: 2, spendUsd: 5, tokens: 1_000_000, cachedTokens: 0 },
     ];
 
     const c = computeCostByType(byModel, usageByModel, rates);
@@ -97,7 +97,7 @@ describe('cost by token class (allocated by list-rate weights)', () => {
   it('a priced model with spend but NO usage row at all (e.g. Cowork pre-cutover, token_usage never persisted) has its full spend land in unclassifiedUsd', () => {
     const usageByModel = new Map<string, TokenUsage>(); // no entry for the model at all
     const rates: ModelRates = { 'claude-sonnet-5': { in: 3, out: 15, cacheWrite: 3.75, cacheRead: 0.30 } };
-    const byModel: ModelSpend[] = [{ model: 'claude-sonnet-5', tier: 1, spendUsd: 42, tokens: 0 }];
+    const byModel: ModelSpend[] = [{ model: 'claude-sonnet-5', tier: 1, spendUsd: 42, tokens: 0, cachedTokens: 0 }];
 
     const c = computeCostByType(byModel, usageByModel, rates);
 
@@ -119,8 +119,8 @@ describe('cost by token class (allocated by list-rate weights)', () => {
       'claude-haiku-4-5': { in: 1, out: 5, cacheWrite: 1.25, cacheRead: 0.10 },
     };
     const byModel: ModelSpend[] = [
-      { model: 'claude-sonnet-5', tier: 1, spendUsd: 22.05, tokens: 4_000_000 },
-      { model: 'claude-haiku-4-5', tier: 2, spendUsd: 8, tokens: 0 }, // measured cost_usd, no usable usage
+      { model: 'claude-sonnet-5', tier: 1, spendUsd: 22.05, tokens: 4_000_000, cachedTokens: 0 },
+      { model: 'claude-haiku-4-5', tier: 2, spendUsd: 8, tokens: 0, cachedTokens: 0 }, // measured cost_usd, no usable usage
     ];
 
     const c = computeCostByType(byModel, usageByModel, rates);

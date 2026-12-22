@@ -374,6 +374,8 @@ function formatDataForAnalysis(
         codex_turns_7d: a.codex_turns_7d,
         codex_input_tokens_24h: a.codex_input_tokens_24h,
         codex_input_tokens_7d: a.codex_input_tokens_7d,
+        codex_cached_input_tokens_24h: a.codex_cached_input_tokens_24h,
+        codex_cached_input_tokens_7d: a.codex_cached_input_tokens_7d,
         codex_output_tokens_24h: a.codex_output_tokens_24h,
         codex_output_tokens_7d: a.codex_output_tokens_7d,
         chatgpt_chat_replies_24h: a.chatgpt_chat_replies_24h,

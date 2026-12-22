@@ -30,6 +30,7 @@ import type {
 } from '@/lib/finance/model-efficiency';
 import { formatModelLabel } from '@/lib/pulse/code/model-label';
 import { Panel, Tag, Pill, T, Segmented, Notice, Muted, SubHead, cx, LOAD_FAILED } from '@/components/precision/ui';
+import { compactTokens, tokensText } from '@/lib/ui/tokens';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { usdWhole } from '@/lib/finance/spend-review-format';
 
@@ -60,12 +61,6 @@ export function modelsByLabel(models: string[]): string[] {
     return true;
   });
 }
-const fmtTokensCompact = (n: number) =>
-  n >= 1e9 ? `${(n / 1e9).toFixed(1)}B`
-  : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
-  : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K`
-  : String(n);
-
 /** Colour for the measured model-spend bar — GLOBAL and stable: a model's colour
  * is driven by its rank in `modelOrder` (the report's distinct-priced-models list,
  * most-expensive-first), never by its rank within a single activity's mix, so the
@@ -250,11 +245,11 @@ function SpendByModelCard({ report }: { report: CostDriverFigures }) {
   // cards' percentages reconcile to different totals.
   const total = report.spendByModel.reduce((s, m) => s + m.spendUsd, 0);
   // One row per label: a dated id and its alias are the same model.
-  const rows: { model: string; spendUsd: number; tokens: number }[] = [];
+  const rows: { model: string; spendUsd: number; tokens: number; cachedTokens: number }[] = [];
   for (const m of report.spendByModel) {
     const row = rows.find((r) => prettyModel(r.model) === prettyModel(m.model));
-    if (row) { row.spendUsd += m.spendUsd; row.tokens += m.tokens; }
-    else rows.push({ model: m.model, spendUsd: m.spendUsd, tokens: m.tokens });
+    if (row) { row.spendUsd += m.spendUsd; row.tokens += m.tokens; row.cachedTokens += m.cachedTokens; }
+    else rows.push({ model: m.model, spendUsd: m.spendUsd, tokens: m.tokens, cachedTokens: m.cachedTokens });
   }
   rows.sort((a, b) => b.spendUsd - a.spendUsd);
   return (
@@ -272,7 +267,7 @@ function SpendByModelCard({ report }: { report: CostDriverFigures }) {
                   <span className="flex items-center gap-2 shrink-0 tabular-nums">
                     <span className="font-medium text-[#1F6F8B]">{fmtUsd(m.spendUsd)}</span>
                     {/* Spend with no token detail is not zero tokens. */}
-                    <span className="text-[#8F8F8F]">{m.tokens === 0 && m.spendUsd > 0 ? 'tokens not measured' : `${fmtTokensCompact(m.tokens)} tok`}</span>
+                    <span className="text-[#8F8F8F]">{m.tokens + m.cachedTokens === 0 && m.spendUsd > 0 ? 'tokens not measured' : tokensText(m.tokens, m.cachedTokens)}</span>
                   </span>
                 </div>
                 <ShareBar pct={share} color={shadeForModel(m.model, report.modelOrder)} />
@@ -337,7 +332,7 @@ function CacheEfficiencyCard({ report }: { report: CostDriverFigures }) {
       <p className="m-0 mt-1 text-[13px] text-[#8F8F8F] leading-5">
         Share of input tokens served from cache
         {report.cacheEfficiency.cacheReadTokens > 0
-          ? ` (${fmtTokensCompact(report.cacheEfficiency.cacheReadTokens)} tokens read from cache).`
+          ? ` (${compactTokens(report.cacheEfficiency.cacheReadTokens)} tokens read from cache).`
           : '.'}
       </p>
     </DriverColumn>

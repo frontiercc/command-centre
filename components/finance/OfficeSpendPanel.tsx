@@ -12,6 +12,7 @@
  */
 import { Fragment } from 'react';
 import { Panel, PanelFoot, Dot, T, Muted, LOAD_FAILED } from '@/components/precision/ui';
+import { compactTokens } from '@/lib/ui/tokens';
 import { WORK_PRODUCT_COLOR } from '@/lib/ui/chart-colours';
 import { FAMILY_LABEL, PRODUCT_FAMILY, PRODUCT_LABEL, type WorkProduct } from '@/lib/pulse/cowork/products';
 
@@ -36,13 +37,6 @@ export interface OfficeSpendData {
 
 const fmtUsd = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
-const fmtTokensCompact = (n: number) =>
-  n >= 1e9 ? `${(n / 1e9).toFixed(1)}B`
-  : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
-  : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K`
-  : String(n);
-
-const tokensTotal = (t: Tokens) => t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheCreationTokens;
 
 function Spend({ usd, calls }: { usd: number | null; calls: number }) {
   if (calls === 0) return <span className="text-[#8F8F8F]" title="No activity">no activity</span>;
@@ -79,6 +73,7 @@ export default function OfficeSpendPanel({ data, scope = 'organisation' }: { dat
               {showPeople && <th scope="col" className={T.thRight}>App users</th>}
               <th scope="col" className={T.thRight}>Model calls</th>
               <th scope="col" className={T.thRight}>Tokens</th>
+              <th scope="col" className={T.thRight}>Cached</th>
               <th scope="col" className={T.thRight}>Spend (estimate)</th>
             </tr>
           </thead>
@@ -86,7 +81,7 @@ export default function OfficeSpendPanel({ data, scope = 'organisation' }: { dat
             {groups.map(g => (
               <Fragment key={g.family}>
               <tr className={T.row}>
-                <td colSpan={showPeople ? 5 : 4} className={`${T.td} pt-3 pb-1 text-[12px] font-medium uppercase tracking-wide text-[#666666]`}>
+                <td colSpan={showPeople ? 6 : 5} className={`${T.td} pt-3 pb-1 text-[12px] font-medium uppercase tracking-wide text-[#666666]`}>
                   {FAMILY_LABEL[g.family]}
                 </td>
               </tr>
@@ -95,7 +90,8 @@ export default function OfficeSpendPanel({ data, scope = 'organisation' }: { dat
                 <td className={T.td} style={{ paddingLeft: 32 }}><Dot color={WORK_PRODUCT_COLOR[r.product]}>{PRODUCT_LABEL[r.product]}</Dot></td>
                 {showPeople && <td className={T.tdRight}>{(r.people ?? 0).toLocaleString('en-GB')}</td>}
                 <td className={T.tdRight}>{r.calls.toLocaleString('en-GB')}</td>
-                <td className={T.tdRight}>{fmtTokensCompact(tokensTotal(r.tokens))}</td>
+                <td className={T.tdRight}>{compactTokens(r.tokens.inputTokens + r.tokens.outputTokens)}</td>
+                <td className={T.tdRight}>{compactTokens(r.tokens.cacheReadTokens + r.tokens.cacheCreationTokens)}</td>
                 <td className={T.tdRight}><Spend usd={r.usd} calls={r.calls} /></td>
               </tr>
               ))}
@@ -106,7 +102,8 @@ export default function OfficeSpendPanel({ data, scope = 'organisation' }: { dat
                 <td className={T.td}>All apps</td>
                 {showPeople && <td className={T.tdRight}>{appUsers.toLocaleString('en-GB')}</td>}
                 <td className={T.tdRight}>{data.total.calls.toLocaleString('en-GB')}</td>
-                <td className={T.tdRight}>{fmtTokensCompact(tokensTotal(data.total.tokens))}</td>
+                <td className={T.tdRight}>{compactTokens(data.total.tokens.inputTokens + data.total.tokens.outputTokens)}</td>
+                <td className={T.tdRight}>{compactTokens(data.total.tokens.cacheReadTokens + data.total.tokens.cacheCreationTokens)}</td>
                 <td className={T.tdRight}><Spend usd={data.total.usd} calls={data.total.calls} /></td>
               </tr>
             )}

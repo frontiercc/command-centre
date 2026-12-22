@@ -27,6 +27,7 @@ import { STRIPPED_MARKER, shownContent } from '@/lib/retention/marker';
 import { formatDuration } from '@/components/pulse/code/CodeStatStrip';
 import { sharedGet } from '@/components/shared/shared-get';
 import { compareLabels, sortLabels } from '@/lib/ui/alphabetical';
+import { tokensText } from '@/lib/ui/tokens';
 
 interface AuditEvent {
   id: string;
@@ -51,7 +52,9 @@ interface AuditEvent {
 
 interface SessionEnrichment {
   cost_usd: number | null;
+  /** New input; cached input is cached_tokens. */
   input_tokens: number | null;
+  cached_tokens: number | null;
   output_tokens: number | null;
   tool_call_count: number | null;
   unique_tools: string | null;
@@ -941,7 +944,7 @@ export default function AuditPage() {
                 const cost = liveCost ?? en.cost_usd;
                 const costIsEstimate = selectedEvent?._source === 'chatgpt_chat' || selectedEvent?._source === 'chatgpt_work';
                 if (cost != null) facts.push(<span key="cost" className="font-semibold text-[#0A0A0A]">{costIsEstimate ? 'Estimated cost' : 'Cost'}: ${cost.toFixed(4)}</span>);
-                if (totalTokens > 0) facts.push(<span key="tok">{(totalTokens / 1000).toFixed(1)}k tokens</span>);
+                if (totalTokens > 0 || en.cached_tokens) facts.push(<span key="tok">{tokensText(totalTokens, en.cached_tokens ?? 0)}</span>);
                 if (en.tool_call_count != null && en.tool_call_count > 0) facts.push(<span key="tools">{en.tool_call_count} tool call{en.tool_call_count !== 1 ? 's' : ''}</span>);
                 if (en.duration_secs != null && en.duration_secs > 0) facts.push(<span key="dur">{formatDuration(en.duration_secs)} duration</span>);
                 if (en.total_commits != null && en.total_commits > 0) facts.push(<span key="commits" className="text-[#1A7F37] font-medium">{en.total_commits} commit{en.total_commits !== 1 ? 's' : ''}</span>);

@@ -19,6 +19,7 @@ import AnthropicCostPanel, { type AnthropicCostData } from '@/components/finance
 import WhereItGoes from '@/components/finance/WhereItGoes';
 import FinopsFold from '@/components/finance/FinopsFold';
 import { PageBody, Toolbar, Panel, Strip, Figure, Tag, Pill, T, B, Notice, Empty, Bar, cx, Muted, LOAD_FAILED } from '@/components/precision/ui';
+import { compactTokens, splitTokens, tokensText } from '@/lib/ui/tokens';
 import { MIN_PROJECTION_DAYS } from '@/lib/finance/finops-projection';
 import { useOpenAiOnly } from '@/components/shared/VendorSwitch';
 import { useAskPageNote } from '@/components/ask/useAskAvailable';
@@ -119,13 +120,8 @@ const fmtUsd0 = usdWhole;
 
 const fmtTokens = (n: number) => n.toLocaleString('en-US');
 
-const fmtTokensCompact = (n: number) =>
-  n >= 1e9 ? `${(n / 1e9).toFixed(1)}B`
-  : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
-  : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K`
-  : String(n);
-
-const tokensTotal = (t: CodeTokens) => t.input + t.output + t.cacheWrite + t.cacheRead;
+const hasTokens = (t: CodeTokens) => t.input + t.output + t.cacheWrite + t.cacheRead > 0;
+const tokenCounts = (t: CodeTokens) => { const s = splitTokens(t); return tokensText(s.tokens, s.cached); };
 const tokensBreakdown = (t: CodeTokens) =>
   `${fmtTokens(t.input)} in · ${fmtTokens(t.output)} out · ${fmtTokens(t.cacheWrite)} cache-write · ${fmtTokens(t.cacheRead)} cache-read`;
 
@@ -134,7 +130,7 @@ function surfaceTokensTitle(surfaces: SurfaceSummary): string {
   const line = (label: string, s: SurfaceSpend) =>
     s.basis === 'dormant'
       ? `${label}: dormant (not captured)`
-      : `${label}: ${fmtTokensCompact(tokensTotal(s.tokens))} tokens, ${tokensBreakdown(s.tokens)}`;
+      : `${label}: ${tokenCounts(s.tokens)}, ${tokensBreakdown(s.tokens)}`;
   if (surfaces.chatgpt && surfaces.codex) {
     return [
       line('Claude Chat', surfaces.chat), line('Claude Code', surfaces.code), line('Claude Cowork', surfaces.cowork),
@@ -228,6 +224,7 @@ function UserTable({ users, openai, openaiOnly }: { users: ChargebackUser[]; ope
         <tr className={cx(T.headRow, 'bg-[#FAFAFA]')}>
           <th scope="col" className={cx(T.th, '!pl-10')}>Person</th>
           {claude && <th scope="col" className={T.thRight}>{openai ? 'Claude Code tokens' : 'Tokens'}</th>}
+          {claude && <th scope="col" className={T.thRight}>Cached</th>}
           {claude && <th scope="col" className={T.thRight}>{openai ? 'Claude Code' : 'Code'}</th>}
           {claude && <th scope="col" className={T.thRight}>{openai ? 'Claude Cowork' : 'Cowork'}</th>}
           {openai && <th scope="col" className={T.thRight}>ChatGPT</th>}
@@ -244,7 +241,12 @@ function UserTable({ users, openai, openaiOnly }: { users: ChargebackUser[]; ope
                 className="px-2 py-2 text-right text-[#8F8F8F] tabular-nums"
                 title={u.tokens ? tokensBreakdown(u.tokens) : undefined}
               >
-                {u.tokens && tokensTotal(u.tokens) > 0 ? fmtTokensCompact(tokensTotal(u.tokens)) : 'not measured'}
+                {u.tokens && hasTokens(u.tokens) ? compactTokens(splitTokens(u.tokens).tokens) : 'not measured'}
+              </td>
+            )}
+            {claude && (
+              <td className="px-2 py-2 text-right text-[#8F8F8F] tabular-nums">
+                {u.tokens && hasTokens(u.tokens) ? compactTokens(splitTokens(u.tokens).cached) : 'not measured'}
               </td>
             )}
             {claude && <td className={cell}>{fmtUsd(u.codeUsd)}</td>}
@@ -633,12 +635,12 @@ export default function CostChargebackPage() {
                 openaiOnly={openaiOnly}
                 right={
                   <>
-                    {tokensTotal(report.surfaces.total.tokens) > 0 && (
+                    {hasTokens(report.surfaces.total.tokens) && (
                       <span
                         className="text-[13px] text-[#8F8F8F] tabular-nums cursor-help"
                         title={surfaceTokensTitle(report.surfaces)}
                       >
-                        {fmtTokensCompact(tokensTotal(report.surfaces.total.tokens))} tokens this month, cache reads included
+                        {tokenCounts(report.surfaces.total.tokens)} this month
                       </span>
                     )}
                     {/* A long pricing note: wraps on narrow screens instead of widening the page. */}

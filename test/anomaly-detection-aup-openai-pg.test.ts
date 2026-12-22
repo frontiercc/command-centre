@@ -102,7 +102,8 @@ describe('OpenAI activity in the anomaly payload', () => {
     const u1 = rows.find(r => r.user_id === 'user-1')!;
     expect(u1).toMatchObject({
       codex_turns_24h: 2, codex_turns_7d: 3,
-      codex_input_tokens_24h: 3500, codex_input_tokens_7d: 7500,
+      codex_input_tokens_24h: 3000, codex_input_tokens_7d: 7000,
+      codex_cached_input_tokens_24h: 500, codex_cached_input_tokens_7d: 500,
       codex_output_tokens_24h: 1000, codex_output_tokens_7d: 2000,
       chatgpt_chat_replies_7d: 0,
     });

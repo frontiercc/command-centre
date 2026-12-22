@@ -12,6 +12,7 @@
 // therefore resolve the month containing the report's END date and say so in
 // the output rather than silently implying the figures match the report window.
 import { buildChargeback, type ChargebackReport, type SurfaceSpend } from '@/lib/finance/chargeback';
+import { splitTokens, tokensText } from '@/lib/ui/tokens';
 import { buildModelEfficiency, type ModelEfficiencyReport } from '@/lib/finance/model-efficiency';
 import { officeSpendByUser, summariseOfficeSpend, type OfficeSpendSummary } from '@/lib/finance/office-spend';
 import { monthBounds } from '@/lib/finance/period';
@@ -49,13 +50,13 @@ function tokens(n: number): string {
 }
 
 function surfaceLine(label: string, s: SurfaceSpend): string {
-  const total = s.tokens.input + s.tokens.output + s.tokens.cacheWrite + s.tokens.cacheRead;
+  const t = splitTokens(s.tokens);
   if (s.basis === 'dormant') {
-    return `| ${label} | not captured on this deployment | not captured |`;
+    return `| ${label} | not captured on this deployment | not captured | not captured |`;
   }
   const spend = s.usd === null ? 'not measured' : usd(s.usd);
   const suffix = s.basis === 'estimate' ? ' (estimated)' : s.basis === 'openai_rates' ? " (at OpenAI's USD token rates)" : '';
-  return `| ${label} | ${spend}${suffix} | ${tokens(total)} |`;
+  return `| ${label} | ${spend}${suffix} | ${tokens(t.tokens)} | ${tokens(t.cached)} |`;
 }
 
 function costCentreTable(report: ChargebackReport): string {
@@ -84,7 +85,7 @@ function modelEfficiencyBlock(label: string, r: ModelEfficiencyReport): string {
   }
   const topModels = r.spendByModel
     .slice(0, 5)
-    .map(m => `- ${m.model}: ${usd(m.spendUsd)} (${tokens(m.tokens)} tokens)`)
+    .map(m => `- ${m.model}: ${usd(m.spendUsd)} (${tokensText(m.tokens, m.cachedTokens, tokens)})`)
     .join('\n');
 
   const c = r.costByType;
@@ -156,8 +157,9 @@ function dataQualityNotes(report: ChargebackReport, effs: ModelEfficiencyReport[
 export function officeBlock(office: OfficeSpendSummary | null | undefined): string {
   if (!office || !office.hasOffice) return '';
   const rows = office.byProduct.filter(p => p.calls > 0).map(p => {
-    const t = p.tokens.inputTokens + p.tokens.outputTokens + p.tokens.cacheReadTokens + p.tokens.cacheCreationTokens;
-    return `| ${productFullName(p.product)} | ${p.people} | ${tokens(p.calls)} | ${tokens(t)} | ${p.usd === null ? 'not priced' : `about ${usd(p.usd)}`} |`;
+    const t = p.tokens.inputTokens + p.tokens.outputTokens;
+    const cached = p.tokens.cacheReadTokens + p.tokens.cacheCreationTokens;
+    return `| ${productFullName(p.product)} | ${p.people} | ${tokens(p.calls)} | ${tokens(t)} | ${tokens(cached)} | ${p.usd === null ? 'not priced' : `about ${usd(p.usd)}`} |`;
   });
   const unpriced = office.total.unpricedModels.length > 0
     ? ` Not priced, so left out: ${office.total.unpricedModels.join(', ')}.`
@@ -166,8 +168,8 @@ export function officeBlock(office: OfficeSpendSummary | null | undefined): stri
 
 Claude in Excel, Word, PowerPoint, Outlook and Google Sheets, Docs and Slides send tokens but no cost, so this is the tokens priced from the model rates on Admin → Developer Pulse. It is an estimate, for visibility, not billing, and is not included in any total above.${unpriced}
 
-| App | People | Model calls | Tokens | Spend (estimate) |
-|---|---|---|---|---|
+| App | People | Model calls | Tokens | Cached tokens | Spend (estimate) |
+|---|---|---|---|---|---|
 ${rows.join('\n')}
 `;
 }
@@ -202,12 +204,12 @@ ${scopeNote}
 
 ### Spend by surface
 
-| Surface | Spend | Tokens |
-|---|---|---|
+| Surface | Spend | Tokens | Cached tokens |
+|---|---|---|---|
 ${s.chatgpt && s.codex
     ? [surfaceLine('Claude Chat', s.chat), surfaceLine('Claude Code', s.code), surfaceLine('Claude Cowork', s.cowork), surfaceLine('ChatGPT', s.chatgpt), surfaceLine('Codex', s.codex)].join('\n')
     : [surfaceLine('Chat', s.chat), surfaceLine('Code', s.code), surfaceLine('Cowork', s.cowork)].join('\n')}
-| **Total** | **${usd(s.total.usd)}** | **${tokens(s.total.tokens.input + s.total.tokens.output + s.total.tokens.cacheWrite + s.total.tokens.cacheRead)}** |
+| **Total** | **${usd(s.total.usd)}** | **${tokens(splitTokens(s.total.tokens).tokens)}** | **${tokens(splitTokens(s.total.tokens).cached)}** |
 
 ${officeText ? `${officeText}\n` : ''}### Spend by cost centre
 
