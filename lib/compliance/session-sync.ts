@@ -24,9 +24,9 @@
  * Matching is by session, never by single prompts (matchTurns): one person can
  * have several sessions open at once, some of them on machines that send no
  * telemetry. A Claude Code transcript names its session, so that match is
- * certain. A Cowork one does not, so it is matched only on strong evidence;
- * without it the prompt is kept, so the most that can go wrong is a prompt
- * counted twice, not one lost. A session is read once it has been quiet for SETTLE_S, so OTel's
+ * certain. A Cowork one does not, so it is matched on times, words, tools and
+ * the size of the session, and a prompt is dropped only on strong evidence: the
+ * most that can go wrong is a prompt counted twice, not one lost. A session is read once it has been quiet for SETTLE_S, so OTel's
  * rows for it are in.
  */
 import { and, asc, eq, gte, inArray, isNull, like, lte, or, sql } from 'drizzle-orm';
@@ -46,7 +46,7 @@ import { CONTENT_FULL_CHARS, CONTENT_PREVIEW_CHARS } from '@/lib/otel/content-li
 import { STRIPPED_MARKER } from '@/lib/retention/marker';
 import { noteFirstTelemetry } from '@/lib/setup/first-telemetry';
 import { loadExcludedEmails } from '@/lib/ingestion/excluded-emails';
-import { sameWords } from '@/lib/otel/compliance-link';
+import { dropEmptySession, sameWords } from '@/lib/otel/compliance-link';
 import { badRecordReason, syncErrorText } from '@/lib/db/bad-record';
 import { extractSyncSources, stripSyncSources } from '@/lib/otel/cowork-receiver';
 import { resolveUserByEmail } from './chat-sync';
@@ -95,6 +95,8 @@ export interface OtelPromptRow {
   id: string;
   session_id: string;
   occurred_at: number;
+  /** When the hub received it: the hub's clock, not the sender's. */
+  ingested_at?: number | null;
   content_full: string | null;
   content_preview: string | null;
   compliance_message_id: string | null;
@@ -157,41 +159,85 @@ const middle = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 export interface TurnMatches {
   /** The OTel prompt for each Compliance API prompt that has one, by message id. */
   byTurn: Map<string, OtelPromptRow>;
-  /** OTel's prompts in the sessions known to be this one: where telemetry was reporting it. */
-  covered: OtelPromptRow[];
+  /** OTel's prompts in the sessions known to be this one, by the transcript's clock: where telemetry was reporting it. `other`: it holds another transcript's prompt. */
+  covered: Array<{ session_id: string; at: number; other: boolean }>;
+}
+
+/** What else is known of an OTel session: how many prompts it has at any time, and the tools used in it. */
+export interface SessionFacts { prompts: number; tools: ReadonlySet<string> }
+
+/** Telemetry can start this long after the first prompt (a cloud session starting up), but not before it by more than STEADY_S. */
+const inTime = (gap: number) => gap >= -STEADY_S && gap <= MATCH_WINDOW_S;
+const ownTools = (names: Iterable<string>) => new Set([...names].filter(n => /^[A-Z][A-Za-z]+$/.test(n)));
+/** Both used several of Claude's own tools and not one the same: not the same session. */
+function differentTools(turns: SessionTurn[], sent: ReadonlySet<string> | undefined): boolean {
+  const a = ownTools(turns.flatMap(t => t.tools.map(x => x.name))), b = ownTools(sent ?? []);
+  return a.size >= 2 && b.size >= 2 && ![...a].some(n => b.has(n));
+}
+
+/**
+ * How far out the computer's clock can be shown to be, when it is more than MATCH_WINDOW_S: the
+ * time it put on its prompts against the time the hub received them, or against the transcript's
+ * where a prompt's words are in both exactly once. With neither, the clock is taken to be right, so
+ * prompts from before telemetry was on are never lined up with later ones.
+ */
+function clockDifferences(turns: SessionTurn[], own: OtelPromptRow[]): number[] {
+  const out = new Set<number>();
+  const received = own.filter(r => !r.compliance_message_id && r.ingested_at != null).map(r => at(r) - Number(r.ingested_at));
+  if (received.length > 0) out.add(middle(received));
+  const once = <T,>(xs: T[], wordsOf: (x: T) => string) => {
+    const seen = new Map<string, T | null>();
+    for (const x of xs) { const w = wordsOf(x).replace(/\s+/g, ' ').trim(); if (w) seen.set(w, seen.has(w) ? null : x); }
+    return seen;
+  };
+  const sent = once(own.filter(r => !hasNoWords(r) && r.content_preview !== STRIPPED_MARKER), r => r.content_full ?? r.content_preview ?? '');
+  let found = 0;
+  for (const [w, turn] of once(turns, t => t.text)) {
+    const row = turn && sent.get(w);
+    if (row && ++found <= 5) out.add(at(row) - turn.occurredAt);
+  }
+  return [...out].filter(o => Math.abs(o) > MATCH_WINDOW_S);
 }
 
 /**
  * Finds the OTel session a transcript is a copy of, and pairs their prompts.
  *
  * A Claude Code transcript names its session (`sessionHint`): that session, or
- * none. Its clock can be minutes out, so the difference is worked out first.
+ * none. The computer's clock can be wrong, which is known, never guessed: see clockDifferences.
  *
- * A Cowork transcript does not, so an OTel session is taken only when the two
- * agree: two or more prompts line up at a steady distance in time, and nearly
- * all OTel sent in that time is among them. One prompt alone is paired only when
- * the two times all but coincide, and nothing else is concluded from it. A
- * conversation can go on under a second OTel session, so what is left is tried
+ * A Cowork transcript does not. What is decided depends on the evidence:
+ *   - `sure`: two or more prompts line up at a steady distance in time, and
+ *     nearly all OTel sent in that time is among them. Only then does OTel also
+ *     decide that a prompt it did not send was not typed by a person.
+ *   - `linked`: some were paired on an earlier read. `whole`: every prompt of the
+ *     transcript has a partner in a session of about the same size, though
+ *     telemetry may have started late. `alone`: one prompt at all but the same time. The prompts are paired and nothing else is
+ *     concluded, so a wrong pair costs no prompt: the other transcript's own
+ *     prompt is stored when that transcript is read.
+ * A conversation can go on under a second OTel session, so what is left is tried
  * again.
  */
-export function matchTurns(turns: SessionTurn[], rows: OtelPromptRow[], sessionHint: string | null): TurnMatches {
+export function matchTurns(turns: SessionTurn[], rows: OtelPromptRow[], sessionHint: string | null, facts: ReadonlyMap<string, SessionFacts> = new Map()): TurnMatches {
   const out: TurnMatches = { byTurn: new Map(), covered: [] };
+  const ids = new Set(turns.map(t => t.messageId));
+  const isOther = (r: OtelPromptRow) => !!r.compliance_message_id && !ids.has(r.compliance_message_id);
   const take = (pairs: Pair[]) => { for (const p of pairs) out.byTurn.set(p.turn.messageId, p.row); };
+  const apart = (p: Pair) => at(p.row) - p.turn.occurredAt;
+  const cover = (sent: OtelPromptRow[], offset: number) => out.covered.push(...sent.map(r => ({ session_id: r.session_id, at: at(r) - offset, other: isOther(r) })));
 
   if (sessionHint) {
     const own = rows.filter(r => r.session_id === sessionHint);
     if (own.length === 0) return out;
-    let pairs = pairInOrder(turns, own);
-    if (pairs.length < Math.min(turns.length, own.length)) {
-      const offsets = new Set<number>();
-      for (const t of [...turns.slice(0, 4), ...turns.slice(-2)]) for (const r of [...own.slice(0, 4), ...own.slice(-2)]) offsets.add(at(r) - t.occurredAt);
-      for (const o of [...offsets].sort((a, b) => Math.abs(a) - Math.abs(b))) {
-        const tried = pairInOrder(turns, own, o);
-        if (tried.length > pairs.length) pairs = tried;
-      }
+    const spread = (ps: Pair[], o: number) => ps.reduce((sum, p) => sum + Math.abs(apart(p) - o), 0);
+    let pairs = pairInOrder(turns, own), used = 0;
+    for (const o of clockDifferences(turns, own)) {
+      const tried = pairInOrder(turns, own, o);
+      if (tried.length > pairs.length || (tried.length === pairs.length && spread(tried, o) < spread(pairs, used))) { pairs = tried; used = o; }
     }
     take(pairs);
-    out.covered = own;
+    cover(own, pairs.length > 0 ? middle(pairs.map(apart)) : 0);
+    // Telemetry from before this transcript's first prompt says nothing about whether it was on during it.
+    out.covered = out.covered.filter(r => r.at >= turns[0].occurredAt - MATCH_WINDOW_S);
     return out;
   }
 
@@ -203,31 +249,41 @@ export function matchTurns(turns: SessionTurn[], rows: OtelPromptRow[], sessionH
     const tries = [...bySession].map(([id, sent]) => {
       const pairs = pairInOrder(left, sent);
       if (pairs.length === 0) return null;
-      const offset = middle(pairs.map(p => at(p.row) - p.turn.occurredAt));
-      const near = (p: Pair) => Math.abs(at(p.row) - p.turn.occurredAt - offset);
-      const steady = pairs.filter(p => p.linked || near(p) <= STEADY_S).length;
-      // What OTel sent while this transcript was going on and the transcript does not have.
-      const during = sent.filter(r => at(r) >= turns[0].occurredAt + offset - STEADY_S && at(r) <= turns[turns.length - 1].occurredAt + offset + STEADY_S);
-      const agrees = pairs.length >= 0.8 * during.length;
-      const sure = pairs.some(p => p.linked) || (pairs.length >= 2 && agrees && steady >= 0.7 * pairs.length);
+      const linked = pairs.some(p => p.linked);
+      if (!linked && differentTools(turns, facts.get(id)?.tools)) return null;
+      const offset = middle(pairs.map(apart));
+      // The first prompt can be well behind the rest: the session was still starting.
+      const late = pairs[0].turn === turns[0] && pairs.length >= 3 && apart(pairs[0]) - offset > STEADY_S;
+      const counted = late ? pairs.slice(1) : pairs;
+      const steady = counted.filter(p => p.linked || Math.abs(apart(p) - offset) <= STEADY_S).length;
+      // What OTel sent while this transcript was going on and no transcript has.
+      const during = sent.filter(r => !isOther(r) && at(r) >= turns[0].occurredAt + offset - STEADY_S && at(r) <= turns[turns.length - 1].occurredAt + offset + STEADY_S);
+      const sure = counted.length >= 2 && pairs.length >= 0.8 * during.length && steady >= 0.7 * counted.length;
       const gap = Math.abs(offset - (known ?? 0));
-      const alone = pairs.length === 1 && sent.length === 1 && gap <= (pairs[0].words ? ALONE_WITH_WORDS_S : ALONE_S);
-      return { id, sent, pairs, sure, alone, offset, gap };
-    }).filter(t => t !== null && (t.sure || t.alone)) as Array<{ id: string; sent: OtelPromptRow[]; pairs: Pair[]; sure: boolean; alone: boolean; offset: number; gap: number }>;
-    tries.sort((a, b) => Number(b.sure) - Number(a.sure) || b.pairs.filter(p => p.words).length - a.pairs.filter(p => p.words).length || b.pairs.length - a.pairs.length || a.gap - b.gap);
+      const total = Math.max(facts.get(id)?.prompts ?? 0, sent.length);
+      const allWords = pairs.every(p => p.words);
+      const whole = pairs.length === left.length && pairs.every(p => inTime(apart(p) - (known ?? 0)))
+        // A note Claude wrote to itself can be among OTel's redacted prompts, so one more there is allowed for.
+        && (pairs.length >= (total === 2 ? 0.6 : 0.5) * total || (total === 2 && sent.length === 2 && pairs[0].row === sent[0]) || (allWords && gap <= ALONE_WITH_WORDS_S));
+      const alone = pairs.length === 1 && sent.length === 1 && gap <= (allWords ? ALONE_WITH_WORDS_S : ALONE_S);
+      return { id, sent, pairs, sure, linked, usable: sure || linked || whole || alone, offset, gap };
+    }).filter(t => t !== null && t.usable) as Array<{ id: string; sent: OtelPromptRow[]; pairs: Pair[]; sure: boolean; linked: boolean; offset: number; gap: number }>;
+    tries.sort((a, b) => Number(b.linked) - Number(a.linked) || Number(b.sure) - Number(a.sure) || b.pairs.filter(p => p.words).length - a.pairs.filter(p => p.words).length || b.pairs.length - a.pairs.length || a.gap - b.gap);
     const pick = tries[0];
     if (!pick) break;
     take(pick.pairs);
-    if (pick.sure) { out.covered.push(...pick.sent); known ??= pick.offset; }
+    if (pick.sure) { cover(pick.sent, pick.offset); known ??= pick.offset; }
     bySession.delete(pick.id);
     left = left.filter(t => !out.byTurn.has(t.messageId));
   }
   return out;
 }
 
-/** Whether telemetry was already reporting the session when a prompt was sent: OTel has a prompt before it, or close to it. */
-function wasCovered(turn: SessionTurn, covered: OtelPromptRow[]): boolean {
-  return covered.some(r => at(r) - turn.occurredAt <= MATCH_WINDOW_S);
+/** Whether telemetry was already reporting the session when a prompt was sent: OTel has a prompt before it, or up to `late` seconds after. */
+function wasCovered(turn: SessionTurn, covered: TurnMatches['covered'], late: number): boolean {
+  // Another transcript's words are on the prompt OTel sent at that time, so this may be the prompt it was.
+  if (covered.some(r => r.other && Math.abs(r.at - turn.occurredAt) <= MATCH_WINDOW_S)) return false;
+  return covered.some(r => r.at - turn.occurredAt <= late);
 }
 
 function flagFor(text: string, customCategories: Awaited<ReturnType<typeof getCustomCategories>>) {
@@ -296,12 +352,12 @@ export async function syncSession(
   const sessionHint = family === 'local' && surface === 'code' ? claudeCodeSessionIdHint(session.id) : null;
   const cm = schema.coworkMessages;
 
-  // OTel's prompts by this person around the session's prompts.
+  // OTel's prompts by this person: all of the session a Claude Code transcript names, whatever its clock says, or those around the session's prompts.
   const lo = Math.min(...turns.map(t => t.occurredAt)) - MATCH_WINDOW_S;
   const hi = Math.max(...turns.map(t => t.occurredAt)) + MATCH_WINDOW_S;
   const rows = (await client
     .select({
-      id: cm.id, session_id: cm.session_id, occurred_at: cm.occurred_at,
+      id: cm.id, session_id: cm.session_id, occurred_at: cm.occurred_at, ingested_at: cm.ingested_at,
       content_full: cm.content_full, content_preview: cm.content_preview,
       compliance_message_id: cm.compliance_message_id, reply_opening: cm.reply_opening,
     })
@@ -309,27 +365,30 @@ export async function syncSession(
     .where(and(
       eq(cm.user_id, userId), eq(cm.message_type, PROMPT_TYPE[surface]), eq(cm.source, 'otel'),
       eq(cm.surface, surface), isNull(cm.product),
-      gte(cm.occurred_at, lo), lte(cm.occurred_at, hi),
+      ...(sessionHint ? [eq(cm.session_id, sessionHint)] : [gte(cm.occurred_at, lo), lte(cm.occurred_at, hi)]),
     ))
     .orderBy(asc(cm.occurred_at), asc(cm.seq))) as OtelPromptRow[];
+  const facts = sessionHint || rows.length === 0 ? undefined : await sessionFacts(client, [...new Set(rows.map(r => r.session_id))]);
   // Rows this sync inserted on an earlier read of the session, with the reply each had.
-  const own = new Map((await client.select({ id: cm.id, reply: cm.reply_opening }).from(cm)
-    .where(and(eq(cm.source, 'compliance'), inArray(cm.id, turns.map(t => t.messageId))))).map(r => [r.id, r.reply]));
+  const own = new Map((await client.select({ id: cm.id, reply: cm.reply_opening, session: cm.session_id }).from(cm)
+    .where(and(eq(cm.source, 'compliance'), inArray(cm.id, turns.map(t => t.messageId))))).map(r => [r.id, r]));
 
-  const { byTurn: matched, covered } = matchTurns(turns, rows, sessionHint);
+  const { byTurn: matched, covered } = matchTurns(turns, rows, sessionHint, facts);
   out.otelSeen = matched.size > 0 || covered.length > 0;
 
   const pending: PendingAlerts = { pii: [], intent: [] };
   // A prompt from before or after telemetry joins OTel's session, so the conversation stays one.
   const sessionId = sessionHint ?? covered[0]?.session_id ?? session.id;
   await withTx(client, async (tx) => {
+    const emptied = new Map<string, string>(); // sessions this sync made that may now hold nothing, and the one that took over
     for (const turn of turns) {
       const row = matched.get(turn.messageId);
       const text = turn.text.slice(0, CONTENT_FULL_CHARS);
 
       if (row) {
         // Stored from here on an earlier read, before OTel's copy could be recognised: OTel's stays.
-        if (own.has(turn.messageId) && row.id !== turn.messageId) await removeOwn(tx, turn.messageId);
+        const stored = own.get(turn.messageId);
+        if (stored && row.id !== turn.messageId) { await removeOwn(tx, turn.messageId); emptied.set(stored.session, row.session_id); }
         // OTel saw this prompt: link it, fill its words if OTel had none, add the reply.
         const set: Record<string, unknown> = { compliance_message_id: turn.messageId, ...replyColumns(turn) };
         if (hasNoWords(row)) {
@@ -354,13 +413,13 @@ export async function syncSession(
         // Inserted on an earlier read: a turn that carried on since has a later reply and more tools.
         if (turn.reply) {
           await tx.update(cm).set(replyColumns(turn)).where(eq(cm.id, turn.messageId));
-          if (turn.reply.opening !== own.get(turn.messageId)) queueReplyAlert(pending, turn.messageId, turn.reply);
+          if (turn.reply.opening !== own.get(turn.messageId)!.reply) queueReplyAlert(pending, turn.messageId, turn.reply);
         }
         await writeTools(tx, turn, surface, sessionId, userId, nowS);
         continue;
       }
       // OTel was reporting the session and did not send this prompt: not typed by a person.
-      if (wasCovered(turn, covered)) continue;
+      if (wasCovered(turn, covered, sessionHint ? STEADY_S : MATCH_WINDOW_S)) continue;
 
       const f = flagFor(turn.text, customCategories);
       await tx.insert(cm).values({
@@ -389,6 +448,7 @@ export async function syncSession(
       if (surface === 'cowork') await mergeUploadedFiles(tx, sessionId, extractUploadedFilenames(turn.text));
       await writeTools(tx, turn, surface, sessionId, userId, nowS);
     }
+    for (const [from, to] of emptied) if (from !== to) await dropEmptySession(tx, from, to);
   });
 
   // Words or prompts were added to sessions the "worked first time" judge may have read: it reads them again.
@@ -405,6 +465,21 @@ export async function syncSession(
   }
   for (const p of pending.intent) {
     createIntentAlerts(userId, surface, p.messageId, p.text, p.matches).catch(() => { /* must not break the sync */ });
+  }
+  return out;
+}
+
+/** How many prompts telemetry has for each of these Cowork sessions, and the names of the tools used in it. */
+async function sessionFacts(client: TypedClient, ids: string[]): Promise<Map<string, SessionFacts>> {
+  const cm = schema.coworkMessages;
+  const rows = await client.select({ id: cm.session_id, type: cm.message_type, tool: sql<string | null>`CASE WHEN ${cm.message_type} = 'cowork_tool_metadata' THEN ${cm.content_preview} END`, n: sql<number>`COUNT(*)` })
+    .from(cm).where(and(inArray(cm.session_id, ids), eq(cm.source, 'otel'), inArray(cm.message_type, [PROMPT_TYPE.cowork, 'cowork_tool_metadata'])))
+    .groupBy(cm.session_id, cm.message_type, sql`3`);
+  const out = new Map<string, { prompts: number; tools: Set<string> }>();
+  for (const r of rows) {
+    const f = out.get(r.id) ?? { prompts: 0, tools: new Set<string>() };
+    if (r.type === PROMPT_TYPE.cowork) f.prompts += Number(r.n); else if (r.tool) f.tools.add(r.tool);
+    out.set(r.id, f);
   }
   return out;
 }

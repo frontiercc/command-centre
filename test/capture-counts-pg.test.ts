@@ -126,14 +126,14 @@ describe('a session that goes on', () => {
     expect(await words()).toEqual(['one', 'two', 'three', 'four']);
   });
   it('is stored in full when telemetry\u2019s copy of a prompt is only recognised on a later read', async () => {
-    const said = [ask(T0, 'one'), ask(T0 + 60, 'two'), ask(T0 + 120, 'three'), uses(T0 + 121, 'mcp__slack__post')];
+    const said = [ask(T0, 'one'), ask(T0 + 60, 'two'), ask(T0 + 120, 'three'), uses(T0 + 121, 'mcp__slack__post')], four = ask(T0 + 180, 'four');
     await otel('s1', 'cowork', [[T0 + 130, '<REDACTED>']]); // 10 seconds out: not enough on its own
     await read(session('cse_late'), said);
     expect(await count(`cowork_messages WHERE message_type = 'cowork_user_message'`)).toBe(4);
     await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, source, content_preview, content_full, occurred_at) VALUES ('oz', 's1', 'u-ada', 'cowork_user_message', 'cowork', 'otel', '<REDACTED>', '<REDACTED>', ?)`, [T0 + 190]);
-    await read(session('cse_late'), [...said, ask(T0 + 180, 'four')]);
+    await read(session('cse_late'), [...said, four]);
     expect(await words()).toEqual(['one', 'two', 'three', 'four']);
-    await read(session('cse_late'), [...said, ask(T0 + 180, 'four')]);
+    await read(session('cse_late'), [...said, four]);
     expect(await words()).toEqual(['one', 'two', 'three', 'four']);
   });
   it('is judged again when its words are filled in', async () => {
