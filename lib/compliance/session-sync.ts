@@ -176,10 +176,22 @@ function differentTools(turns: SessionTurn[], sent: ReadonlySet<string> | undefi
 }
 
 /**
+ * How alike a transcript and an OTel session are beyond their times, which say little when someone
+ * starts several sessions at once: the prompts paired, less those OTel has over, and the tools in both.
+ */
+function likeness(turns: SessionTurn[], pairs: number, facts: SessionFacts | undefined, sent: number): number {
+  const a = ownTools(turns.flatMap(t => t.tools.map(x => x.name))), b = ownTools(facts?.tools ?? []);
+  const either = new Set([...a, ...b]).size;
+  const shared = either === 0 ? 1 : [...a].filter(n => b.has(n)).length / either;
+  return pairs - (Math.max(facts?.prompts ?? 0, sent) - pairs) / 2 + 2 * shared;
+}
+
+/**
  * How far out the computer's clock can be shown to be, when it is more than MATCH_WINDOW_S: the
  * time it put on its prompts against the time the hub received them, or against the transcript's
  * where a prompt's words are in both exactly once. With neither, the clock is taken to be right, so
- * prompts from before telemetry was on are never lined up with later ones.
+ * prompts from before telemetry was on are never lined up with later ones. A prompt the hub received
+ * around the time it claims was sent by a clock that was right, so its words prove nothing.
  */
 function clockDifferences(turns: SessionTurn[], own: OtelPromptRow[]): number[] {
   const out = new Set<number>();
@@ -190,7 +202,8 @@ function clockDifferences(turns: SessionTurn[], own: OtelPromptRow[]): number[] 
     for (const x of xs) { const w = wordsOf(x).replace(/\s+/g, ' ').trim(); if (w) seen.set(w, seen.has(w) ? null : x); }
     return seen;
   };
-  const sent = once(own.filter(r => !hasNoWords(r) && r.content_preview !== STRIPPED_MARKER), r => r.content_full ?? r.content_preview ?? '');
+  const clockWasRight = (r: OtelPromptRow) => r.ingested_at != null && Math.abs(at(r) - Number(r.ingested_at)) <= MATCH_WINDOW_S;
+  const sent = once(own.filter(r => !hasNoWords(r) && r.content_preview !== STRIPPED_MARKER && !clockWasRight(r)), r => r.content_full ?? r.content_preview ?? '');
   let found = 0;
   for (const [w, turn] of once(turns, t => t.text)) {
     const row = turn && sent.get(w);
@@ -266,9 +279,9 @@ export function matchTurns(turns: SessionTurn[], rows: OtelPromptRow[], sessionH
         // A note Claude wrote to itself can be among OTel's redacted prompts, so one more there is allowed for.
         && (pairs.length >= (total === 2 ? 0.6 : 0.5) * total || (total === 2 && sent.length === 2 && pairs[0].row === sent[0]) || (allWords && gap <= ALONE_WITH_WORDS_S));
       const alone = pairs.length === 1 && sent.length === 1 && gap <= (allWords ? ALONE_WITH_WORDS_S : ALONE_S);
-      return { id, sent, pairs, sure, linked, usable: sure || linked || whole || alone, offset, gap };
-    }).filter(t => t !== null && t.usable) as Array<{ id: string; sent: OtelPromptRow[]; pairs: Pair[]; sure: boolean; linked: boolean; offset: number; gap: number }>;
-    tries.sort((a, b) => Number(b.linked) - Number(a.linked) || Number(b.sure) - Number(a.sure) || b.pairs.filter(p => p.words).length - a.pairs.filter(p => p.words).length || b.pairs.length - a.pairs.length || a.gap - b.gap);
+      return { id, sent, pairs, sure, linked, usable: sure || linked || whole || alone, offset, gap, like: likeness(turns, pairs.length, facts.get(id), sent.length) };
+    }).filter(t => t !== null && t.usable) as Array<{ id: string; sent: OtelPromptRow[]; pairs: Pair[]; sure: boolean; linked: boolean; offset: number; gap: number; like: number }>;
+    tries.sort((a, b) => Number(b.linked) - Number(a.linked) || b.pairs.filter(p => p.words).length - a.pairs.filter(p => p.words).length || b.like - a.like || a.gap - b.gap);
     const pick = tries[0];
     if (!pick) break;
     take(pick.pairs);
@@ -323,7 +336,10 @@ async function fetchAllMessages(apiKey: string, family: SessionFamily, sessionId
   return out;
 }
 
-/** One session's transcript: match, fill, insert. Returns what it wrote. */
+/**
+ * One session's transcript: match, fill, insert. Returns what it wrote. `decidedTo`: the time up to
+ * which an earlier read, with OTel reporting the session, already decided what a person typed.
+ */
 export async function syncSession(
   client: TypedClient,
   family: SessionFamily,
@@ -331,6 +347,7 @@ export async function syncSession(
   surface: Surface,
   messages: ComplianceSessionMessage[],
   minOccurredAtS: number,
+  decidedTo: number | null = null,
 ): Promise<{ prompts: number; filled: number; replies: number; otelSeen: boolean }> {
   const out = { prompts: 0, filled: 0, replies: 0, otelSeen: false };
   const email = session.user?.email_address?.trim();
@@ -420,6 +437,8 @@ export async function syncSession(
       }
       // OTel was reporting the session and did not send this prompt: not typed by a person.
       if (wasCovered(turn, covered, sessionHint ? STEADY_S : MATCH_WINDOW_S)) continue;
+      // Left out on an earlier read: what has changed since does not make it a person's prompt.
+      if (decidedTo !== null && turn.occurredAt <= decidedTo) continue;
 
       const f = flagFor(turn.text, customCategories);
       await tx.insert(cm).values({
@@ -573,7 +592,7 @@ export async function runSessionFamily(
         if (!surface) continue;
         const updatedS = Math.floor(Date.parse(session.updated_at) / 1000);
         if (!Number.isFinite(updatedS) || updatedS > nowS - SETTLE_S) continue; // still active: listed again next run
-        const prior = (await client.select({ updated_at: cs.updated_at }).from(cs).where(eq(cs.id, session.id)).limit(1))[0];
+        const prior = (await client.select({ updated_at: cs.updated_at, otel_seen: cs.otel_seen }).from(cs).where(eq(cs.id, session.id)).limit(1))[0];
         if (prior?.updated_at === session.updated_at) continue;
         if (result.sessionsRead >= cap) { complete = false; break walk; }
         result.sessionsRead++;
@@ -585,7 +604,8 @@ export async function runSessionFamily(
         } else {
           try {
             const messages = await fetchAllMessages(apiKey, family, session.id);
-            const r = await syncSession(client, family, session, surface, messages, minOccurredAtS);
+            const decidedTo = prior && Number(prior.otel_seen) === 1 ? Math.floor(Date.parse(prior.updated_at) / 1000) : null;
+            const r = await syncSession(client, family, session, surface, messages, minOccurredAtS, decidedTo);
             result.prompts += r.prompts;
             result.filled += r.filled;
             result.replies += r.replies;

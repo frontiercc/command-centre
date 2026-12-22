@@ -216,6 +216,50 @@ describe('Compliance API session sync (postgres)', () => {
     expect(byId['c-words'].reply_opening).toBe('All 42 pass.');
   });
 
+  it('a Claude Code session carried on weeks later with telemetry off: the same words on both sides are two prompts', async () => {
+    const sid = '1d9c6b7e-8f43-4f3e-9d0a-1b2c3d4e5f61';
+    const localId = 'clls_' + Buffer.from(JSON.stringify({ s: sid })).toString('base64url');
+    const then = T0 - 40 * 86400;
+    await otelPrompt('w-old', 'code', then, 'run the tests', sid);
+    await q(`UPDATE cowork_messages SET ingested_at = $1`, then + 5); // received as it was sent: that clock was right
+    const msgs = [msg('user', T0, text('run the tests')), msg('assistant', T0 + 9, text('All pass.'), 'claude-opus-5-5')];
+    const r = await sync.syncSession(db, 'local', session(localId, 'claude_code'), 'code', msgs, FLOOR);
+    expect(r).toMatchObject({ prompts: 1, filled: 0 });
+    expect((await q(`SELECT source, reply_opening FROM cowork_messages ORDER BY occurred_at`))).toEqual([{ source: 'otel', reply_opening: null }, { source: 'compliance', reply_opening: 'All pass.' }]);
+  });
+
+  it('text an app added stays out when the session is read again and OTel has much more in it', async () => {
+    await config.setConfigValue('complianceAccessKey', 'sk-ant-api01-test');
+    await otelPrompt('g1', 'cowork', T0 + 1, '<REDACTED>');
+    await otelPrompt('g2', 'cowork', T0 + 61, '<REDACTED>');
+    const first = [
+      msg('user', T0, text('Plan the offsite')), msg('assistant', T0 + 4, text('Here is a plan.'), 'claude-sonnet-5'),
+      msg('user', T0 + 30, text('Act as the travel desk and check every booking')), // an app's text: OTel sent no prompt
+      msg('user', T0 + 60, text('Add a budget')), msg('assistant', T0 + 64, text('Added.'), 'claude-sonnet-5'),
+    ];
+    let messages = first, updated = T0 + 100;
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn(async (url: string | URL) => {
+      const u = url.toString();
+      const data = u.includes('/messages') ? messages : u.includes('/remote?') ? [session('cse_twice', 'cowork_remote', updated)] : [];
+      return { ok: true, status: 200, json: async () => ({ data, next_page: null }), text: async () => '' };
+    }) as unknown as typeof fetch;
+    const stored = async () => (await q(`SELECT content_full FROM cowork_messages WHERE content_full <> '<REDACTED>' ORDER BY occurred_at`)).map(r => r.content_full);
+    try {
+      expect((await sync.runSessionSync()).errors).toEqual([]);
+      expect(await stored()).toEqual(['Plan the offsite', 'Add a budget']);
+      // It went on: one more prompt, and six notes Claude wrote to itself, which OTel sends as redacted prompts.
+      for (let i = 0; i < 6; i++) await otelPrompt(`g-note${i}`, 'cowork', T0 + 200 + i * 20, '<REDACTED>');
+      await otelPrompt('g3', 'cowork', T0 + 901, '<REDACTED>');
+      messages = [...first, msg('user', T0 + 900, text('Book it')), msg('assistant', T0 + 905, text('Booked.'), 'claude-sonnet-5')];
+      updated = T0 + 1000;
+      await sync.runSessionSync();
+      expect(await stored()).toEqual(['Plan the offsite', 'Add a budget', 'Book it']);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
   it('runSessionSync: skips active sessions, sessions already read and other products; moves the cursor', async () => {
     await config.setConfigValue('complianceAccessKey', 'sk-ant-api01-test');
     const calls: string[] = [];
