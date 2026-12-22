@@ -19,7 +19,7 @@
 // numbers, so they pass through unchanged.
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
-import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
+import { isWorkPulseSurface, classifiableSource, classifyChatgptOn, awaitsGrade } from '@/lib/pulse/work-surfaces';
 import { productExpr } from '@/lib/dashboard/product-sql';
 import type { Vendor } from '@/lib/dashboard/vendor';
 import { rawAll } from '@/lib/db/raw';
@@ -81,11 +81,7 @@ export async function buildUsersList(deptFilter: string | undefined, vendor: Ven
         WHERE ${isWorkPulseSurface(sql`cm2.surface`)}
           AND cm2.message_type = 'cowork_user_message'
           AND ${classifiableSource(sql`cm2.source`, await classifyChatgptOn())}
-          AND cm2.id NOT IN (
-            SELECT cowork_message_id FROM pulse_classifications
-            WHERE classifier_status = 'classified'
-               OR classifier_attempts >= 5
-          )
+          AND ${awaitsGrade(sql`cm2.id`)}
         GROUP BY cm2.user_id
      ) pend ON pend.user_id = u.id
      LEFT JOIN (

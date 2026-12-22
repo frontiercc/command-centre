@@ -27,7 +27,7 @@ import { getPublishedAgreement } from '@/lib/pulse/audit/cycle';
 import { readHumanTime } from '@/lib/pulse/human-time-summary';
 import { getAllConfig } from '@/lib/config';
 import { canViewSpendReview } from '@/lib/finance/spend-review-access';
-import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
+import { isWorkPulseSurface, classifiableSource, classifyChatgptOn, awaitsGrade } from '@/lib/pulse/work-surfaces';
 import { buildMyPeriod, type MyPeriod, type PulsePeriod } from '@/lib/pulse/my-period';
 import { humanTimeOn } from '@/lib/pulse/human-time-flags';
 import { monthSpend } from '@/lib/finance/month-spend';
@@ -234,18 +234,14 @@ async function buildMe(
     .limit(1) : [];
   const teamOrs = deptOrsRows[0]?.ors ?? teamOrsRows[0]?.ors ?? null;
 
-  // Unclassified messages for this user (pending classification). NOT-IN
-  // subquery kept as one raw statement.
+  // Unclassified messages for this user (pending classification).
   const pendingRow = await rawGet<{ cnt: number | string }>(client, sql`
     SELECT COUNT(*) as cnt FROM cowork_messages cm
     WHERE ${isWorkPulseSurface(sql`cm.surface`)} AND cm.user_id = ${userId}
       AND cm.message_type = 'cowork_user_message'
       AND ${sql.raw(vendorClause(vendor, 'cm.'))}
       AND ${classifiableSource(sql`cm.source`, await classifyChatgptOn())}
-      AND cm.id NOT IN (
-        SELECT cowork_message_id FROM pulse_classifications
-        WHERE classifier_status = 'classified' OR classifier_attempts >= 5
-      )
+      AND ${awaitsGrade(sql`cm.id`)}
   `);
   const pendingClassifications = Number(pendingRow?.cnt ?? 0);
 

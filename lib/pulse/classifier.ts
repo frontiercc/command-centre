@@ -19,7 +19,7 @@ import {
   type ClassifierEvent,
   type UserHistory,
 } from '@/lib/pulse/prompts/tier-classification';
-import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
+import { isWorkPulseSurface, classifiableSource, classifyChatgptOn, awaitsGrade, MAX_CLASSIFIER_ATTEMPTS } from '@/lib/pulse/work-surfaces';
 import { getClaudeCredential } from '@/lib/anthropic/credential';
 import { rawAll } from '@/lib/db/raw';
 
@@ -408,14 +408,13 @@ export async function classifyBatch(
 // ─── Scheduled job ───────────────────────────────────────────────────────────
 
 const BATCH_SIZE = 25;
-const MAX_ATTEMPTS = 5;
 
 /**
  * Run one classification cycle:
  * 1. Fetch up to BATCH_SIZE unclassified cowork_messages rows (Work Pulse surfaces: 'cowork' and Claude Chat's 'chat').
  * 2. Call the Anthropic API in one batch.
  * 3. Write results to pulse_classifications.
- * 4. After MAX_ATTEMPTS failures on the same row, mark it as 'failed'.
+ * 4. After MAX_CLASSIFIER_ATTEMPTS failures on the same row, mark it as 'failed'.
  */
 export async function runClassifierJob(): Promise<DrainPassResult> {
   const client = await getTypedClient();
@@ -423,7 +422,7 @@ export async function runClassifierJob(): Promise<DrainPassResult> {
   const classifyChatgpt = await classifyChatgptOn();
 
   // Fetch unclassified rows, excluding those that have already failed
-  // MAX_ATTEMPTS times. Kept as one raw statement (NOT IN subquery + ORDER BY
+  // MAX_CLASSIFIER_ATTEMPTS times. Kept as one raw statement (ORDER BY
   // + LIMIT) — no date bucketing involved (Rule 2). Raw execute
   // bypasses Drizzle's per-column decode, so occurred_at (bigint) needs a
   // manual Number() coercion below (Policy B).
@@ -447,11 +446,7 @@ export async function runClassifierJob(): Promise<DrainPassResult> {
        -- would see only the marker and overwrite a real label with tier 1
        -- summarisation (happened on localhost, 2026-09-26).
        AND COALESCE(cm.content_full, cm.content_preview, '') <> ${STRIPPED_MARKER}
-       AND cm.id NOT IN (
-         SELECT cowork_message_id FROM pulse_classifications
-         WHERE classifier_status = 'classified'
-            OR classifier_attempts >= ${MAX_ATTEMPTS}
-       )
+       AND ${awaitsGrade(sql`cm.id`)}
      ORDER BY cm.occurred_at ASC
      LIMIT ${BATCH_SIZE}
   `);
@@ -569,7 +564,7 @@ async function incrementAttemptCounts(client: TypedClient, messageIds: string[])
           set: {
             classifier_attempts: sql`${pc.classifier_attempts} + 1`,
             classifier_error: 'API call failed',
-            classifier_status: sql`CASE WHEN ${pc.classifier_attempts} + 1 >= ${MAX_ATTEMPTS} THEN 'failed' ELSE ${pc.classifier_status} END`,
+            classifier_status: sql`CASE WHEN ${pc.classifier_attempts} + 1 >= ${MAX_CLASSIFIER_ATTEMPTS} THEN 'failed' ELSE ${pc.classifier_status} END`,
             classified_at: now,
           },
         });

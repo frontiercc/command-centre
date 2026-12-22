@@ -17,7 +17,7 @@ import { getAdminSession } from '@/lib/auth/admin-auth';
 import { rawAll, rawGet } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
-import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
+import { isWorkPulseSurface, classifiableSource, classifyChatgptOn, awaitsGrade } from '@/lib/pulse/work-surfaces';
 import { productExpr } from '@/lib/dashboard/product-sql';
 import { getTierNames } from '@/lib/pulse/tier-config';
 
@@ -51,10 +51,7 @@ export async function GET(request: NextRequest) {
        AND message_type = 'cowork_user_message'
        AND ${classifiableSource(sql`source`, await classifyChatgptOn())}
        AND COALESCE(content_full, content_preview, '') <> ${STRIPPED_MARKER}
-       AND id NOT IN (
-         SELECT cowork_message_id FROM pulse_classifications
-         WHERE classifier_status = 'classified' OR classifier_attempts >= 5
-       )
+       AND ${awaitsGrade(sql`cowork_messages.id`)}
   `);
   const queueDepth = Number(queueDepthRow?.cnt ?? 0);
 
