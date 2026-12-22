@@ -11,6 +11,7 @@ import SecretRemoveButton from '@/components/admin/SecretRemoveButton';
 import { ToggleRow } from '@/components/admin/precision-admin';
 import { useToast } from '@/components/shared/ToastProvider';
 import { Panel, Tag, B, cx } from '@/components/precision/ui';
+import { loadConfig } from './load-config';
 import { ApiKeyField, FormField, type LoadedConfig, type TestStatus } from './parts';
 
 // The secret fields handleSave() below posts to POST /api/config. The
@@ -103,7 +104,7 @@ export default function ApiKeysForm({ config }: { config: LoadedConfig }) {
         // instead of the raw value the user just typed (display only — the
         // real key is already saved; the POST route ignores masked values).
         try {
-          const cfg = await fetch('/api/config').then(r => r.json());
+          const cfg = await loadConfig();
           setAnthropicAiApiKey(String(cfg.anthropicAiApiKey || ''));
           setBedrockApiKey(String(cfg.bedrockApiKey || ''));
           setAnthropicAdminApiKey(String(cfg.anthropicAdminApiKey || ''));

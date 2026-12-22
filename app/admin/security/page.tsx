@@ -11,17 +11,17 @@ import { useToast } from '@/components/shared/ToastProvider';
 import { PageBody, Muted } from '@/components/precision/ui';
 import { sharedGet } from '@/components/shared/shared-get';
 import { sortLabels } from '@/lib/ui/alphabetical';
-import ApiKeysForm from '@/components/admin/security/ApiKeysForm';
+import { loadConfig } from '@/components/admin/security/load-config';
 import SessionsPanel from '@/components/admin/security/SessionsPanel';
-import SmtpPanel from '@/components/admin/security/SmtpPanel';
-import SsoPanel from '@/components/admin/security/SsoPanel';
+import SettingsForms from '@/components/admin/security/SettingsForms';
 import TwoFactorPanel from '@/components/admin/security/TwoFactorPanel';
 import UsersPanel from '@/components/admin/security/UsersPanel';
 import type { ActiveSession, AdminUser, AgentRow, LoadedConfig } from '@/components/admin/security/parts';
 
 export default function SecurityPage() {
   const [loading, setLoading] = useState(true);
-  const [config, setConfig] = useState<LoadedConfig>({});
+  const [config, setConfig] = useState<LoadedConfig | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [agents, setAgents] = useState<AgentRow[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
@@ -31,11 +31,16 @@ export default function SecurityPage() {
 
   const { showToast } = useToast();
 
+  const loadSettings = () => loadConfig()
+    .then(setConfig)
+    .catch(() => showToast('Failed to load configuration', 'error'));
+
+  const retrySettings = () => {
+    setRetrying(true);
+    loadSettings().finally(() => setRetrying(false));
+  };
+
   useEffect(() => {
-    const loadConfig = fetch('/api/config')
-      .then(r => r.json())
-      .then((data: LoadedConfig) => setConfig(data))
-      .catch(() => showToast('Failed to load configuration', 'error'));
 
     const loadUsers = fetch('/api/admin/users')
       .then(r => r.json())
@@ -67,7 +72,7 @@ export default function SecurityPage() {
       .catch(() => {});
 
     // Each panel takes its starting values once, so all of these finish (or fail) before any is shown.
-    Promise.all([loadConfig, loadUsers, loadSession, loadDepartments, loadSessions])
+    Promise.all([loadSettings(), loadUsers, loadSession, loadDepartments, loadSessions])
       .finally(() => setLoading(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -90,9 +95,7 @@ export default function SecurityPage() {
         <UsersPanel initialUsers={adminUsers} agents={agents} currentUserId={currentUserId} departments={departments} />
         <SessionsPanel initialSessions={activeSessions} />
         <TwoFactorPanel initialEnabled={mfaEnabled} />
-        <ApiKeysForm config={config} />
-        <SsoPanel config={config} />
-        <SmtpPanel config={config} />
+        <SettingsForms config={config} retrying={retrying} onRetry={retrySettings} />
       </PageBody>
     </>
   );
