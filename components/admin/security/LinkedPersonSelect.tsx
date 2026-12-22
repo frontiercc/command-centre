@@ -4,7 +4,9 @@
 'use client';
 
 // Which person's activity a sign-in belongs to. The list of people is only put in the page once
-// someone goes to open it: a list in every row is millions of options on a big hub.
+// someone goes to open it, and taken out when they leave: a list in every row is millions of
+// options on a big hub. Focus covers screen readers and voice control, which can open it without a
+// pointer or a key.
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { B, cx } from '@/components/precision/ui';
@@ -23,6 +25,8 @@ export default function LinkedPersonSelect({ value, people, disabled, onChange }
       disabled={disabled}
       onPointerDown={open}
       onKeyDown={open}
+      onFocus={() => setOpened(true)}
+      onBlur={() => setOpened(false)}
       onChange={e => onChange(e.target.value || null)}
       className={cx(B.select, 'py-1 max-w-[160px] disabled:opacity-50')}
       title="Link this sign-in to the same person in Claude telemetry"

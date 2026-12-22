@@ -219,7 +219,7 @@ export async function DELETE(request: NextRequest) {
     await logAccess({ ...actor, resource: 'users', action: 'DELETE', outcome: 'error', detail: `erasure requested for unknown user ${userId}` });
     return NextResponse.json({ error: 'User not found' }, { status: 404 });
   }
-  // Kept figures name people: an erased person leaves them at once, not at the next refresh.
+  // Kept figures name people: an erased person leaves this instance's at once, not at the next refresh.
   forgetKeptFigures('');
   clearSpendReviewCache();
 

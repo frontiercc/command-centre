@@ -7,8 +7,8 @@
  * tokens priced from the model rates on Admin → Developer Pulse
  * (lib/finance/office-spend.ts), the same figures as the Work Pulse By product
  * panel and Spend Review. On FinOps it always shows (every app, at zero before
- * Office activity arrives); on Spend Review only for someone who used Office.
- * Also used per person on Spend Review (scope="person").
+ * Office activity arrives); on a person's Spend Review
+ * (scope="person") it says so when they used none.
  */
 import { Fragment } from 'react';
 import { Panel, PanelFoot, Dot, T, Muted, LOAD_FAILED } from '@/components/precision/ui';

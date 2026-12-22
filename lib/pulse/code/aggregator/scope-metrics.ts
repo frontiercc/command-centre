@@ -177,11 +177,10 @@ export async function skillLeverageForUsers(client: TypedClient, userIds: string
 export const isCodexSession = (s: { session_id: string }) => s.session_id.startsWith('codex:');
 
 /**
- * Codex actions, failures and commits per session, from codex_actions, so a
+ * Actions, failed actions and commits per Codex session, from codex_actions, so a
  * Codex session's row in the per-product figures counts them the way a Claude
  * Code session counts its tool calls and commits.
  */
-/** Actions, failed actions and commits per Codex session, from codex_actions. */
 export async function codexActionCounts(client: TypedClient, sessionIds: string[]): Promise<Map<string, { tools: number; errors: number; commits: number }>> {
   const out = new Map<string, { tools: number; errors: number; commits: number }>();
   const ca = schema.codexActions;

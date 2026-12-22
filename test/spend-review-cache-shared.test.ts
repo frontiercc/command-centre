@@ -18,4 +18,14 @@ describe('the Spend Review cache', () => {
     page.clearSpendReviewCache();
     expect((await scheduler.cached('index:2026-01', 60_000, build)).value).toBe('built again');
   });
+
+  it('does not keep a build that was running when it was cleared', async () => {
+    const { cached, clearSpendReviewCache } = await load();
+    let finish = (_: string) => {};
+    const running = cached('user:1', 60_000, () => new Promise<string>(r => { finish = r; }));
+    clearSpendReviewCache();
+    finish('old');
+    await running;
+    expect((await cached('user:1', 60_000, async () => 'new')).value).toBe('new');
+  });
 });

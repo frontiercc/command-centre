@@ -132,6 +132,17 @@ describe('refreshKeptFigures', () => {
     expect(r).toMatchObject({ refreshed: 1, left: 1 });
   });
 
+  it('does not keep a build that was running when its results were forgotten', async () => {
+    let finish = (_: string) => {};
+    const running = keptFigures('users:all', () => new Promise<string>(r => { finish = r; }), { now });
+    forgetKeptFigures('');
+    const fresh = keptFigures('users:all', async () => 'without the erased person', { now });
+    finish('with the erased person');
+    await running;
+    await fresh;
+    expect(await keptFigures('users:all', async () => 'unused', { now })).toBe('without the erased person');
+  });
+
   it('forgets kept results by prefix, so the next visit builds afresh', async () => {
     let builds = 0;
     const fn = async () => ++builds;

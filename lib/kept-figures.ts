@@ -20,7 +20,8 @@
 // kept, so the next load tries again instead of showing "couldn't load" for five minutes.
 //
 // Per instance, by design: a hub behind several instances keeps one cache each, which costs a
-// duplicate build, never a wrong answer. Only the instance running the scheduler refreshes ahead.
+// duplicate build. Only the instance running the scheduler refreshes ahead. forgetKeptFigures()
+// reaches its own instance only: another can serve what it kept once more, then rebuilds.
 
 export const KEPT_FRESH_MS = 5 * 60 * 1000;
 /** How often the scheduler rebuilds kept figures. */
@@ -67,26 +68,28 @@ export function clearKeptFigures(): void {
 
 /**
  * Drops every kept result whose key starts with `prefix`, for a change that makes them wrong
- * (closing a month, editing cost centres). The next request builds afresh.
+ * (closing a month, editing cost centres, erasing a person). The next request builds afresh, and
+ * a build already running, which may have read the old data, is not kept.
  */
 export function forgetKeptFigures(prefix: string): void {
   for (const key of [...entries.keys()]) if (key.startsWith(prefix)) entries.delete(key);
+  for (const key of [...inFlight.keys()]) if (key.startsWith(prefix)) inFlight.delete(key);
 }
 
 function build<T>(key: string, fn: () => Promise<T>, keep: (v: T) => boolean, now: () => number): Promise<Entry<T>> {
   const running = inFlight.get(key) as Promise<Entry<T>> | undefined;
   if (running) return running;
-  const p = fn()
+  const p: Promise<Entry<T>> = fn()
     .then(value => {
       const entry: Entry<T> = { value, computedAt: now() };
-      if (keep(value)) {
+      if (inFlight.get(key) === p && keep(value)) {
         entries.delete(key); // re-insert so Map order is least-recently-built first
         entries.set(key, entry);
         while (entries.size > MAX_ENTRIES) entries.delete(entries.keys().next().value as string);
       }
       return entry;
     })
-    .finally(() => inFlight.delete(key));
+    .finally(() => { if (inFlight.get(key) === p) inFlight.delete(key); });
   inFlight.set(key, p as Promise<Entry<unknown>>);
   return p;
 }
