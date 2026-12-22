@@ -35,6 +35,7 @@ describe('SettingsForms', () => {
     const html = page(null);
     expect(html).toContain('Your settings could not be loaded.');
     expect(html).toContain('Try again');
+    expect(html).toContain('role="alert"');
     expect(html).not.toMatch(/<input|<select|Save/);
     expect(page(null, true)).toMatch(/<button[^>]*disabled/);
   });

@@ -61,7 +61,10 @@ async function setupFixture() {
   await db.insert(schema.users).values([
     { id: 'u-alex', email: 'Sam@Example.com' },
     { id: 'u-sam', email: 'sam@test.local' },
+    // The same address stored again with other capitals: the commits stay with the linked record.
+    { id: 'u-alex-again', email: 'SAM@example.com' },
   ]);
+  await db.insert(schema.adminUsers).values({ id: 'a-alex', email: 'sam@example.com', password_hash: 'x', role: 'pulse', linked_cowork_user_id: 'u-alex' });
   await db.insert(schema.githubIdentityMap).values({ identity: 'login:samdev', user_id: 'u-sam' });
   await db.insert(schema.githubRepoMap).values([
     { repo: 'org/a', github_repo: 'org/a' },

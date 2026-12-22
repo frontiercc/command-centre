@@ -34,6 +34,7 @@
 import { and, eq, gte, isNotNull, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { bestRecordFirst } from '@/lib/db/user-by-email';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { identityCandidates, bestUnmatchedIdentity, type CommitAuthor } from '@/lib/pulse/code/github-identity';
 import { matchCommitsToTools, loadToolCommitTimes, emptyToolCounts, addTool, type CommitTool, type ToolCounts } from '@/lib/pulse/code/github-tool-match';
@@ -210,8 +211,12 @@ export async function runGithubSync(): Promise<{ synced: number; failed: number;
 
   const identityRows = await client.select({ identity: gim.identity, user_id: gim.user_id }).from(gim);
   const identityToUser = new Map(identityRows.map(r => [r.identity, r.user_id]));
-  const userRows = await client.select({ id: usr.id, email: usr.email }).from(usr).where(isNotNull(usr.email));
-  const emailToUser = new Map(userRows.map(r => [String(r.email).toLowerCase(), r.id]));
+  const userRows = await client.select({ id: usr.id, email: usr.email }).from(usr).where(isNotNull(usr.email)).orderBy(bestRecordFirst());
+  const emailToUser = new Map<string, string>();
+  for (const r of userRows) {
+    const email = String(r.email).toLowerCase();
+    if (!emailToUser.has(email)) emailToUser.set(email, r.id);
+  }
 
   const resolveAuthor = (a: CommitAuthor): string | null => {
     for (const candidate of identityCandidates(a)) {

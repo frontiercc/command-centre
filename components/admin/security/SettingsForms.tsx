@@ -16,13 +16,15 @@ export default function SettingsForms({ config, retrying, onRetry }: {
 }) {
   if (!config) {
     return (
-      <Notice
-        tone="error"
-        title="Your settings could not be loaded."
-        action={<button type="button" onClick={onRetry} disabled={retrying} className={B.secondary}>{retrying ? 'Loading...' : 'Try again'}</button>}
-      >
-        Nothing has been changed.
-      </Notice>
+      <div role="alert">
+        <Notice
+          tone="error"
+          title="Your settings could not be loaded."
+          action={<button type="button" onClick={onRetry} disabled={retrying} className={B.secondary}>{retrying ? 'Loading...' : 'Try again'}</button>}
+        >
+          Nothing has been changed.
+        </Notice>
+      </div>
     );
   }
   return (

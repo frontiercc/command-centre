@@ -44,13 +44,18 @@ describe('userIdByEmail', () => {
     expect(await userIdByEmail(client, '%')).toBeNull();
     expect(await userIdByEmail(client, 'na@t.local')).toBeNull();
   });
-  it('with both spellings stored, takes the one asked for, else the one seen last', async () => {
+  it('with two spellings stored, always takes the same one: linked, else lower case, else seen last', async () => {
+    const all = async () => new Set(await Promise.all(['ana@t.local', 'Ana@t.local', 'ANa@t.local'].map(e => userIdByEmail(client, e))));
     await addUser('capital', 'Ana@t.local', 50);
     await addUser('never', 'ANa@t.local', null);
-    expect(await userIdByEmail(client, 'ana@t.local')).toBe('capital');
+    expect(await all()).toEqual(new Set(['capital']));
     await addUser('small', 'ana@t.local', 10);
-    expect(await userIdByEmail(client, 'ana@t.local')).toBe('small');
-    expect(await userIdByEmail(client, 'Ana@t.local')).toBe('capital');
+    expect(await all()).toEqual(new Set(['small']));
+    // A link from somebody else's account does not count.
+    await sql.run(`INSERT INTO admin_users (id, email, password_hash, role, linked_cowork_user_id) VALUES ('a-ben', 'ben@t.local', 'x', 'pulse', 'never')`);
+    expect(await all()).toEqual(new Set(['small']));
+    await sql.run(`UPDATE admin_users SET linked_cowork_user_id = 'capital' WHERE id = 'a-ana'`);
+    expect(await all()).toEqual(new Set(['capital']));
   });
 });
 
@@ -64,6 +69,23 @@ describe('everywhere a person is looked up by email', () => {
     await addUser('small', 'ana@t.local', 10);
     expect(await ownUserId(session)).toBe('small');
     expect(await lookupOtelUserId(client, 'ANA@t.local', 'machine')).toBe('small');
+    await sql.run(`UPDATE admin_users SET linked_cowork_user_id = 'capital' WHERE id = 'a-ana'`);
+    expect(await ownUserId(session)).toBe('capital');
+    expect(await lookupOtelUserId(client, 'ana@t.local', 'machine')).toBe('capital');
+  });
+
+  it('telemetry, chat and Anthropic limits land on the same record when two spellings are stored', async () => {
+    const { resolveOtelUser } = await import('@/lib/otel/resolve-user');
+    const { resolveUserByEmail } = await import('@/lib/compliance/chat-sync');
+    const { userIdsByEmail } = await import('@/lib/finance/spend-review');
+    await addUser('capital', 'Ana@t.local');
+    await addUser('small', 'ana@t.local', 99);
+    await sql.run(`UPDATE admin_users SET linked_cowork_user_id = 'capital' WHERE id = 'a-ana'`);
+    const seen = await resolveOtelUser(client, { email: 'ana@t.local', installationId: 'machine', displayName: 'Ana', department: null, surface: 'cowork', nowS: 100, eventCount: 1 });
+    expect(seen).toEqual({ userId: 'capital', existing: true, created: false });
+    expect(await resolveUserByEmail(client, 'ANA@t.local', 'new-id', 100)).toBe('capital');
+    expect((await userIdsByEmail(['ana@T.local'])).get('ana@t.local')).toBe('capital');
+    expect(await userIds()).toEqual(['capital', 'small']);
   });
 
   it('the Claude chat sync uses the record already here', async () => {

@@ -33,6 +33,7 @@ import { and, eq, gte, inArray, lt, isNotNull, isNull, sql, type SQL } from 'dri
 import { openaiShown } from '@/lib/sources/openai-visibility';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { bestRecordFirst } from '@/lib/db/user-by-email';
 import { monthBounds } from '@/lib/finance/period';
 import { getCodeModelRates, priceTokens, type ModelRates, type TokenUsage } from '@/lib/pulse/code/rates';
 import { rankModelsByPrice, estimateCeilingUsd, modelPrice } from '@/lib/finance/model-tiering';
@@ -2026,7 +2027,7 @@ export async function userIdsByEmail(emails: string[]): Promise<Map<string, stri
   if (!wanted.length) return out;
   const client = await getTypedClient();
   const u = schema.users;
-  const rows = await inChunks(wanted, part => client.select({ id: u.id, email: u.email }).from(u).where(inArray(sql`lower(${u.email})`, part)));
+  const rows = await inChunks(wanted, part => client.select({ id: u.id, email: u.email }).from(u).where(inArray(sql`lower(${u.email})`, part)).orderBy(bestRecordFirst()));
   for (const r of rows) if (r.email && !out.has(r.email.toLowerCase())) out.set(r.email.toLowerCase(), r.id);
   return out;
 }
