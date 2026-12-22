@@ -65,7 +65,8 @@ export async function GET(
     const { start, end } = monthBounds(period);
     // Off in Admin → Work Pulse "Show Claude in Office and Google": no panel, as on FinOps.
     const officeShown = (await getAllConfig()).claudeInOfficeShown !== 'false';
-    const office = officeShown ? await officeSpendByUser(start, end, userId).then(summariseOfficeSpend).catch(() => null) : null;
+    // null: they used none this month. Left out of the answer: it could not be read.
+    const office = officeShown ? await officeSpendByUser(start, end, userId).then(summariseOfficeSpend).catch(() => undefined) : null;
     return NextResponse.json({
       ...review,
       office,

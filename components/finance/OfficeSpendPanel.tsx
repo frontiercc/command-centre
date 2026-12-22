@@ -45,10 +45,11 @@ function Spend({ usd, calls }: { usd: number | null; calls: number }) {
 }
 
 export default function OfficeSpendPanel({ data, scope = 'organisation' }: { data: OfficeSpendData | null | undefined; scope?: 'organisation' | 'person' }) {
-  // Only rendered while Office and Google are shown, so missing data is a failed load.
+  // A person who used none has null; on FinOps, which lists every app, missing data is always a failed load.
+  const failed = data === undefined || (data === null && scope === 'organisation');
   if (!data || data.byProduct.length === 0) return (
     <Panel title="Claude in Office and Google (estimate)" subtitle={scope === 'person' ? 'This month' : 'This month, not included in the totals above'}>
-      <Muted>{!data ? LOAD_FAILED : 'No use of Claude in Office or Google this month.'}</Muted>
+      <Muted>{failed ? LOAD_FAILED : 'No use of Claude in Office or Google this month.'}</Muted>
     </Panel>
   );
   const showPeople = scope === 'organisation';
