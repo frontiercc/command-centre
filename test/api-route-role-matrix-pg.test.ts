@@ -77,7 +77,7 @@ function queryOf(entry: MatrixEntry): string {
 
 function paramsFor(routePath: string): Record<string, string> {
   const params: Record<string, string> = {};
-  for (const m of routePath.matchAll(/\[(\w+)\]/g)) params[m[1]] = 'x';
+  for (const m of routePath.matchAll(/\[(\w+)\]/g)) params[m[1]] = routePath === 'library/[id]' ? '999999' : 'x'; // that route answers 404 to a non-number before its role check
   return params;
 }
 
@@ -111,7 +111,7 @@ beforeAll(async () => {
       department: 'Role Matrix Dept',
     });
     const s = await createSession({ userId: user.id, expiresAt });
-    sessionByRole.set(role, s.id);
+    sessionByRole.set(role, s.token); // the cookie carries the token; s.id is only its hash
   }
 }, 120_000);
 
@@ -124,6 +124,15 @@ afterAll(async () => {
 const discovered = discoverHandlers();
 
 describe('API route role matrix', () => {
+  // Signed-out callers are refused everywhere, so without this the whole matrix could pass unsigned.
+  it('signs every role in', async () => {
+    const { getAdminSession } = await import('@/lib/auth/admin-auth');
+    for (const role of ALL_ROLES) {
+      const session = await getAdminSession(buildRequest('x', 'GET', '', sessionByRole.get(role)!));
+      expect(session, role).toMatchObject({ authenticated: true, role });
+    }
+  });
+
   it('covers exactly the discovered route handlers', () => {
     const matrixKeys = Object.keys(ROUTE_ROLE_MATRIX).sort();
     const missing = discovered.filter((k) => !(k in ROUTE_ROLE_MATRIX));
