@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.2 (2026-12-22)
+
+- The Audit Log shows the right token count for a session.
+- The Dashboard briefing no longer compares active users with the number of people.
+- Report summaries are plain text, and are no longer cut off when you open the report.
+- Sample people show their own email addresses in Access & Keys.
+- No migrations.
+
 ## 1.8.1 (2026-12-22)
 
 - Cowork prompts are no longer counted twice when telemetry starts late.

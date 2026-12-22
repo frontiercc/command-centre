@@ -24,7 +24,6 @@ import {
   getSurfaceBreakdown,
   getRecentAlerts,
   getSnapshotsForPeriod,
-  getUserCount,
 } from '@/lib/db/queries';
 import { isOtelConfigured } from '@/lib/config';
 import { getTypedClient } from '@/lib/db/client';
@@ -88,10 +87,9 @@ export async function GET(request: NextRequest) {
   }
 
   // Gather all context
-  const [activeThisWeek, activeLastWeek, totalUsers, openAlerts, alertsBySeverity, recentAlerts, productSessions, openaiPresent, activeByVendor, tierMixByVendor] = await Promise.all([
+  const [activeThisWeek, activeLastWeek, openAlerts, alertsBySeverity, recentAlerts, productSessions, openaiPresent, activeByVendor, tierMixByVendor] = await Promise.all([
     getActiveUsersByVendor().then(v => v.claude + v.openai),
     getActiveUsersByVendor(Math.floor(Date.now() / 1000) - 7 * 86400).then(v => v.claude + v.openai),
-    getUserCount(),
     getOpenAlertCount(),
     getOpenAlertsBySeverity(),
     getRecentAlerts(10),
@@ -258,7 +256,7 @@ export async function GET(request: NextRequest) {
       githubTotalCommitsInMappedRepos: githubCommits7d > 0 ? briefingCount(githubCommits7d) : undefined,
     } : null,
     ...(useCases ? { useCases } : {}),
-    activeThisWeek: briefingCount(activeThisWeek), activeLastWeek: briefingCount(activeLastWeek), totalUsers: briefingCount(totalUsers),
+    activeThisWeek: briefingCount(activeThisWeek), activeLastWeek: briefingCount(activeLastWeek),
     // Open alerts, never anything else: named so the model cannot read it as another count.
     openAlertsTotal: briefingCount(openAlerts), openAlertsBySeverity: alertsBySeverity, otelConfigured,
     // Its Code count includes Codex prompts unlabelled, so it goes once OpenAI data exists.
@@ -266,7 +264,6 @@ export async function GET(request: NextRequest) {
     recentAlerts: recentAlerts.map(a => ({ severity: a.severity, title: a.title, type: a.alert_type, status: a.status })),
     snapshotSummary: {
       totalSnapshots: snapshots.length,
-      uniqueUsers: new Set(snapshots.map(s => s.user_id)).size,
       totalMessages: briefingCount(snapshots.reduce((s, r) => s + r.messages_sent, 0)),
       totalCodeCommits: briefingCount(snapshots.reduce((s, r) => s + r.code_commits, 0)),
     },
@@ -345,7 +342,7 @@ PRODUCTS AND SESSIONS:
 - "sessionsThisWeek" counts distinct sessions this week for each product, grouped as Chat (claudeChat = Claude Chat, chatgptChat = ChatGPT Chat), Work (claudeCowork = Claude Cowork, Claude in Office and Claude in Google together, chatgptWork = ChatGPT Work) and Code (claudeCode = Claude Code, codex = Codex). Always call them "sessions" (or "conversations" for Chat), never "events".
 - Name each product by its own name. NEVER describe ChatGPT or Codex activity as Cowork or Claude Code, and never add products together into one figure. A product that is absent from the data is not connected: do not mention it.
 - "activeUsersByVendor" (when present) is the number of people active this week with Claude and with OpenAI's products; activeThisWeek is the two added together, so a person using both is counted once in each.
-- Write activeThisWeek as "N active users", exactly as the dashboard does. NEVER set activeThisWeek or activeLastWeek against totalUsers or any other total: no "N of M", no share of all users. totalUsers is how many people Command Centre has a record for, not a ceiling on active users.
+- Write activeThisWeek as "N active users", exactly as the dashboard does. NEVER set activeThisWeek or activeLastWeek against any other total: no "N of M", no share of all users.
 
 WORK PULSE DATA UNDERSTANDING:
 - Report knowledge work by concrete activity first: the Work and Chat sessions in sessionsThisWeek, and workPulse.newWaysOfWorkingConfirmedAllTime (new ways of working a person has confirmed, counted since Command Centre started, not this week). Call them "new ways of working confirmed", never "capabilities".

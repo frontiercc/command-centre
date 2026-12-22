@@ -31,6 +31,7 @@
 //   docker compose exec hub node scripts/demo/14-so-what.cjs
 //   docker compose exec hub node scripts/demo/14-so-what.cjs --clean
 const { Client } = require('pg');
+const { linkSampleAccount } = require('./sample-account.cjs');
 const { randomBytes } = require('crypto');
 const { orgTimezone, workingTime } = require('./working-hours.cjs');
 
@@ -104,10 +105,10 @@ async function main() {
         VALUES ($1, $2, $3, $4, 'agent', $5, $5)
         ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, display_name = EXCLUDED.display_name, department = EXCLUDED.department`,
         [id, `${first.toLowerCase()}.${last.toLowerCase()}@acmecorp.example`, `${first} ${last}`, department, now]);
-      await c.query(`INSERT INTO admin_users (id, email, password_hash, display_name, role, department, linked_cowork_user_id, sso_enabled)
-        VALUES ($1, $2, '__otel_pending__', $3, 'pulse', $4, $1, 0)
-        ON CONFLICT (id) DO UPDATE SET department = EXCLUDED.department`,
-        [id, `${id}@ff-pending.invalid`, `${first} ${last}`, department]);
+      await linkSampleAccount(c, {
+        id, email: `${first.toLowerCase()}.${last.toLowerCase()}@acmecorp.example`, displayName: `${first} ${last}`,
+        department, replaceDepartment: true,
+      });
       return id;
     };
     // A Claude Chat conversation: each prompt graded, each reply recorded (never its text), and the

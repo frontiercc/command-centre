@@ -3,7 +3,7 @@
 
 // Postgres coverage for the Users group of
 // lib/db/queries.ts: getUsers, getDeactivatedUsers, deactivateUser,
-// reactivateUser, getUserById, getUserCount, getActiveUsersThisWeek, getActiveUsersLastWeek.
+// reactivateUser, getUserById, getActiveUsersThisWeek, getActiveUsersLastWeek.
 //
 // getActiveUsersThisWeek is the interesting one — a UNION of two per-surface
 // subqueries wrapped in COUNT(DISTINCT ...). No date-bucket
@@ -32,7 +32,6 @@ async function runSpec(): Promise<void> {
     const queries = await import('@/lib/db/queries');
     const {
       getUsers, getDeactivatedUsers, deactivateUser, reactivateUser, getUserById,
-      getUserCount,
       getActiveUsersThisWeek, getActiveUsersLastWeek,
     } = queries;
 
@@ -80,11 +79,6 @@ async function runSpec(): Promise<void> {
     expect(typeof u1?.last_seen_at).toBe('number');
     expect(await getUserById('does-not-exist')).toBeUndefined();
 
-    // ── getUserCount: Number()-coerced count, deactivated included ──────
-    const count = await getUserCount();
-    expect(count).toBe(4);
-    expect(typeof count).toBe('number');
-
     // ── getUsers: excludes deactivated by default, includes with flag ───
     const activeUsers = await getUsers();
     expect(activeUsers.map((u) => u.id).sort()).toEqual(['user-1', 'user-2', 'user-3']);
@@ -118,8 +112,6 @@ async function runSpec(): Promise<void> {
     expect(typeof deactivatedUser3?.deactivated_at).toBe('number');
     expect(deactivatedUser3?.deactivation_reason).toBe('integration-test');
     expect((await getDeactivatedUsers()).map((u) => u.id).sort()).toEqual(['user-3', 'user-4']);
-    // total count is unaffected by deactivation status
-    expect(await getUserCount()).toBe(4);
 
     await reactivateUser('user-3');
     const reactivatedUser3 = await getUserById('user-3');

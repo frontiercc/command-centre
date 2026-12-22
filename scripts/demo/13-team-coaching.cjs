@@ -22,6 +22,7 @@
 // --clean only clears these rows. load.cjs runs it before the other scripts, so none of them
 // finds last load's Team Coaching sessions and adds to them.
 const { Client } = require('pg');
+const { linkSampleAccount } = require('./sample-account.cjs');
 const { randomBytes } = require('crypto');
 const { orgTimezone, workingTime } = require('./working-hours.cjs');
 
@@ -151,10 +152,10 @@ async function main() {
           ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, display_name = EXCLUDED.display_name, department = EXCLUDED.department`,
           [id, `${first.toLowerCase()}.${last.toLowerCase()}@acmecorp.example`, `${first} ${last}`, team, now]);
         // The same linkage row 01-organisation.cjs gives everyone with a department.
-        await c.query(`INSERT INTO admin_users (id, email, password_hash, display_name, role, department, linked_cowork_user_id, sso_enabled)
-          VALUES ($1, $2, '__otel_pending__', $3, 'pulse', $4, $1, 0)
-          ON CONFLICT (id) DO UPDATE SET department = EXCLUDED.department`,
-          [id, `${id}@ff-pending.invalid`.toLowerCase(), `${first} ${last}`, team]);
+        await linkSampleAccount(c, {
+          id, email: `${first.toLowerCase()}.${last.toLowerCase()}@acmecorp.example`, displayName: `${first} ${last}`,
+          department: team, replaceDepartment: true,
+        });
       }
       // Kinds the team has not done in the last 30 days: one for the new starter alone, one to repeat.
       const doneKinds = new Set((await c.query(
