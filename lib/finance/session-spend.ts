@@ -13,6 +13,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { getCodeModelRates, priceTokens } from '@/lib/pulse/code/rates';
 import { SpendSplitAcc, type SpendSplit } from './where-money-went';
 import { chatgptConversationReplies } from './spend-review-openai';
@@ -29,9 +30,7 @@ export interface SessionSpend {
 type Row = Record<string, unknown>;
 
 async function rows(query: ReturnType<typeof sql>): Promise<Row[]> {
-  const client = await getTypedClient();
-  const res = await client.execute(query);
-  return (res as unknown as { rows: Row[] }).rows;
+  return rawAll<Row>(await getTypedClient(), query);
 }
 
 const num = (v: unknown): number => {

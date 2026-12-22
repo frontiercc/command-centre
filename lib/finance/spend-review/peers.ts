@@ -1,0 +1,267 @@
+// Copyright 2026 Lee James
+// SPDX-License-Identifier: Apache-2.0
+
+// Colleagues' sessions of the same kind of work, with any one person left out.
+import { and, eq, gte, inArray, lt, isNull } from 'drizzle-orm';
+import { schema } from '@/lib/db/schema';
+import type { ModelRates, TokenUsage } from '@/lib/pulse/code/rates';
+import { buildSessionTaskTypeMap } from '@/lib/finance/model-efficiency';
+import type { ReviewSurface } from '@/lib/finance/spend-review/types';
+import { type Client, chunks, inChunks } from '@/lib/finance/spend-review/batches';
+import { addUsage, addNum, type ModelTally, type TallyLike, newTally, tallySession, mainModel } from '@/lib/finance/spend-review/tally';
+import {
+  codeSpendBySession, coworkSpendBySession, chatgptSpendBySession, codexSpendBySession,
+} from '@/lib/finance/spend-review/session-spend';
+import { coworkTiers, sessionTools } from '@/lib/finance/spend-review/session-facts';
+
+function toolKey(type: 'skill' | 'connector', name: string): string {
+  return `${type}\u0000${name}`;
+}
+export function splitToolKey(key: string): ['skill' | 'connector', string] {
+  const i = key.indexOf('\u0000');
+  return [key.slice(0, i) as 'skill' | 'connector', key.slice(i + 1)];
+}
+
+export interface PeerKind {
+  users: { readonly size: number };
+  sessionCount: number;
+  sessionSpends: number[];
+  spendByModel: Map<string, number>;
+  toolUsers: Map<string, { readonly size: number }>;
+  toolSessions: Map<string, number>;
+  byModel: Map<string, TallyLike>;
+  usageByModel: Map<string, TokenUsage>;
+}
+
+/** One person's sessions of a kind of work over the peer window. */
+export interface UserKindShare {
+  sessions: number;
+  sessionSpends: number[];
+  spendByModel: Map<string, number>;
+  toolSessions: Map<string, number>;
+  /** Sessions by the model that carried most of their spend. */
+  byModel: Map<string, ModelTally>;
+  usageByModel: Map<string, TokenUsage>;
+}
+
+/** Everyone's sessions of each kind of work, kept per person so any one person can be left out. */
+interface Population {
+  byKind: Map<string, Map<string, UserKindShare>>;
+  toolNames: string[];
+}
+
+/**
+ * Everyone's sessions of the given kinds of work (keys `${surface}:${workKey}`)
+ * in the window. Built once; `peersExcluding` then gives any person's
+ * colleagues, so the index and each review work routes out the same way.
+ */
+export async function buildPopulation(client: Client, rates: ModelRates, start: number, end: number, kindKeys: string[]): Promise<Population> {
+  // Codex sessions ('codex:' ids) carry Claude Code's kinds of work and ChatGPT
+  // conversations ('chatgpt:' ids) Cowork's, but each is its own population: a
+  // person's ChatGPT work is compared with colleagues' ChatGPT work only.
+  const wantedKinds = new Set(kindKeys);
+  const kindsOf = (prefix: string) => kindKeys.filter(k => k.startsWith(`${prefix}:`)).map(k => k.slice(prefix.length + 1));
+  const codeKinds = [...new Set([...kindsOf('code'), ...kindsOf('codex')])];
+  const coworkKinds = [...new Set([...kindsOf('cowork'), ...kindsOf('chatgpt')])];
+  const sessionKind = new Map<string, string>(); // sessionId → `${surface}:${kind}`
+  const sessionTier = new Map<string, number>();
+
+  if (codeKinds.length) {
+    const csc = schema.codeSessionClassifications;
+    const css = schema.codeSessionStats;
+    const rows = await client
+      .select({ session_id: csc.session_id, work_type: csc.work_type, tier: csc.tier })
+      .from(csc)
+      .innerJoin(css, eq(css.session_id, csc.session_id))
+      .where(and(inArray(csc.work_type, codeKinds), eq(csc.status, 'classified'), gte(css.last_at, start), lt(css.first_at, end)));
+    for (const r of rows) {
+      const kind = `${r.session_id.startsWith('codex:') ? 'codex' : 'code'}:${r.work_type}`;
+      if (!wantedKinds.has(kind)) continue;
+      sessionKind.set(r.session_id, kind);
+      sessionTier.set(r.session_id, Number(r.tier));
+    }
+  }
+
+  if (coworkKinds.length) {
+    // Candidate sessions carrying any of the labels, then the same per-session
+    // collapse every person's own sessions go through.
+    const pc = schema.pulseClassifications;
+    const cm = schema.coworkMessages;
+    const cand = await client
+      .selectDistinct({ session_id: cm.session_id })
+      .from(pc)
+      .innerJoin(cm, eq(cm.id, pc.cowork_message_id))
+      .where(and(inArray(pc.task_type, coworkKinds), isNull(cm.product), gte(cm.occurred_at, start), lt(cm.occurred_at, end)));
+    for (const part of chunks(cand.map(r => r.session_id))) {
+      for (const [sid, kind] of await buildSessionTaskTypeMap(client, part)) {
+        const key = `${sid.startsWith('chatgpt:') ? 'chatgpt' : 'cowork'}:${kind}`;
+        if (wantedKinds.has(key)) sessionKind.set(sid, key);
+      }
+    }
+  }
+
+  const idsOf = (surface: ReviewSurface) => [...sessionKind.entries()].filter(([, k]) => k.startsWith(`${surface}:`)).map(([sid]) => sid);
+  const codeIds = idsOf('code');
+  const coworkIds = idsOf('cowork');
+  const chatgptIds = idsOf('chatgpt');
+  const codexIds = idsOf('codex');
+  const accs = [
+    ...(await codeSpendBySession(client, rates, start, end, { sessionIds: codeIds }, new Set())).values(),
+    ...(await coworkSpendBySession(client, rates, start, end, { sessionIds: coworkIds })).values(),
+    ...(chatgptIds.length ? (await chatgptSpendBySession(client, rates, start, end, { sessionIds: chatgptIds })).accs.values() : []),
+    ...(codexIds.length ? (await codexSpendBySession(client, rates, start, end, { sessionIds: codexIds })).values() : []),
+  ];
+  const tools = await sessionTools(client, [...codeIds, ...coworkIds, ...chatgptIds, ...codexIds]);
+  for (const [sid, tier] of await coworkTiers(client, [...coworkIds, ...chatgptIds])) sessionTier.set(sid, tier);
+  const cws = schema.coworkSessionStats;
+  const produced = new Map((await inChunks(coworkIds, part => client
+    .select({ session_id: cws.session_id, produced: cws.produced_output })
+    .from(cws).where(inArray(cws.session_id, part)))).map(r => [r.session_id, r.produced == null ? null : Number(r.produced) === 1]));
+
+  const byKind = new Map<string, Map<string, UserKindShare>>();
+  const toolNames = new Set<string>();
+  for (const acc of accs) {
+    const kind = sessionKind.get(acc.sessionId);
+    if (!kind) continue;
+    const users = byKind.get(kind) ?? new Map<string, UserKindShare>();
+    byKind.set(kind, users);
+    const u: UserKindShare = users.get(acc.userId) ?? { sessions: 0, sessionSpends: [], spendByModel: new Map(), toolSessions: new Map(), byModel: new Map(), usageByModel: new Map() };
+    users.set(acc.userId, u);
+    u.sessions += 1;
+    if (acc.priced) u.sessionSpends.push(acc.spend);
+    for (const [m, v] of acc.spendByModel) addNum(u.spendByModel, m, v);
+    for (const [m, us] of acc.usageByModel) addUsage(u.usageByModel, m, us);
+    const main = mainModel(acc.spendByModel);
+    if (main) {
+      const t = u.byModel.get(main) ?? newTally();
+      u.byModel.set(main, t);
+      tallySession(t, { userId: acc.userId, spend: acc.priced ? acc.spend : null, produced: produced.get(acc.sessionId) ?? null, tier: sessionTier.get(acc.sessionId) ?? null });
+    }
+    const t = tools.get(acc.sessionId);
+    if (!t) continue;
+    for (const [type, names] of [['skill', t.skills], ['connector', t.connectors]] as const) {
+      for (const name of names) {
+        addNum(u.toolSessions, toolKey(type, name), 1);
+        toolNames.add(name);
+      }
+    }
+  }
+  return { byKind, toolNames: [...toolNames] };
+}
+
+/**
+ * Everyone's figures for one kind of work, added up once. Colleagues for any
+ * one person are these totals with that person taken out (peersExcluding),
+ * rather than everyone else added up again for each person: that was a pass
+ * over the whole population per person, about 100 million steps at 10,000
+ * people.
+ */
+interface PeerTotals {
+  users: number;
+  sessionCount: number;
+  /** Ascending. */
+  sessionSpends: number[];
+  spendByModel: Map<string, { sum: number; users: number }>;
+  toolUsers: Map<string, number>;
+  toolSessions: Map<string, number>;
+  byModel: Map<string, { people: number; sessions: number; spends: number[]; measured: number; produced: number; tiered: number; deep: number }>;
+  usageByModel: Map<string, { usage: TokenUsage; users: number }>;
+}
+
+const peerTotalsCache = new WeakMap<Map<string, UserKindShare>, PeerTotals>();
+const ascending = (a: number, b: number) => a - b;
+
+function peerTotals(pop: Map<string, UserKindShare>): PeerTotals {
+  const cached = peerTotalsCache.get(pop);
+  if (cached) return cached;
+  const t: PeerTotals = { users: 0, sessionCount: 0, sessionSpends: [], spendByModel: new Map(), toolUsers: new Map(), toolSessions: new Map(), byModel: new Map(), usageByModel: new Map() };
+  for (const u of pop.values()) {
+    t.users += 1;
+    t.sessionCount += u.sessions;
+    for (const v of u.sessionSpends) t.sessionSpends.push(v);
+    for (const [m, v] of u.spendByModel) { const e = t.spendByModel.get(m) ?? { sum: 0, users: 0 }; e.sum += v; e.users += 1; t.spendByModel.set(m, e); }
+    for (const [k, n] of u.toolSessions) { addNum(t.toolSessions, k, n); addNum(t.toolUsers, k, 1); }
+    for (const [m, tl] of u.byModel) {
+      const e = t.byModel.get(m) ?? { people: 0, sessions: 0, spends: [], measured: 0, produced: 0, tiered: 0, deep: 0 };
+      e.people += tl.people.size;
+      e.sessions += tl.sessions;
+      for (const v of tl.spends) e.spends.push(v);
+      e.measured += tl.measured; e.produced += tl.produced; e.tiered += tl.tiered; e.deep += tl.deep;
+      t.byModel.set(m, e);
+    }
+    for (const [m, us] of u.usageByModel) {
+      const e = t.usageByModel.get(m) ?? { usage: { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 }, users: 0 };
+      e.usage = { inputTokens: e.usage.inputTokens + us.inputTokens, outputTokens: e.usage.outputTokens + us.outputTokens, cacheCreationTokens: e.usage.cacheCreationTokens + us.cacheCreationTokens, cacheReadTokens: e.usage.cacheReadTokens + us.cacheReadTokens };
+      e.users += 1;
+      t.usageByModel.set(m, e);
+    }
+  }
+  t.sessionSpends.sort(ascending);
+  for (const e of t.byModel.values()) e.spends.sort(ascending);
+  peerTotalsCache.set(pop, t);
+  return t;
+}
+
+/** `all` (ascending) without one occurrence of each value in `remove`. */
+function withoutValues(all: number[], remove: number[]): number[] {
+  if (remove.length === 0) return all;
+  const r = [...remove].sort(ascending);
+  const out: number[] = [];
+  let j = 0;
+  for (const v of all) {
+    if (j < r.length && v === r[j]) { j += 1; continue; }
+    out.push(v);
+  }
+  return out;
+}
+
+/** Colleagues for one kind of work: everyone in it but `userId`. Exactly what adding up everyone else gives. */
+export function peersExcluding(pop: Map<string, UserKindShare>, userId: string): PeerKind {
+  const t = peerTotals(pop);
+  const u = pop.get(userId);
+  const size = (n: number) => ({ size: n });
+  const spendByModel = new Map<string, number>();
+  for (const [m, e] of t.spendByModel) {
+    const mine = u?.spendByModel.get(m);
+    const users = e.users - (mine !== undefined ? 1 : 0);
+    if (users > 0) spendByModel.set(m, e.sum - (mine ?? 0));
+  }
+  const toolUsers = new Map<string, { readonly size: number }>();
+  const toolSessions = new Map<string, number>();
+  for (const [k, n] of t.toolUsers) {
+    const users = n - (u?.toolSessions.has(k) ? 1 : 0);
+    if (users > 0) {
+      toolUsers.set(k, size(users));
+      toolSessions.set(k, (t.toolSessions.get(k) ?? 0) - (u?.toolSessions.get(k) ?? 0));
+    }
+  }
+  const byModel = new Map<string, TallyLike>();
+  for (const [m, e] of t.byModel) {
+    const mine = u?.byModel.get(m);
+    const people = e.people - (mine ? mine.people.size : 0);
+    if (people <= 0 && !mine) continue;
+    if (people <= 0) continue;
+    byModel.set(m, {
+      people: size(people),
+      sessions: e.sessions - (mine?.sessions ?? 0),
+      spends: mine ? withoutValues(e.spends, mine.spends) : e.spends,
+      measured: e.measured - (mine?.measured ?? 0), produced: e.produced - (mine?.produced ?? 0),
+      tiered: e.tiered - (mine?.tiered ?? 0), deep: e.deep - (mine?.deep ?? 0),
+    });
+  }
+  const usageByModel = new Map<string, TokenUsage>();
+  for (const [m, e] of t.usageByModel) {
+    const mine = u?.usageByModel.get(m);
+    if (e.users - (mine ? 1 : 0) <= 0) continue;
+    usageByModel.set(m, mine ? {
+      inputTokens: e.usage.inputTokens - mine.inputTokens, outputTokens: e.usage.outputTokens - mine.outputTokens,
+      cacheCreationTokens: e.usage.cacheCreationTokens - mine.cacheCreationTokens, cacheReadTokens: e.usage.cacheReadTokens - mine.cacheReadTokens,
+    } : { ...e.usage });
+  }
+  return {
+    users: size(t.users - (u ? 1 : 0)),
+    sessionCount: t.sessionCount - (u?.sessions ?? 0),
+    sessionSpends: u ? withoutValues(t.sessionSpends, u.sessionSpends) : t.sessionSpends,
+    spendByModel, toolUsers, toolSessions, byModel, usageByModel,
+  };
+}

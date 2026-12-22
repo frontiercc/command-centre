@@ -1,0 +1,23 @@
+// Copyright 2026 Lee James
+// SPDX-License-Identifier: Apache-2.0
+
+// Database reads over long lists of ids, split into batches.
+import { getTypedClient } from '@/lib/db/client';
+
+const CHUNK = 1000;
+
+export type Client = Awaited<ReturnType<typeof getTypedClient>>;
+
+export function chunks<T>(arr: T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += CHUNK) out.push(arr.slice(i, i + CHUNK));
+  return out;
+}
+
+export async function inChunks<T, R>(ids: T[], fn: (part: T[]) => Promise<R[]>): Promise<R[]> {
+  const out: R[] = [];
+  // One row at a time: spreading a part's rows into push() passes each row as an argument, which
+  // overflows the call stack once a part returns more than about a hundred thousand rows.
+  for (const part of chunks(ids)) for (const row of await fn(part)) out.push(row);
+  return out;
+}
