@@ -5,8 +5,7 @@
 // standard pattern: getTypedClient() + schema.<table> for
 // straightforward single-table aggregates/lookups (via the query builder, so
 // bigint columns like created_at/updated_at decode to `number` automatically),
-// and rawAll() (mirrors lib/db/queries.ts + app/api/pulse/cio/
-// route.ts) for the composite multi-subquery-join gamification-signal reads
+// and rawAll() (lib/db/raw.ts) for the composite multi-subquery-join gamification-signal reads
 // (browse listing, leaderboard, rank window function, skills-to-try,
 // dept-picks, recent entries, dept breakdown) — every COUNT/SUM aggregate
 // from those raw reads is Number()-coerced (bigint/numeric come

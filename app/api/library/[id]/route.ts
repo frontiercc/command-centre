@@ -5,8 +5,8 @@
 // standard pattern: getTypedClient() + schema.<table> for
 // straightforward selects/aggregates (bigint columns like created_at/
 // updated_at get decoded to `number` automatically via the query builder's
-// schema-aware codec), and rawAll() (mirrors lib/db/queries.ts
-// + app/api/pulse/cio/route.ts) for the usage reads.
+// schema-aware codec), and rawAll() (lib/db/raw.ts)
+// for the usage reads.
 // The usage figures (daily counts, top users, totals) are raw reads over one
 // per-entry source chosen by entry type, the same uses the Board list counts.
 // Every raw-SQL COUNT/AVG aggregate is

@@ -55,9 +55,14 @@ describe('POST /api/admin/mfa/setup', () => {
     const secret = totp.generateTotpSecret();
     const res = await send({ secret, code: totp.currentTotpCode(secret) });
     expect(res.status).toBe(200);
-    expect((await res.json()).recoveryCodes).toHaveLength(10);
+    const codes = (await res.json()).recoveryCodes as string[];
+    expect(codes).toHaveLength(10);
     expect((await state()).totp_enabled).toBe(1);
-    expect(await recoveryCodes()).toBe(10);
+    // What was saved is what the person was given: their secret, and codes that match.
+    const { readTotpSeed } = await import('@/lib/db/admin-queries');
+    expect(readTotpSeed(UID, (await state()).totp_secret)).toBe(secret);
+    const saved = await sql.all<{ code_hash: string }>('SELECT code_hash FROM totp_recovery_codes WHERE user_id = ?', [UID]);
+    expect(saved.map(r => r.code_hash).sort()).toEqual(codes.map(totp.hashRecoveryCode).sort());
   });
   it('does not replace a working setup', async () => {
     const first = totp.generateTotpSecret();

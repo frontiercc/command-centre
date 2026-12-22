@@ -26,7 +26,7 @@ beforeAll(async () => {
   const t = await createTestDatabase();
   cleanup = t.cleanup;
   ({ GET } = await import('@/app/api/pulse/reply-outcomes/route'));
-  await t.sql.run(`INSERT INTO users (id, email, department) VALUES ('sales1', 'sales1@test.local', 'Sales'), ('fin1', 'fin1@test.local', 'Finance')`);
+  await t.sql.run(`INSERT INTO users (id, email, department) VALUES ('sales1', 'sales1@test.local', 'Sales'), ('fin1', 'fin1@test.local', 'Finance'), ('none1', 'none1@test.local', NULL)`);
   for (const user of ['sales1', 'fin1']) {
     await t.sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, source, content_full, occurred_at, reply_opening, reply_outcome, miss_reason, miss_note)
       VALUES (?, ?, ?, 'code_user_message', 'code', 'otel', ?, ?, 'ok', 'gave_up', 'blocked', 'could not finish')`, [`m-${user}`, `s-${user}`, user, `Fix the build for ${user}`, Math.floor(Date.now() / 1000) - 3600]);
@@ -44,8 +44,10 @@ describe("GET /api/pulse/reply-outcomes for one person's missed answers", () => 
   });
   it('refuses another department, no department, and a viewer', async () => {
     expect((await open('pulse', 'Sales', 'fin1')).status).toBe(403);
-    expect((await open('code', null, 'fin1')).status).toBe(403);
-    expect((await open('viewer', null, 'fin1')).status).toBe(403);
+    // Two people without a department are not colleagues.
+    expect((await open('code', null, 'none1')).status).toBe(403);
+    // A viewer sees organisation figures, not a person's, even in their own department.
+    expect((await open('viewer', 'Finance', 'fin1')).status).toBe(403);
   });
   it('gives a colleague in the same department the figures but not the prompts', async () => {
     const { status, body } = await open('pulse', 'Sales', 'sales1');

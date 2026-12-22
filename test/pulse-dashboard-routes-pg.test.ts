@@ -22,9 +22,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
-const mockSession: { authenticated: boolean; role?: string; email?: string; department?: string | null } = {
+const mockSession: { authenticated: boolean; userId: string; role?: string; email?: string; department?: string | null } = {
   authenticated: true,
   role: 'admin',
+  userId: 'admin1',
   email: 'me@test.com',
 };
 

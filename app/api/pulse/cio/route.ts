@@ -3,8 +3,8 @@
 
 // Async Drizzle on Postgres. Follows the
 // standard pattern: getTypedClient() + schema.<table> +
-// query-builder groupBy/orderBy for most aggregates, and a local rawAll()
-// facade for the one date-bucket read (month
+// query-builder groupBy/orderBy for most aggregates, and a raw
+// query for the one date-bucket read (month
 // bucketing via to_char AT TIME ZONE 'UTC', mirroring lib/db/
 // queries.ts + lib/pulse/stickiness.ts). Every raw-SQL COUNT/SUM/AVG
 // aggregate is Number()-coerced (bigint/numeric come back as

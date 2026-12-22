@@ -22,8 +22,11 @@ describe('reportSummary', () => {
   it('shortens long text at a whole word', () => {
     const summary = reportSummary(`## Executive summary\n${'word '.repeat(400)}`);
     expect(summary.length).toBeLessThanOrEqual(1501);
+    expect(summary.length).toBeGreaterThan(1400);
     expect(summary).toMatch(/ word…$/);
-    expect(reportSummary('word '.repeat(100)).length).toBeLessThanOrEqual(201);
+    const opening = reportSummary('word '.repeat(100));
+    expect(opening.length).toBeLessThanOrEqual(201);
+    expect(opening.length).toBeGreaterThan(150);
   });
   it('gives nothing for an empty report', () => {
     expect(reportSummary('')).toBe('');
