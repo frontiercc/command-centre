@@ -86,7 +86,7 @@ ChatGPT and Codex support is in preview, and we are looking for organisations on
 
 ## How it works
 
-Command Centre is two parts that you run, plus a **PostgreSQL database**. The **Hub** is the web application you sign in to; it also fetches activity from Anthropic's Compliance API (Claude Chat, Claude Cowork and Claude Code) and OpenAI's (ChatGPT and Codex). The **collector** receives the activity Claude Code, Claude Cowork and Claude in Office and Google apps send. Where they run depends on how you use it:
+Command Centre is two parts that you run, plus a **PostgreSQL database**. The **Hub** is the web application you sign in to; it also fetches activity from Anthropic's Compliance API (Claude Chat, Claude Cowork and Claude Code) and OpenAI's (ChatGPT and Codex). The **collector** is an OpenTelemetry (OTel) Collector: Claude Code, Claude Cowork and Claude in Office and Google apps send their activity to it as OpenTelemetry data, and it passes that on to the Hub. Where they run depends on how you use it:
 
 | | On your computer | On one server | On AWS or Azure |
 |---|---|---|---|
