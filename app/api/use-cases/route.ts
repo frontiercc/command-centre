@@ -6,6 +6,7 @@ import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
 import { createUseCase, listUseCases } from '@/lib/usecases/queries';
+import { keptFigures } from '@/lib/kept-figures';
 import { getUseCasePlatformSessions, getUseCaseProductSessions, getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity } from '@/lib/usecases/platform-sessions';
 import { shownLifecycle } from '@/lib/usecases/lifecycle';
 import { openaiShown } from '@/lib/sources/openai-visibility';
@@ -37,15 +38,18 @@ export async function GET(request: NextRequest) {
   // Claude / OpenAI column (lib/usecases/platform-sessions.ts).
   const shown = await openaiShown();
   // The same sessions per product (Claude Cowork, Claude Code, ChatGPT, Codex), which the column shows.
-  const nowS = Math.floor(Date.now() / 1000);
-  // This week's sessions too: the lifecycle counts them, the 13 weeks do not.
-  // With ChatGPT and Codex hidden, which use cases had work there: the stage counts it, the figures don't.
-  const [platforms, products, thisWeek, hidden] = await Promise.all([
-    getUseCasePlatformSessions(nowS, { openaiShown: shown }),
-    getUseCaseProductSessions(nowS, { openaiShown: shown }),
-    getUseCaseSessionsThisWeek(nowS, { openaiShown: shown }),
-    shown ? Promise.resolve(new Set<string>()) : getUseCasesWithHiddenActivity(nowS),
-  ]);
+  // Counted over a quarter of matched sessions, so kept a few minutes (lib/kept-figures.ts); the use cases themselves are read afresh.
+  const [platforms, products, thisWeek, hidden] = await keptFigures(`use-case-sessions:${shown ? 'all' : 'claude'}`, () => {
+    const nowS = Math.floor(Date.now() / 1000);
+    return Promise.all([
+      getUseCasePlatformSessions(nowS, { openaiShown: shown }),
+      getUseCaseProductSessions(nowS, { openaiShown: shown }),
+      // This week's sessions too: the lifecycle counts them, the 13 weeks do not.
+      getUseCaseSessionsThisWeek(nowS, { openaiShown: shown }),
+      // With ChatGPT and Codex hidden, which use cases had work there: the stage counts it, the figures don't.
+      shown ? Promise.resolve(new Set<string>()) : getUseCasesWithHiddenActivity(nowS),
+    ]);
+  });
   const res = NextResponse.json(rows.map(uc => ({
     ...uc,
     // An archived use case is no longer tracked: no stage (null), not the stale one.

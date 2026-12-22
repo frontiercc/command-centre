@@ -13,6 +13,7 @@ import { logAccess } from '@/lib/audit/log';
 import { errorResponse } from '@/lib/api/errors';
 import { OPEN_ROUTE_BODY_LIMIT, readJsonLimited } from '@/lib/api/body';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
+import { keptFigures } from '@/lib/kept-figures';
 import { groupsByTeam, loadWorkData, peopleFrom } from '@/lib/pulse/cowork/work-groups';
 import { getWorkFinds } from '@/lib/pulse/cowork/so-what-finds';
 import { recordDecision, undoDecision, listDecisions } from '@/lib/pulse/code/decision-log';
@@ -69,7 +70,7 @@ async function handle(request: NextRequest, session: Session, mode: 'decide' | '
   const where = `${mode} card=${body.card} department=${body.department}`;
   try {
     const vendor = await visibleVendor(null);
-    const data = await loadWorkData(vendor);
+    const data = await keptFigures(`so-what-data:${vendor}`, () => loadWorkData(vendor));
     const groups = groupsByTeam(peopleFrom(data));
     // An admin decides for any team and for the cards about the whole organisation; a manager only
     // for their own team.

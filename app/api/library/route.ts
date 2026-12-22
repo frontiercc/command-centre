@@ -6,24 +6,21 @@
 // straightforward single-table aggregates/lookups (via the query builder, so
 // bigint columns like created_at/updated_at decode to `number` automatically),
 // and rawAll() (lib/db/raw.ts) for the composite multi-subquery-join gamification-signal reads
-// (browse listing, leaderboard, rank window function, skills-to-try,
-// dept-picks, recent entries, dept breakdown) — every COUNT/SUM aggregate
+// (browse listing, skills-to-try, dept-picks, recent entries) — every COUNT/SUM aggregate
 // from those raw reads is Number()-coerced (bigint/numeric come
 // back as STRINGS on Postgres), and every entries-table bigint column
 // (created_at/updated_at) touched by a raw read is likewise coerced, since
 // raw execute() bypasses the query builder's schema-aware bigint codec.
 //
-// Two strict-Postgres query shapes:
+// One strict-Postgres query shape:
 //   - deptPicks: Postgres requires every non-aggregated SELECT column to be
 //     part of the GROUP BY. Since `name` is UNIQUE (not just grouped-by),
 //     grouping by the rest of the entry columns changes nothing about the result.
-//   - deptBreakdown: Postgres does not allow SELECT-list aliases in HAVING
-//     (only in ORDER BY/GROUP BY), so the aggregate expression is repeated
-//     verbatim in the HAVING clause.
 //
 // Case-insensitive search: the `q` name/description search uses
 // ILIKE, since Postgres LIKE is case-sensitive.
 import { entryProducts } from '@/lib/library/products';
+import { boardFigures, usesTable } from '@/lib/library/board-figures';
 import { boardUses, hideOpenAiOnlyEntries } from '@/lib/library/visible-uses';
 import { NextRequest, NextResponse } from 'next/server';
 import { normaliseSourceUrl, SOURCE_URL_ERROR } from '@/lib/library/source-url';
@@ -34,7 +31,6 @@ import { rawAll } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { alias } from 'drizzle-orm/pg-core';
-import { getConnectorReadWriteCounts } from '@/lib/pulse/mcp-classify';
 import { notBoardHiddenConnector, entryNotBoardHidden } from '@/lib/library/built-in-connectors';
 
 export const dynamic = 'force-dynamic';
@@ -79,9 +75,7 @@ export async function GET(req: NextRequest) {
   const perPage = Math.min(200, Math.max(1, parseInt(searchParams.get('per_page') ?? '20', 10)));
 
   const client = await getTypedClient();
-  const now = Math.floor(Date.now() / 1000);
-  const weekAgo = now - 7 * 86400;
-  const twoWeeksAgo = now - 14 * 86400;
+  const weekAgo = Math.floor(Date.now() / 1000) - 7 * 86400;
   const userId = session.userId ?? '';
   // Stage 1: who the caller is, and which uses the Board counts. Neither
   // depends on the other, so both are looked up at the same time.
@@ -166,16 +160,6 @@ export async function GET(req: NextRequest) {
   // so interpolating it via sql.raw is safe.
   const orderBy = orderMap[sort] ?? orderMap.most_used;
 
-  // Skill uses and connector uses as one set, tagged by kind, so a connector
-  // counts its connector uses and a skill its skill uses, and a skill and a
-  // connector that share a name never mix. Connector uses leave out the same
-  // built-in servers as everywhere else on the Board.
-  const allUses = sql`(
-    SELECT 'skill' AS kind, skill_name AS name, user_id, occurred_at FROM ${uses.skills}
-    UNION ALL
-    SELECT 'connector' AS kind, mcp_server AS name, user_id, occurred_at FROM ${uses.connectors}
-    WHERE ${notBoardHiddenConnector(sql.raw('mcp_server'))}
-  ) AS board_uses`;
   const entryKind = sql`(CASE WHEN e.type = 'connector' THEN 'connector' ELSE 'skill' END)`;
 
   // Aliased `e`, so the raw hideOpenAiOnlyEntries() condition (written against
@@ -195,6 +179,11 @@ export async function GET(req: NextRequest) {
       ? or(eq(e.is_published, 0), isNull(e.department), ...callerDepts.map(d => eq(e.department, d)))
       : or(eq(e.is_published, 0), isNull(e.department));
 
+  // How often everything is used: kept figures, the same for everyone (lib/library/board-figures.ts).
+  const figures = await boardFigures(uses);
+  // The caller's own standing, even outside the top five.
+  const myRank = figures.people.findIndex(p => p.user_id === personId);
+
   // Stage 3: every read below depends only on the caller and filters worked
   // out above, not on each other, so they all run at the same time.
   const [
@@ -203,15 +192,11 @@ export async function GET(req: NextRequest) {
     unclaimedRows,
     unclaimedInUseRows,
     statsRows,
-    weekInvRows,
     newThisWeekRows,
-    leaderboardRaw,
-    userRankRaw,
     skillsToTryRaw,
     deptPicksRaw,
     recentEntriesRaw,
-    deptBreakdownRaw,
-    readWriteCounts,
+    leaderNames,
   ] = await Promise.all([
     rawAll<LibraryEntry>(client, sql`
     SELECT
@@ -221,16 +206,12 @@ export async function GET(req: NextRequest) {
       COALESCE(inv.ucnt, 0) AS user_count,
       COALESCE(v.vcnt, 0)   AS vote_count,
       COALESCE(mv.voted, 0) AS user_voted,
-      COALESCE(wk.wcnt, 0)  AS week_count,
-      COALESCE(wk.wucnt, 0) AS week_user_count,
-      COALESCE(pw.pcnt, 0)  AS prev_week_count
+      COALESCE(inv.wcnt, 0)  AS week_count,
+      COALESCE(inv.wucnt, 0) AS week_user_count,
+      COALESCE(inv.pcnt, 0)  AS prev_week_count
     FROM skill_library_entries e
     LEFT JOIN users u ON u.id = e.author_user_id
-    LEFT JOIN (
-      SELECT kind, name, COUNT(*) AS cnt, COUNT(DISTINCT user_id) AS ucnt
-      FROM ${allUses}
-      GROUP BY kind, name
-    ) inv ON inv.name = e.name AND inv.kind = ${entryKind}
+    LEFT JOIN ${usesTable(figures)} ON inv.name = e.name AND inv.kind = ${entryKind}
     LEFT JOIN (
       SELECT entry_id, COUNT(*) AS vcnt FROM skill_library_votes GROUP BY entry_id
     ) v ON v.entry_id = e.id
@@ -238,18 +219,6 @@ export async function GET(req: NextRequest) {
       SELECT DISTINCT entry_id, 1 AS voted FROM skill_library_votes
       WHERE ${voterIds.length ? sql`voter_user_id IN (${sql.join(voterIds.map(id => sql`${id}`), sql`, `)})` : sql`false`}
     ) mv ON mv.entry_id = e.id
-    LEFT JOIN (
-      SELECT kind, name, COUNT(*) AS wcnt, COUNT(DISTINCT user_id) AS wucnt
-      FROM ${allUses}
-      WHERE occurred_at >= ${weekAgo}
-      GROUP BY kind, name
-    ) wk ON wk.name = e.name AND wk.kind = ${entryKind}
-    LEFT JOIN (
-      SELECT kind, name, COUNT(*) AS pcnt
-      FROM ${allUses}
-      WHERE occurred_at >= ${twoWeeksAgo} AND occurred_at < ${weekAgo}
-      GROUP BY kind, name
-    ) pw ON pw.name = e.name AND pw.kind = ${entryKind}
     ${whereSql}
     ORDER BY ${sql.raw(orderBy)}
     LIMIT ${perPage} OFFSET ${(page - 1) * perPage}
@@ -269,7 +238,7 @@ export async function GET(req: NextRequest) {
     SELECT COUNT(*) AS cnt FROM skill_library_entries e
     WHERE e.is_published = 0 AND e.source = 'org' AND ${entryNotBoardHidden(sql.raw('e.type'), sql.raw('e.name'))}
     ${openAiScope ? sql`AND ${openAiScope}` : sql``}
-    AND EXISTS (SELECT 1 FROM ${allUses} WHERE board_uses.name = e.name AND board_uses.kind = ${entryKind})
+    AND EXISTS (SELECT 1 FROM ${usesTable(figures)} WHERE inv.name = e.name AND inv.kind = ${entryKind})
   `),
 
     // The headline stats and the capability figures read the same entries
@@ -286,51 +255,8 @@ export async function GET(req: NextRequest) {
 
     client
       .select({ cnt: sql<number | string>`COUNT(*)` })
-      .from(csi)
-      .where(and(gte(csi.occurred_at, weekAgo), uses.claudeOnly)),
-
-    client
-      .select({ cnt: sql<number | string>`COUNT(*)` })
       .from(e)
       .where(and(gte(e.created_at, weekAgo), eq(e.source, 'org'), notHidden, openAiScope, visibilityWhere)),
-
-    rawAll<{
-    user_id: string; display_name: string | null;
-    skill_count: number | string; connector_count: number | string; total_count: number | string;
-  }>(client, sql`
-    SELECT
-      u.id AS user_id,
-      u.display_name,
-      COALESCE(s.skill_count, 0)     AS skill_count,
-      COALESCE(c.connector_count, 0) AS connector_count,
-      COALESCE(s.skill_count, 0) + COALESCE(c.connector_count, 0) AS total_count
-    FROM users u
-    LEFT JOIN (SELECT user_id, COUNT(*) AS skill_count FROM ${uses.skills} GROUP BY user_id) s ON s.user_id = u.id
-    LEFT JOIN (SELECT user_id, COUNT(*) AS connector_count FROM ${uses.connectors} WHERE ${notBoardHiddenConnector(sql.raw('mcp_server'))} GROUP BY user_id) c ON c.user_id = u.id
-    WHERE COALESCE(s.skill_count, 0) + COALESCE(c.connector_count, 0) > 0
-    ORDER BY total_count DESC
-    LIMIT 5
-  `),
-
-    // Current user's rank (even if outside top 5) — window function, kept raw.
-    personId ? rawAll<{
-    rank: number | string; total_count: number | string; skill_count: number | string; connector_count: number | string;
-  }>(client, sql`
-    SELECT ranked.rank, ranked.total_count, ranked.skill_count, ranked.connector_count
-    FROM (
-      SELECT
-        u.id AS user_id,
-        COALESCE(s.skill_count, 0)     AS skill_count,
-        COALESCE(c.connector_count, 0) AS connector_count,
-        COALESCE(s.skill_count, 0) + COALESCE(c.connector_count, 0) AS total_count,
-        ROW_NUMBER() OVER (ORDER BY COALESCE(s.skill_count, 0) + COALESCE(c.connector_count, 0) DESC) AS rank
-      FROM users u
-      LEFT JOIN (SELECT user_id, COUNT(*) AS skill_count FROM ${uses.skills} GROUP BY user_id) s ON s.user_id = u.id
-      LEFT JOIN (SELECT user_id, COUNT(*) AS connector_count FROM ${uses.connectors} WHERE ${notBoardHiddenConnector(sql.raw('mcp_server'))} GROUP BY user_id) c ON c.user_id = u.id
-      WHERE COALESCE(s.skill_count, 0) + COALESCE(c.connector_count, 0) > 0
-    ) ranked
-    WHERE ranked.user_id = ${personId}
-  `) : Promise.resolve([]),
 
     // Skills the org uses that the current user hasn't tried. Department
     // visibility here uses the same callerDepts union (deptOr, built above)
@@ -342,11 +268,7 @@ export async function GET(req: NextRequest) {
   }>(client, sql`
     SELECT e.id, e.name, e.type, e.description, e.install_guide, COALESCE(inv.cnt, 0) AS invocation_count, COALESCE(inv.ucnt, 0) AS user_count
     FROM skill_library_entries e
-    JOIN (
-      SELECT skill_name, COUNT(*) AS cnt, COUNT(DISTINCT user_id) AS ucnt
-      FROM ${uses.skills}
-      GROUP BY skill_name
-    ) inv ON inv.skill_name = e.name
+    JOIN ${usesTable(figures)} ON inv.name = e.name AND inv.kind = 'skill'
     WHERE e.is_published = 1 AND e.source = 'org'
     AND ${entryNotBoardHidden(sql.raw('e.type'), sql.raw('e.name'))}
     AND (e.department IS NULL OR ${deptOr})
@@ -391,40 +313,8 @@ export async function GET(req: NextRequest) {
     LIMIT 6
   `),
 
-    // Department activity breakdown — pre-aggregate per user to avoid cross-join
-    // inflation. Postgres does not allow a SELECT-list alias in HAVING (only
-    // ORDER BY/GROUP BY), so the aggregate expression is repeated verbatim.
-    // Every department with a use is listed, and its people are those with at
-    // least one use, not its headcount.
-    rawAll<{
-    department: string; user_count: number | string; skill_uses: number | string;
-    connector_uses: number | string; total_uses: number | string;
-  }>(client, sql`
-    SELECT
-      u.department,
-      COUNT(DISTINCT u.id) FILTER (WHERE COALESCE(s.skill_count, 0) + COALESCE(c.connector_count, 0) > 0) AS user_count,
-      COALESCE(SUM(s.skill_count), 0)     AS skill_uses,
-      COALESCE(SUM(c.connector_count), 0) AS connector_uses,
-      COALESCE(SUM(s.skill_count), 0) + COALESCE(SUM(c.connector_count), 0) AS total_uses
-    FROM users u
-    LEFT JOIN (
-      SELECT user_id, COUNT(*) AS skill_count
-      FROM ${uses.skills}
-      GROUP BY user_id
-    ) s ON s.user_id = u.id
-    LEFT JOIN (
-      SELECT user_id, COUNT(*) AS connector_count
-      FROM ${uses.connectors}
-      WHERE ${notBoardHiddenConnector(sql.raw('mcp_server'))}
-      GROUP BY user_id
-    ) c ON c.user_id = u.id
-    WHERE u.department IS NOT NULL AND u.department != ''
-    GROUP BY u.department
-    HAVING COALESCE(SUM(s.skill_count), 0) + COALESCE(SUM(c.connector_count), 0) > 0
-    ORDER BY total_uses DESC
-  `),
-
-    getConnectorReadWriteCounts(),
+    // The leaderboard's names, read afresh so a renamed person shows at once.
+    client.select({ id: u0.id, name: u0.display_name }).from(u0).where(inArray(u0.id, figures.people.slice(0, 5).map(p => p.user_id))),
   ]);
 
   // Number() coercion: the six join-derived aggregates, plus the entries
@@ -450,16 +340,10 @@ export async function GET(req: NextRequest) {
   const connectorCount = Number(statsRows[0]?.connector_count ?? 0);
   const capabilityClaimed = Number(statsRows[0]?.claimed ?? 0);
   const capabilityTotal = Number(statsRows[0]?.total ?? 0);
-  const weekInvCount = Number(weekInvRows[0]?.cnt ?? 0);
   const newThisWeekCount = Number(newThisWeekRows[0]?.cnt ?? 0);
 
-  const leaderboard = leaderboardRaw.map(r => ({
-    user_id: r.user_id,
-    display_name: r.display_name,
-    skill_count: Number(r.skill_count),
-    connector_count: Number(r.connector_count),
-    total_count: Number(r.total_count),
-  }));
+  const names = new Map(leaderNames.map(n => [n.id, n.name]));
+  const leaderboard = figures.people.slice(0, 5).map(p => ({ user_id: p.user_id, display_name: names.get(p.user_id) ?? null, skill_count: p.skill_count, connector_count: p.connector_count, total_count: p.total_count }));
 
   // Stage 4: reads that need stage 3's answers. Each leaderboard person's top
   // skills and connectors (for the hover cards) need the leaderboard, and each
@@ -506,28 +390,16 @@ export async function GET(req: NextRequest) {
     top_connectors: topConnectorsByUser.get(x.user_id) ?? [],
   }));
 
-  const userRankRow = userRankRaw[0]
-    ? {
-        rank: Number(userRankRaw[0].rank),
-        total_count: Number(userRankRaw[0].total_count),
-        skill_count: Number(userRankRaw[0].skill_count),
-        connector_count: Number(userRankRaw[0].connector_count),
-      }
+  const mine = figures.people[myRank];
+  const userRankRow = mine
+    ? { rank: myRank + 1, total_count: mine.total_count, skill_count: mine.skill_count, connector_count: mine.connector_count }
     : null;
 
   const skillsToTry = skillsToTryRaw.map(r => ({ ...r, invocation_count: Number(r.invocation_count), user_count: Number(r.user_count) }));
   const deptPicks = deptPicksRaw.map(r => ({ ...r, invocation_count: Number(r.invocation_count), user_count: Number(r.user_count) }));
   const recentEntries = recentEntriesRaw.map(r => ({ ...r, updated_at: Number(r.updated_at) }));
-  const deptBreakdown = deptBreakdownRaw.map(r => ({
-    department: r.department,
-    user_count: Number(r.user_count),
-    skill_uses: Number(r.skill_uses),
-    connector_uses: Number(r.connector_uses),
-    total_uses: Number(r.total_uses),
-  }));
-
   const entries = rows.map(r => {
-    const rw = r.type === 'connector' ? readWriteCounts.get(r.name) : undefined;
+    const rw = r.type === 'connector' ? figures.readWrite.get(r.name) : undefined;
     const weekCountNum = Number(r.week_count);
     const prevWeekCountNum = Number(r.prev_week_count);
     return {
@@ -548,7 +420,7 @@ export async function GET(req: NextRequest) {
     stats: {
       skill_count:           skillCount,
       connector_count:       connectorCount,
-      invocations_this_week: weekInvCount,
+      invocations_this_week: figures.skillUsesThisWeek,
       new_this_week:         newThisWeekCount,
     },
     capability: {
@@ -558,7 +430,7 @@ export async function GET(req: NextRequest) {
     leaderboard: leaderboardWithDetails,
     user_rank: userRankRow,
     recent_entries: recentEntries,
-    dept_breakdown: deptBreakdown,
+    dept_breakdown: figures.departments,
     user_dept:  userDept,
     dept_picks: deptPicks,
     skills_to_try: skillsToTry,
