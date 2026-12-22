@@ -8,8 +8,9 @@
  * code, and the model only words it (CLAUDE.md, rule 3).
  */
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
-import { sql, type SQL } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { getConfigValue } from '@/lib/config';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { readWorkSessions } from '@/lib/pulse/cowork/work-sessions';
@@ -68,7 +69,7 @@ export async function departmentsBelowFloor(since: number, until: number, names:
   if (floor === null) return `No floor is set for a department's share of ${deep}.`;
   const client = await getTypedClient();
   const vendor = await visibleVendor(null);
-  const rows = (await (client as unknown as { execute: (q: SQL) => Promise<{ rows: unknown[] }> }).execute(sql`
+  const rows = await rawAll<{ d: string | null; deep: number | string; n: number | string }>(client, sql`
     SELECT COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) AS d,
            COUNT(*) FILTER (WHERE pc.tier >= 2) AS deep, COUNT(*) AS n
     FROM pulse_classifications pc
@@ -79,7 +80,7 @@ export async function departmentsBelowFloor(since: number, until: number, names:
       AND ${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(vendor, 'cm.'))}
       AND cm.occurred_at >= ${since} AND cm.occurred_at < ${until}
     GROUP BY 1
-  `)).rows as Array<{ d: string | null; deep: number | string; n: number | string }>;
+  `);
   const measured = rows.filter(r => r.d && Number(r.n) > 0);
   if (measured.length === 0) return `No department had judged work in this period, so none can be compared with the floor.`;
   const below = measured

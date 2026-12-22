@@ -26,6 +26,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { vendorClause } from '@/lib/dashboard/product-sql';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
 import { activeSecondsFromTimestamps } from '@/lib/pulse/session-active-time';
@@ -84,8 +85,6 @@ const people = (column: SQL) => sql`
 export async function readWorkSessions(opts: { since: number; until?: number; vendor: Vendor; userIds?: string[] }): Promise<WorkSession[]> {
   if (opts.userIds && opts.userIds.length === 0) return [];
   const client = await getTypedClient();
-  const run = async (q: SQL) =>
-    (await (client as unknown as { execute: (query: SQL) => Promise<{ rows: unknown[] }> }).execute(q)).rows as Row[];
   const until = opts.until ?? Number.MAX_SAFE_INTEGER;
   const who = (column: SQL) => (opts.userIds ? sql`AND ${column} IN (${sql.join(opts.userIds.map(id => sql`${id}`), sql`, `)})` : sql``);
   const parts: SQL[] = [];
@@ -120,7 +119,7 @@ export async function readWorkSessions(opts: { since: number; until?: number; ve
       WHERE g.last_at >= ${opts.since} AND g.last_at < ${until} ${who(sql`g.user_id`)}`);
   }
 
-  const rows = parts.length === 0 ? [] : await run(sql.join(parts, sql` UNION ALL `));
+  const rows = parts.length === 0 ? [] : await rawAll<Row>(client, sql.join(parts, sql` UNION ALL `));
   const out: WorkSession[] = rows.map(r => {
     const produced = num(r.produced);
     return {
@@ -140,7 +139,11 @@ export async function readWorkSessions(opts: { since: number; until?: number; ve
   if (opts.vendor !== 'openai') {
     // Claude Chat: one session per conversation, from the person's own prompts, with the times of
     // their prompts and of the replies, and what the replies made. No by-hand estimate is made.
-    const chats = (await (client as unknown as { execute: (query: SQL) => Promise<{ rows: unknown[] }> }).execute(sql`
+    const chats = await rawAll<{
+      session_id: string; user_id: string; department: string | null;
+      prompt_times: Array<number | string>; reply_times: Array<number | string> | null; produced: number | string | null;
+      outputs: string | null;
+    }>(client, sql`
       SELECT c.session_id, c.user_id, ${DEPARTMENT} AS department, c.prompt_times,
              (SELECT array_agg(m.occurred_at) FROM chat_assistant_meta m WHERE m.conversation_id = c.session_id) AS reply_times,
              (SELECT CASE WHEN COUNT(*) = 0 THEN NULL
@@ -165,11 +168,7 @@ export async function readWorkSessions(opts: { since: number; until?: number; ve
         HAVING MAX(cm.occurred_at) >= ${opts.since} AND MAX(cm.occurred_at) < ${until}
       ) c ${people(sql`c.user_id`)}
       WHERE TRUE ${who(sql`c.user_id`)}
-    `)).rows as Array<{
-      session_id: string; user_id: string; department: string | null;
-      prompt_times: Array<number | string>; reply_times: Array<number | string> | null; produced: number | string | null;
-      outputs: string | null;
-    }>;
+    `);
     for (const c of chats) {
       const times = [...c.prompt_times, ...(c.reply_times ?? [])].map(Number).filter(Number.isFinite);
       const produced = num(c.produced);
@@ -195,7 +194,7 @@ export async function readWorkSessions(opts: { since: number; until?: number; ve
 export async function readSessionsPerPerson(opts: { since: number; until?: number; vendor: Vendor }): Promise<Map<string, number>> {
   const client = await getTypedClient();
   const until = opts.until ?? Number.MAX_SAFE_INTEGER;
-  const rows = (await (client as unknown as { execute: (query: SQL) => Promise<{ rows: unknown[] }> }).execute(sql`
+  const rows = await rawAll<{ user_id: string; sessions: number | string }>(client, sql`
     SELECT cm.user_id, COUNT(DISTINCT cm.session_id) AS sessions
     FROM cowork_messages cm
     WHERE cm.message_type = 'cowork_user_message' AND ${isWorkPulseSurface(sql`cm.surface`, true)}
@@ -203,6 +202,6 @@ export async function readSessionsPerPerson(opts: { since: number; until?: numbe
       AND cm.occurred_at >= ${opts.since} AND cm.occurred_at < ${until}
       AND ${sql.raw(vendorClause(opts.vendor, 'cm.'))}
     GROUP BY cm.user_id
-  `)).rows as Array<{ user_id: string; sessions: number | string }>;
+  `);
   return new Map(rows.map(r => [r.user_id, Number(r.sessions)]));
 }

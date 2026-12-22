@@ -13,6 +13,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { weekStart, weekStarts } from '@/lib/pulse/period';
 
 const WEEK = 7 * 86400;
@@ -32,7 +33,7 @@ export async function getUseCasePlatformSessions(
 ): Promise<Map<string, PlatformSessions>> {
   const windowStarts = weekStarts(nowS - WEEK, WINDOW_WEEKS);
   const client = await getTypedClient();
-  const res = await (client as unknown as { execute: (q: unknown) => Promise<{ rows: Row[] }> }).execute(sql`
+  const rows = await rawAll<Row>(client, sql`
     WITH s AS (
       SELECT DISTINCT use_case_id, session_id
         FROM use_case_week_matches
@@ -54,7 +55,7 @@ export async function getUseCasePlatformSessions(
       FROM s
      GROUP BY s.use_case_id`);
   const out = new Map<string, PlatformSessions>();
-  for (const r of res.rows) {
+  for (const r of rows) {
     out.set(r.use_case_id, {
       claude: Number(r.claude),
       openai: opts.openaiShown ? Number(r.openai) : null,
@@ -125,7 +126,7 @@ async function productSessionsInWeeks(
   opts: { openaiShown: boolean },
 ): Promise<Map<string, ProductSessions>> {
   const client = await getTypedClient();
-  const res = await (client as unknown as { execute: (q: unknown) => Promise<{ rows: ProductRow[] }> }).execute(sql`
+  const rows = await rawAll<ProductRow>(client, sql`
     WITH s AS (
       SELECT DISTINCT use_case_id, session_id
         FROM use_case_week_matches
@@ -152,7 +153,7 @@ async function productSessionsInWeeks(
       FROM s
      GROUP BY s.use_case_id`);
   const out = new Map<string, ProductSessions>();
-  for (const r of res.rows) {
+  for (const r of rows) {
     out.set(r.use_case_id, {
       cowork: Number(r.cowork),
       code: Number(r.code),
@@ -181,7 +182,7 @@ export async function getUseCaseProductHours(
 ): Promise<Map<string, ProductHours>> {
   const windowStarts = weekStarts(nowS - WEEK, WINDOW_WEEKS);
   const client = await getTypedClient();
-  const res = await (client as unknown as { execute: (q: unknown) => Promise<{ rows: ProductHoursRow[] }> }).execute(sql`
+  const rows = await rawAll<ProductHoursRow>(client, sql`
     WITH firsts AS (
       SELECT use_case_id, session_id, MIN(week_start) AS first_week
         FROM use_case_week_matches
@@ -218,7 +219,7 @@ export async function getUseCaseProductHours(
       FROM t
      GROUP BY use_case_id`);
   const out = new Map<string, ProductHours>();
-  for (const r of res.rows) {
+  for (const r of rows) {
     out.set(r.use_case_id, {
       cowork: toHours(r.cowork_n, r.cowork_s),
       code: toHours(r.code_n, r.code_s),
@@ -266,7 +267,7 @@ export async function getUseCasePlatformHours(
   // measured hours use (lib/usecases/impact-rollup.ts), so the two parts add
   // up to the headline hours: a session first matched before the window is
   // left out here exactly as it is there.
-  const res = await (client as unknown as { execute: (q: unknown) => Promise<{ rows: HoursRow[] }> }).execute(sql`
+  const rows = await rawAll<HoursRow>(client, sql`
     WITH firsts AS (
       SELECT use_case_id, session_id, MIN(week_start) AS first_week
         FROM use_case_week_matches
@@ -303,7 +304,7 @@ export async function getUseCasePlatformHours(
       FROM t
      GROUP BY use_case_id`);
   const out = new Map<string, PlatformHours>();
-  for (const r of res.rows) {
+  for (const r of rows) {
     out.set(r.use_case_id, {
       claude: toHours(r.claude_n, r.claude_s),
       openai: opts.openaiShown ? toHours(r.openai_n, r.openai_s) : null,

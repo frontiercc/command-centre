@@ -35,6 +35,7 @@
 
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { weekStarts } from '@/lib/pulse/period';
 import { sessionKindSql, MECHANISM_TASK_TYPES } from '@/lib/finance/model-efficiency';
 import { outputRate } from './session-output';
@@ -143,7 +144,6 @@ export async function buildSessionOutputRate(nowS: number = Math.floor(Date.now(
   const windowEnd = windowWeeks[windowWeeks.length - 1] + WEEK_SECS;
 
   const client = await getTypedClient();
-  const exec = client as unknown as { execute: (q: SQL) => Promise<{ rows: unknown[] }> };
   const withClaude = vendor !== 'openai';
 
   // Every measured session that started in the window, on each platform the view covers: its id,
@@ -198,7 +198,7 @@ export async function buildSessionOutputRate(nowS: number = Math.floor(Date.now(
   // shared rule in lib/finance/model-efficiency.ts, sessionKindSql), and sends back one row per
   // week and kind instead of every session and every label. Sessions are bucketed by
   // first_event_at, so one straddling a Monday counts once, in the week it began.
-  const grouped = parts.length === 0 ? [] : (await exec.execute(sql`
+  const grouped = parts.length === 0 ? [] : await rawAll<GroupedRow>(client, sql`
     WITH s AS (${sql.join(parts, sql` UNION ALL `)}),
     k AS (${sessionKindSql(sql`SELECT session_id FROM s`)})
     SELECT FLOOR((s.first_event_at - ${windowStart}) / ${WEEK_SECS}) AS wk,
@@ -207,7 +207,7 @@ export async function buildSessionOutputRate(nowS: number = Math.floor(Date.now(
            SUM(CASE WHEN s.produced = 1 THEN 1 ELSE 0 END) AS produced
     FROM s LEFT JOIN k ON k.session_id = s.session_id
     GROUP BY 1, 2
-  `)).rows as GroupedRow[];
+  `);
 
   // Seed every window week so an empty week renders as a measured gap rather
   // than vanishing from the series.

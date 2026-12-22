@@ -15,6 +15,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
 import { keptFirstDates, firstDatesCompleteFrom, measurableWaves } from '@/lib/pulse/first-dates';
 import { getCodeWorkTypeDefinitions } from '@/lib/pulse/code/tier-config';
@@ -191,10 +192,8 @@ export function keyPeople(rows: SessionRow[], kept: Kept = keepNone): KeyPeople[
 export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Math.floor(Date.now() / 1000)): Promise<Finds> {
   const since = nowS - WINDOW_DAYS * DAY;
   const client = await getTypedClient();
-  const run = async (q: SQL) =>
-    (await (client as unknown as { execute: (query: SQL) => Promise<{ rows: unknown[] }> }).execute(q)).rows;
 
-  const rows = (await run(sql`
+  const rows = await rawAll<SessionRow>(client, sql`
     SELECT csc.user_id, ${departmentSql()} AS department, csc.work_type, csc.tier,
            css.active_secs, css.last_at
     FROM code_session_classifications csc
@@ -204,7 +203,7 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
     WHERE csc.status = 'classified' AND css.last_at >= ${since}
       AND csc.work_type <> ${AUTOMATED_WORK_TYPE}
       AND ${codeSessionVendor(sql`css.session_id`, vendor)}
-  `)) as SessionRow[];
+  `);
 
   // Who hands whole pieces of work over, by the same rule the rest of the page uses.
   const perPerson = new Map<string, { sessions: number; deep: number }>();
@@ -223,7 +222,7 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
   // Each person's first session ever, and the first one they handed whole work over in: the
   // earlier of what is still stored and the dates retention kept before it deleted
   // (lib/pulse/first-dates.ts).
-  const firstRows = (await run(sql`
+  const firstRows = await rawAll<{ user_id: string; first_at: number | string; first_deep_at: number | string | null }>(client, sql`
     SELECT user_id, MIN(first_at) AS first_at, MIN(first_deep_at) AS first_deep_at FROM (
       SELECT css.user_id,
              MIN(css.first_at) AS first_at,
@@ -236,7 +235,7 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
       UNION ALL
       ${keptFirstDates('code', vendor)}
     ) f GROUP BY user_id
-  `)) as Array<{ user_id: string; first_at: number | string; first_deep_at: number | string | null }>;
+  `);
 
   const byMonth = new Map<string, Array<{ firstAt: number; firstDeepAt: number | null }>>();
   for (const r of firstRows) {
@@ -268,7 +267,7 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
     .slice(0, 6);
 
   // People who were given it and have hardly used it since.
-  const rarelyRows = (await run(sql`
+  const rarelyRows = await rawAll<{ people: number | string }>(client, sql`
     SELECT COUNT(*) AS people FROM (
       SELECT css.user_id,
              SUM(CASE WHEN css.last_at >= ${nowS - RARELY_USED_DAYS * DAY} THEN 1 ELSE 0 END) AS recent
@@ -276,7 +275,7 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
       WHERE ${codeSessionVendor(sql`css.session_id`, vendor)}
       GROUP BY css.user_id
     ) q WHERE q.recent < ${HARDLY_USED_SESSIONS}
-  `)) as Array<{ people: number | string }>;
+  `);
   const rarelyCount = n(rarelyRows[0]?.people);
   const seatPrice = Number(await getConfigValue('finopsSeatPriceMonthly'));
   const rarelyUsed: RarelyUsed | null = rarelyCount > 0

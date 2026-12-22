@@ -14,27 +14,24 @@
 // in that view, never a figure borrowed from another product.
 import { eq, sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import type { Vendor } from '@/lib/dashboard/vendor';
 
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[] }>;
-}
-
 /** True once any Codex prompt has arrived. */
 export async function hasCodexData(): Promise<boolean> {
-  const client = (await getTypedClient()) as unknown as RawFacade;
-  const res = await client.execute(sql`SELECT 1 AS x FROM cowork_messages WHERE source = 'codex' LIMIT 1`);
-  return res.rows.length > 0;
+  const client = await getTypedClient();
+  const rows = await rawAll<{ x: number }>(client, sql`SELECT 1 AS x FROM cowork_messages WHERE source = 'codex' LIMIT 1`);
+  return rows.length > 0;
 }
 
 /** Whether to read code_metrics_vendor for the view (else code_metrics). */
 async function readsVendorRows(vendor: Vendor, codexPresent: boolean): Promise<boolean> {
   if (!codexPresent) return false;
   if (vendor === 'openai') return true;
-  const client = (await getTypedClient()) as unknown as RawFacade;
-  const res = await client.execute(sql`SELECT 1 AS x FROM code_metrics_vendor WHERE vendor = ${vendor} LIMIT 1`);
-  return res.rows.length > 0;
+  const client = await getTypedClient();
+  const rows = await rawAll<{ x: number }>(client, sql`SELECT 1 AS x FROM code_metrics_vendor WHERE vendor = ${vendor} LIMIT 1`);
+  return rows.length > 0;
 }
 
 type CodeMetricsTable = typeof schema.codeMetrics;

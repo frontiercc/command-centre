@@ -13,14 +13,13 @@
 // Dates only, never content. Erasure deletes a person's rows (deleteUserData).
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql, type SQL } from 'drizzle-orm';
+import { rawRun } from '@/lib/db/raw';
 import type { Vendor } from '@/lib/dashboard/vendor';
 import { vendorClause } from '@/lib/dashboard/product-sql';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
 import { getConfigValue } from '@/lib/config';
 
 export type FirstDatesSurface = 'work' | 'code';
-
-interface Executor { execute: (query: SQL) => Promise<unknown> }
 
 /** Keeps the earlier of what is already kept and what is offered. LEAST skips a NULL. */
 const KEEP_EARLIEST = sql`
@@ -33,8 +32,8 @@ const KEEP_EARLIEST = sql`
  * before `workBefore` and Developer Pulse sessions that ended before `codeBefore`. Run inside
  * retention's transaction, before its deletes, so a date is kept or nothing is deleted.
  */
-export async function keepFirstDates(db: Executor, cutoffs: { workBefore: number; codeBefore: number }): Promise<void> {
-  await db.execute(sql`
+export async function keepFirstDates(db: unknown, cutoffs: { workBefore: number; codeBefore: number }): Promise<void> {
+  await rawRun(db, sql`
     INSERT INTO pulse_first_dates (surface, user_id, vendor, first_at, first_deep_at)
     SELECT 'work', pc.user_id,
            CASE WHEN ${sql.raw(vendorClause('openai', 'cm.'))} THEN 'openai' ELSE 'claude' END,
@@ -48,7 +47,7 @@ export async function keepFirstDates(db: Executor, cutoffs: { workBefore: number
     GROUP BY 2, 3
     ${KEEP_EARLIEST}
   `);
-  await db.execute(sql`
+  await rawRun(db, sql`
     INSERT INTO pulse_first_dates (surface, user_id, vendor, first_at, first_deep_at)
     SELECT 'code', css.user_id,
            CASE WHEN css.session_id LIKE 'codex:%' THEN 'openai' ELSE 'claude' END,

@@ -3,8 +3,9 @@
 
 // Builds the report for Claude Cowork and ChatGPT.
 import { coworkUsageIn, readCoworkUsage } from '@/lib/pulse/cowork/usage-daily';
-import { inArray, sql, type SQL } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { getCodeModelRates, type ModelRates, type TokenUsage } from '@/lib/pulse/code/rates';
 import { monthBounds } from '@/lib/finance/period';
@@ -111,7 +112,6 @@ export async function buildCoworkModelEfficiency(period: string, surface: 'cowor
     // separately. The lookups name the same sessions with a subquery, so all five reads run together.
     const usage = () => sql`(${coworkUsageIn(start, end)}) u`;
     const spendSessions = () => sql`SELECT DISTINCT session_id FROM ${usage()} WHERE product = ''`;
-    const exec = client as unknown as { execute: (q: SQL) => Promise<{ rows: unknown[] }> };
     const [r, spendRows, kindRows, skills, connectors] = await Promise.all([
       getCodeModelRates(),
       readCoworkUsage<{ session_id: string; model: string | null; costed: string; cost: string | null; with_usage: string; i: string; o: string; cw: string; cr: string }>(sql`
@@ -128,7 +128,7 @@ export async function buildCoworkModelEfficiency(period: string, surface: 'cowor
             ? { inputTokens: Number(x.i) || 0, outputTokens: Number(x.o) || 0, cacheCreationTokens: Number(x.cw) || 0, cacheReadTokens: Number(x.cr) || 0 }
             : null,
         }))),
-      exec.execute(sessionKindSql(spendSessions())).then((res) => res.rows as SessionKindRow[]),
+      rawAll<SessionKindRow>(client, sessionKindSql(spendSessions())),
       client.select({ session_id: csi.session_id, skill_name: csi.skill_name }).from(csi).where(sql`${csi.session_id} IN (${spendSessions()})`),
       client.select({ session_id: cmi.session_id, mcp_server: cmi.mcp_server }).from(cmi).where(sql`${cmi.session_id} IN (${spendSessions()})`),
     ]);

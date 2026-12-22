@@ -36,6 +36,7 @@
  */
 import { and, eq, gte, isNotNull, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawGet } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { officeSpendByUser, summariseOfficeSpend } from '@/lib/finance/office-spend';
 import { chatgptSpend } from '@/lib/openai/spend';
@@ -224,7 +225,7 @@ export async function buildByProduct(
   let chatProduced = { measured: 0, yes: 0 };
   const chatRow = rows.get('claude_chat');
   if (chatRow) {
-    const r = (await (client as unknown as { execute: (q: unknown) => Promise<{ rows: unknown[] }> }).execute(sql`
+    const r = await rawGet<{ measured: number | string; yes: number | string }>(client, sql`
       SELECT COUNT(*) AS measured, COUNT(*) FILTER (WHERE q.p = 1) AS yes
       FROM (
         SELECT (SELECT CASE WHEN COUNT(*) = 0 THEN NULL
@@ -234,7 +235,7 @@ export async function buildByProduct(
               WHERE surface = 'chat' AND message_type = 'cowork_user_message'
                 AND session_id IS NOT NULL AND occurred_at >= ${since}) c
       ) q WHERE q.p IS NOT NULL
-    `)).rows[0] as { measured: number | string; yes: number | string } | undefined;
+    `);
     chatProduced = { measured: Number(r?.measured ?? 0), yes: Number(r?.yes ?? 0) };
     if (chatProduced.measured >= MIN_SESSIONS_FOR_RATE) chatRow.producedPct = Math.round((chatProduced.yes / chatProduced.measured) * 100);
   }
@@ -243,7 +244,7 @@ export async function buildByProduct(
   let gptProduced = { measured: 0, yes: 0 };
   const gptRow = rows.get('chatgpt');
   if (gptRow) {
-    const r = (await (client as unknown as { execute: (q: unknown) => Promise<{ rows: unknown[] }> }).execute(sql`
+    const r = await rawGet<{ measured: number | string; yes: number | string }>(client, sql`
       SELECT COUNT(*) AS measured, COUNT(*) FILTER (WHERE q.p = 1) AS yes
       FROM (
         SELECT (SELECT CASE WHEN COUNT(r.files_count) = 0 THEN NULL
@@ -253,7 +254,7 @@ export async function buildByProduct(
               WHERE source IN ('chatgpt_chat', 'chatgpt_work') AND message_type = 'cowork_user_message'
                 AND session_id IS NOT NULL AND occurred_at >= ${since}) c
       ) q WHERE q.p IS NOT NULL
-    `)).rows[0] as { measured: number | string; yes: number | string } | undefined;
+    `);
     gptProduced = { measured: Number(r?.measured ?? 0), yes: Number(r?.yes ?? 0) };
     if (gptProduced.measured >= MIN_SESSIONS_FOR_RATE) gptRow.producedPct = Math.round((gptProduced.yes / gptProduced.measured) * 100);
   }

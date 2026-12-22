@@ -11,6 +11,7 @@
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawGet } from '@/lib/db/raw';
 import { weekStart } from '@/lib/pulse/period';
 import type { UseCase } from '@/lib/usecases/queries';
 
@@ -46,7 +47,7 @@ export async function activateUseCase(uc: UseCase, nowEpochS?: number, windowDay
   // last activity is before the window.
   const firstWeek = weekStart(windowStart);
   const client = await getTypedClient();
-  const res = await client.execute(sql`
+  const r = (await rawGet<Record<string, unknown>>(client, sql`
     WITH s AS (
       SELECT DISTINCT m.session_id, m.user_id, m.week_start, j.prompt_count, j.last_event_at,
              (j.use_case_ids::jsonb ? ${uc.id}) AS by_work,
@@ -70,8 +71,7 @@ export async function activateUseCase(uc: UseCase, nowEpochS?: number, windowDay
         (SELECT MAX(pc.tier) FROM pulse_classifications pc ${PC_MESSAGE}
           WHERE cm.session_id IN (SELECT session_id FROM s) AND pc.classifier_status = 'classified'),
         (SELECT MAX(csc.tier) FROM code_session_classifications csc WHERE csc.session_id IN (SELECT session_id FROM s))
-      ) AS tier`);
-  const r = (res as unknown as { rows: Array<Record<string, unknown>> }).rows[0] ?? {};
+      ) AS tier`)) ?? {};
   const sessionCount = Number(r.sessions ?? 0);
   const distinctUsers = Number(r.users ?? 0);
   const signals: string[] = [];

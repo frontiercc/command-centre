@@ -5,6 +5,7 @@
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 
 /**
  * Task types that name the MECHANISM a session used rather than the work it
@@ -104,10 +105,9 @@ export async function buildSessionTaskTypeMap(
   // Postgres takes at most 65,535 values in one query, and a big hub has more
   // sessions than that in a quarter, so ask in batches. The database applies the
   // rule (sessionKindSql) and sends back one row per session, not every label.
-  const exec = client as unknown as { execute: (q: SQL) => Promise<{ rows: unknown[] }> };
   for (let i = 0; i < sessionIds.length; i += SESSION_ID_BATCH) {
     const part = sessionIds.slice(i, i + SESSION_ID_BATCH);
-    const rows = (await exec.execute(sessionKindSql(sql.join(part.map(id => sql`${id}`), sql`, `)))).rows as SessionKindRow[];
+    const rows = await rawAll<SessionKindRow>(client, sessionKindSql(sql.join(part.map(id => sql`${id}`), sql`, `)));
     for (const r of rows) sessionTaskType.set(r.session_id, r.task_type);
   }
 

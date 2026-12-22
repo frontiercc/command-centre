@@ -19,8 +19,9 @@
  * are the classifier's judgement of each prompt, and the cards that use them say so.
  */
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
-import { sql, type SQL } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { getConfigValue } from '@/lib/config';
 import { vendorClause } from '@/lib/dashboard/product-sql';
 import { skillVendor } from '@/lib/pulse/vendor-filter';
@@ -431,14 +432,12 @@ export function rolloutsFrom(confirmed: ConfirmedWay[], rows: PromptRow[], kept:
 export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = keepNone, nowS = Math.floor(Date.now() / 1000)): Promise<WorkFinds> {
   const since = nowS - WINDOW_DAYS * DAY;
   const client = await getTypedClient();
-  const run = async (q: SQL) =>
-    (await (client as unknown as { execute: (query: SQL) => Promise<{ rows: unknown[] }> }).execute(q)).rows;
   const onWorkPulse = sql`${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(vendor, 'cm.'))}`;
 
   // Which sessions used a skill at all, for work worth making a standard skill.
-  const skillRows = (await run(sql`
+  const skillRows = await rawAll<{ session_id: string }>(client, sql`
     SELECT DISTINCT session_id FROM cowork_skill_invocations WHERE occurred_at >= ${since} AND ${skillVendor(vendor)}
-  `)) as Array<{ session_id: string }>;
+  `);
   const sessionsWithSkill = new Set(skillRows.map(r => r.session_id));
   const allJobs = standardJobs(data.rows, data.sessions, sessionsWithSkill, kept);
   // The earlier window for time freed: the WINDOW_DAYS that ended EARLIER_ENDS_DAYS ago.
@@ -457,7 +456,7 @@ export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = 
 
   // Each person's first judged prompt ever, and their first meaningful one: the earlier of what
   // is still stored and the dates retention kept before it deleted (lib/pulse/first-dates.ts).
-  const firstRows = (await run(sql`
+  const firstRows = await rawAll<{ user_id: string; first_at: number | string; first_deep_at: number | string | null }>(client, sql`
     SELECT user_id, MIN(first_at) AS first_at, MIN(first_deep_at) AS first_deep_at FROM (
       SELECT pc.user_id, MIN(cm.occurred_at) AS first_at,
              MIN(CASE WHEN pc.tier >= 2 THEN cm.occurred_at END) AS first_deep_at
@@ -468,7 +467,7 @@ export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = 
       UNION ALL
       ${keptFirstDates('work', vendor)}
     ) f GROUP BY user_id
-  `)) as Array<{ user_id: string; first_at: number | string; first_deep_at: number | string | null }>;
+  `);
   const byMonth = new Map<string, Array<{ firstAt: number; firstDeepAt: number | null }>>();
   for (const r of firstRows) {
     const firstAt = n(r.first_at);
@@ -503,7 +502,7 @@ export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = 
     WHERE cm.user_id = u.id AND cm.message_type = 'cowork_user_message'
       AND ${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(v, 'cm.'))})`;
   const usedIt = vendor === 'all' ? sql`(${everUsed('claude')} OR ${everUsed('openai')})` : everUsed(vendor);
-  const rarelyRows = (await run(sql`
+  const rarelyRows = await rawAll<{ people: number | string }>(client, sql`
     SELECT (SELECT COUNT(*) FROM users u WHERE ${usedIt})
          - (SELECT COUNT(*) FROM (
               SELECT cm.user_id FROM cowork_messages cm
@@ -512,7 +511,7 @@ export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = 
               GROUP BY cm.user_id
               HAVING COUNT(DISTINCT cm.session_id) >= ${HARDLY_USED_SESSIONS}
             ) recent) AS people
-  `)) as Array<{ people: number | string }>;
+  `);
   const rarelyCount = n(rarelyRows[0]?.people);
   const seatPrice = Number(await getConfigValue('finopsSeatPriceMonthly'));
   const rarelyUsed: RarelyUsed | null = rarelyCount > 0
@@ -525,7 +524,7 @@ export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = 
     : null;
 
   // New ways of working a manager confirmed, with the kind of work they were found in.
-  const confirmed = (await run(sql`
+  const confirmed = await rawAll<ConfirmedWay>(client, sql`
     SELECT pe.id, pe.title, pe.confirmed_at, pc.task_type, ${departmentSql()} AS department
     FROM pulse_events pe
     JOIN cowork_messages cm ON cm.id = pe.cowork_message_id
@@ -535,7 +534,7 @@ export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = 
     WHERE pe.event_type = 'capability_creation' AND pe.status = 'confirmed' AND pe.confirmed_at IS NOT NULL
       AND ${onWorkPulse}
     ORDER BY pe.confirmed_at DESC
-  `)) as ConfirmedWay[];
+  `);
   const rollouts = rolloutsFrom(confirmed, data.rows, kept);
 
   return {

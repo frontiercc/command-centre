@@ -18,6 +18,7 @@
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { vendorClause, workPulseToolClause, personPerProduct } from '@/lib/dashboard/product-sql';
 import { isBuiltInTool } from '@/lib/finance/spend-review-builtins';
 import { categorizeFilePath } from '@/lib/pulse/cowork/file-categories';
@@ -30,10 +31,8 @@ export type { MyPeriod, PulsePeriod } from '@/lib/pulse/period-shape';
 const DAY = 86400;
 const WEEK = 7 * DAY;
 
-interface Exec { execute: (q: SQL) => Promise<{ rows: unknown[] }> }
 async function rows<T>(q: SQL): Promise<T[]> {
-  const client = (await getTypedClient()) as unknown as Exec;
-  return (await client.execute(q)).rows as T[];
+  return rawAll<T>(await getTypedClient(), q);
 }
 const n = (v: unknown) => Number(v ?? 0);
 

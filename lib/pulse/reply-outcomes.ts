@@ -27,6 +27,7 @@ import { getCoreAiModel } from '@/lib/anthropic/model';
 import { thinkingOff } from '@/lib/anthropic/thinking';
 import { getConfigValue } from '@/lib/config';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll, rawRun } from '@/lib/db/raw';
 import { queueAiCall } from '@/lib/ingestion/scheduler';
 import { cleanPromptText } from '@/lib/usecases/prompt-text';
 import { STRIPPED_MARKER } from '@/lib/retention/marker';
@@ -73,14 +74,13 @@ async function platformSwitches(): Promise<{ chatgpt: boolean; codex: boolean; s
 
 interface Candidate { session_id: string; surface: OutcomeSurface; source: string; user_id: string | null; turns: number; last_at: number }
 interface TurnRow { id: string; session_id: string; content_full: string | null; content_preview: string | null; reply_opening: string | null; reply_has_code: number | null }
-type Raw = { execute: (q: unknown) => Promise<{ rows: unknown[] }> };
 
 export interface ReplyOutcomeRun { sessions: number; judged: number; failed: number; answers: number; apiError?: string }
 
 /** Sessions waiting to be judged: quiet, two or more prompts, a reply opening, not judged at their latest prompt. */
 export async function findOutcomeCandidates(nowS: number, limit = MAX_SESSIONS_PER_RUN): Promise<Candidate[]> {
-  const db = (await getTypedClient()) as unknown as Raw;
-  const rows = (await db.execute(sql`
+  const db = await getTypedClient();
+  const rows = await rawAll<{ session_id: string; surface: string; source: string; user_id: string | null; turns: number | string; last_at: number | string }>(db, sql`
     WITH s AS (
       SELECT m.session_id, MIN(m.surface) AS surface, MIN(m.source) AS source, MAX(m.user_id) AS user_id,
              COUNT(*) AS turns, MAX(m.occurred_at) AS last_at, COUNT(m.reply_opening) AS replies
@@ -94,7 +94,7 @@ export async function findOutcomeCandidates(nowS: number, limit = MAX_SESSIONS_P
       AND (r.session_id IS NULL OR r.last_at < s.last_at OR r.turns < s.turns OR (r.status = 'failed' AND r.attempts < ${MAX_ATTEMPTS}))
     ORDER BY s.last_at DESC
     LIMIT ${limit}
-  `)).rows as Array<{ session_id: string; surface: string; source: string; user_id: string | null; turns: number | string; last_at: number | string }>;
+  `);
   return rows.map(r => ({
     session_id: r.session_id,
     surface: r.surface === 'cowork' ? 'cowork' : 'code',
@@ -113,13 +113,13 @@ export async function outcomeQueueDepth(nowS = Math.floor(Date.now() / 1000)): P
 async function loadTurns(sessionIds: string[]): Promise<Map<string, TurnRow[]>> {
   const out = new Map<string, TurnRow[]>();
   if (sessionIds.length === 0) return out;
-  const db = (await getTypedClient()) as unknown as Raw;
-  const rows = (await db.execute(sql`
+  const db = await getTypedClient();
+  const rows = await rawAll<TurnRow>(db, sql`
     SELECT m.id, m.session_id, m.content_full, m.content_preview, m.reply_opening, m.reply_has_code
     FROM cowork_messages m
     WHERE ${promptsWhere({ chatgpt: true, codex: true, surfaces: ['code', 'cowork'] })} AND m.session_id IN (${sql.join(sessionIds.map(id => sql`${id}`), sql`, `)})
     ORDER BY m.session_id, m.occurred_at, m.seq
-  `)).rows as TurnRow[];
+  `);
   for (const r of rows) {
     const list = out.get(r.session_id) ?? [];
     list.push(r);
@@ -169,7 +169,6 @@ export async function runReplyOutcomeJob(nowS = Math.floor(Date.now() / 1000)): 
   const client = createAnthropicClient(apiKey, { timeoutMs: LONG_AI_CALL_TIMEOUT_MS });
   const system = buildOutcomeSystemMessage();
   const db = await getTypedClient();
-  const raw = db as unknown as Raw;
 
   const items = candidates
     .map(c => ({ c, rows: turnsBySession.get(c.session_id) ?? [] }))
@@ -181,7 +180,7 @@ export async function runReplyOutcomeJob(nowS = Math.floor(Date.now() / 1000)): 
   type Item = typeof items[number];
 
   const recordFailure = async (c: Candidate, turns: number) => {
-    await raw.execute(sql`
+    await rawRun(db, sql`
       INSERT INTO reply_outcome_sessions (session_id, surface, source, user_id, last_at, turns, judged, status, attempts, model, judged_at)
       VALUES (${c.session_id}, ${c.surface}, ${c.source}, ${c.user_id}, ${c.last_at}, ${turns}, 0, 'failed', 1, ${model}, ${nowS})
       ON CONFLICT (session_id) DO UPDATE SET
@@ -196,16 +195,15 @@ export async function runReplyOutcomeJob(nowS = Math.floor(Date.now() / 1000)): 
   const recordJudged = async (b: Item, turns: TurnOutcome[]) => {
     const byN = new Map(turns.map(t => [t.n, t]));
     await db.transaction(async tx => {
-      const txr = tx as unknown as Raw;
       // Only the turns read this time: a very long session's middle keeps what an earlier read found.
       for (const n of b.numbers) {
         const t = byN.get(n);
         if (!t) continue; // left out of this reply: an earlier reading stands
-        await txr.execute(sql`
+        await rawRun(tx, sql`
           UPDATE cowork_messages SET reply_outcome = ${t.outcome}, miss_reason = ${t.reason}, miss_note = ${t.note}
           WHERE id = ${b.rows[n - 1].id}`);
       }
-      await txr.execute(sql`
+      await rawRun(tx, sql`
         INSERT INTO reply_outcome_sessions (session_id, surface, source, user_id, last_at, turns, judged, status, attempts, model, judged_at)
         VALUES (${b.c.session_id}, ${b.c.surface}, ${b.c.source}, ${b.c.user_id}, ${b.c.last_at}, ${b.rows.length}, ${turns.length}, 'judged', 0, ${model}, ${nowS})
         ON CONFLICT (session_id) DO UPDATE SET

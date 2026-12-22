@@ -12,6 +12,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
 import { codexActionCounts } from '@/lib/pulse/code/aggregator';
 import { getCodeWorkTypeDefinitions } from '@/lib/pulse/code/tier-config';
@@ -265,7 +266,7 @@ export async function getCoachingFigures(vendor: Vendor, nowS = Math.floor(Date.
   const since = nowS - 30 * DAY;
   const priorSince = nowS - 60 * DAY;
   const client = await getTypedClient();
-  const rows = (await (client as unknown as { execute: (q: SQL) => Promise<{ rows: unknown[] }> }).execute(sql`
+  const rows = await rawAll<Row>(client, sql`
     SELECT csc.user_id,
            COALESCE(NULLIF(au.display_name, ''), u.display_name, u.email) AS name,
            ${departmentSql()} AS department,
@@ -278,7 +279,7 @@ export async function getCoachingFigures(vendor: Vendor, nowS = Math.floor(Date.
     LEFT JOIN admin_users au ON au.linked_cowork_user_id = csc.user_id
     WHERE csc.status = 'classified' AND css.last_at >= ${priorSince}
       AND ${codeSessionVendor(sql`css.session_id`, vendor)}
-  `)).rows as Row[];
+  `);
 
   // A Codex session's commits are in its own actions (codex_actions): Claude Code's telemetry, which
   // fills commit_count, never sees them. The same counts the per-product figures and the classifier use.
@@ -291,20 +292,20 @@ export async function getCoachingFigures(vendor: Vendor, nowS = Math.floor(Date.
   }
 
   // When each person's very first session was, so the plan can spot new starters.
-  const firstRows = (await (client as unknown as { execute: (q: SQL) => Promise<{ rows: unknown[] }> }).execute(sql`
+  const firstRows = await rawAll<{ user_id: string; first_at: number | string }>(client, sql`
     SELECT user_id, MIN(first_at) AS first_at FROM code_session_stats
     WHERE ${codeSessionVendor(sql`session_id`, vendor)}
     GROUP BY user_id
-  `)).rows as Array<{ user_id: string; first_at: number | string }>;
+  `);
   const firstEver = new Map(firstRows.map(r => [r.user_id, n(r.first_at)]));
 
   // Accepted and rejected edits, from the weekly rows the aggregator already writes.
-  const editRows = (await (client as unknown as { execute: (q: SQL) => Promise<{ rows: unknown[] }> }).execute(sql`
+  const editRows = await rawAll<{ user_id: string; accepted: number | string | null; rejected: number | string | null }>(client, sql`
     SELECT scope_id AS user_id, SUM(edit_accept_count) AS accepted, SUM(edit_reject_count) AS rejected
     FROM code_metrics
     WHERE granularity = 'week' AND scope_type = 'user' AND period_start >= ${since}
     GROUP BY scope_id
-  `)).rows as Array<{ user_id: string; accepted: number | string | null; rejected: number | string | null }>;
+  `);
   const edits = new Map(editRows.map(r => [r.user_id, { accepted: n(r.accepted), rejected: n(r.rejected) }]));
   const acceptanceOf = (ids: Set<string>): number | null => {
     let a = 0, rj = 0;

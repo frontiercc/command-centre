@@ -33,6 +33,7 @@
 
 import { and, eq, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { activeSecondsFromTimestamps } from '@/lib/pulse/session-active-time';
@@ -369,7 +370,7 @@ export async function runCoworkSessionAggJob(): Promise<void> {
 }
 
 /**
- * Raw facade used only for the "sessions needing aggregation" discovery
+ * Used only for the "sessions needing aggregation" discovery
  * query (a 2-table LEFT JOIN + correlated MAX() subquery — clearer as one raw
  * statement than built via the query builder). No date bucketing involved.
  *
@@ -390,8 +391,7 @@ export async function runCoworkSessionAggJob(): Promise<void> {
  * matched session).
  */
 async function rawSessionsNeedingAggregation(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  client: any,
+  client: unknown,
   sessionId?: string,
   limit = DEFAULT_LIMIT + 1,
   ingestedSince?: number,
@@ -424,6 +424,5 @@ async function rawSessionsNeedingAggregation(
     LIMIT ${limit}
   `;
 
-  const res = await client.execute(query);
-  return res.rows as Array<{ session_id: string; user_id: string }>;
+  return rawAll<{ session_id: string; user_id: string }>(client, query);
 }

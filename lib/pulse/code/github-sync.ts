@@ -33,6 +33,7 @@
  */
 import { and, eq, gte, isNotNull, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { bestRecordFirst } from '@/lib/db/user-by-email';
 import { getConfigValue, setConfigValue } from '@/lib/config';
@@ -328,10 +329,10 @@ export async function runGithubSync(): Promise<{ synced: number; failed: number;
   }
   // The author's department, for the split by team: their GitHub login through the identity map,
   // else the author of the pull request's first commit. Only the department is stored.
-  const deptRows = await client.execute(sql`
+  const deptRows = await rawAll<{ id: string; department: string | null }>(client, sql`
     SELECT u.id, COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) AS department
     FROM users u LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id`);
-  const deptOf = new Map(((deptRows as unknown as { rows: Array<{ id: string; department: string | null }> }).rows).map(r => [r.id, r.department]));
+  const deptOf = new Map(deptRows.map(r => [r.id, r.department]));
 
   // A person's pull request commits are matched to their tool commits all together, each commit once
   // however many pull requests carry it, so one recorded commit credits one GitHub commit.

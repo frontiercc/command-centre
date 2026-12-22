@@ -1,10 +1,11 @@
 // Copyright 2026 Lee James
 // SPDX-License-Identifier: Apache-2.0
 
-// Raw SQL reads through the Drizzle client (or a transaction): the rows of a sql`...` query,
-// typed by the caller. Postgres returns int8 and numeric columns as strings, so type them so.
+// Raw SQL through the Drizzle client (or a transaction): the rows of a sql`...` query, typed by
+// the caller, or a statement run for what it does. The one place the client is cast for
+// it. Postgres returns int8 and numeric columns as strings, so type them so.
 interface RawClient {
-  execute: (query: unknown) => Promise<{ rows: unknown[] }>;
+  execute: (query: unknown) => Promise<{ rows: unknown[]; rowCount?: number | null }>;
 }
 
 export async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
@@ -15,4 +16,9 @@ export async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
 /** The first row, or undefined when there is none. */
 export async function rawGet<T>(client: unknown, query: unknown): Promise<T | undefined> {
   return (await rawAll<T>(client, query))[0];
+}
+
+/** A statement run for what it does; answers the number of rows it changed. */
+export async function rawRun(client: unknown, query: unknown): Promise<number> {
+  return (await (client as RawClient).execute(query)).rowCount ?? 0;
 }

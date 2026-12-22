@@ -22,6 +22,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { kindClause, vendorClause, productExpr } from '@/lib/dashboard/product-sql';
 import { PRODUCT_IDS, type ProductId, type Vendor, type WorkKind } from '@/lib/dashboard/vendor';
 
@@ -37,10 +38,6 @@ export interface KindStickiness {
   cowork: SurfaceStickiness;
   code: SurfaceStickiness;
   chat: SurfaceStickiness;
-}
-
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
 }
 
 /** A series' people in the 30 days and person-days in the 7 complete days. */
@@ -70,8 +67,8 @@ async function readStickinessSeries(nowEpochS: number, vendor: Vendor): Promise<
   // Trailing 7 complete days: yesterday backwards, excluding today's partial day.
   const todayDay = Math.floor(nowEpochS / DAY);
 
-  const client = (await getTypedClient()) as unknown as RawFacade;
-  const res = await client.execute(sql`
+  const client = await getTypedClient();
+  const rows = await rawAll<{ series: string; mau: number | string; user_days: number | string }>(client, sql`
     WITH person_days AS (
       SELECT user_id, occurred_at / 86400 AS day, ${sql.raw(productExpr())} AS product,
              ${sql.raw(kindFromVendor('work', vendor))} AS in_work,
@@ -105,7 +102,6 @@ async function readStickinessSeries(nowEpochS: number, vendor: Vendor): Promise<
     FROM monthly m LEFT JOIN daily d ON d.series = m.series
   `);
   // Counts come back as strings on pg.
-  const rows = res.rows as Array<{ series: string; mau: number | string; user_days: number | string }>;
   return new Map(rows.map((r) => [r.series, { mau: Number(r.mau), userDays: Number(r.user_days) }]));
 }
 

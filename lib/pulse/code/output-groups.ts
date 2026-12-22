@@ -22,6 +22,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
 import { codexActionCounts } from '@/lib/pulse/code/aggregator';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
@@ -178,12 +179,10 @@ export function groupsFrom(department: string, people: Person[]): OutputGroups {
 export async function getOutputGroups(vendor: Vendor, nowS = Math.floor(Date.now() / 1000)): Promise<OutputGroups[]> {
   const since = nowS - WINDOW_DAYS * DAY;
   const client = await getTypedClient();
-  const run = async (q: SQL) =>
-    (await (client as unknown as { execute: (query: SQL) => Promise<{ rows: unknown[] }> }).execute(q)).rows;
 
   // Each person's own sessions in the window, how many went deep, and the commits Claude Code
   // recorded in them. Automated runs are left out of all three.
-  const personRows = (await run(sql`
+  const personRows = await rawAll<PersonRow>(client, sql`
     SELECT csc.user_id,
            ${departmentSql()} AS department,
            COUNT(*) AS sessions,
@@ -197,10 +196,10 @@ export async function getOutputGroups(vendor: Vendor, nowS = Math.floor(Date.now
       AND csc.work_type <> ${AUTOMATED_WORK_TYPE}
       AND ${codeSessionVendor(sql`css.session_id`, vendor)}
     GROUP BY csc.user_id, ${departmentSql()}
-  `)) as PersonRow[];
+  `);
 
   // A Codex session's commits are in its own actions, which Claude Code's telemetry never sees.
-  const codexRows = (await run(sql`
+  const codexRows = await rawAll<{ user_id: string; session_id: string }>(client, sql`
     SELECT csc.user_id, css.session_id
     FROM code_session_classifications csc
     JOIN code_session_stats css ON css.session_id = csc.session_id
@@ -208,7 +207,7 @@ export async function getOutputGroups(vendor: Vendor, nowS = Math.floor(Date.now
       AND csc.work_type <> ${AUTOMATED_WORK_TYPE}
       AND css.session_id LIKE 'codex:%'
       AND ${codeSessionVendor(sql`css.session_id`, vendor)}
-  `)) as Array<{ user_id: string; session_id: string }>;
+  `);
   const codexCommits = new Map<string, number>();
   if (codexRows.length > 0) {
     const counts = await codexActionCounts(client, codexRows.map(r => r.session_id));
@@ -220,16 +219,16 @@ export async function getOutputGroups(vendor: Vendor, nowS = Math.floor(Date.now
   // Commits from GitHub, for people whose account is linked: every commit they made, with a tool
   // or without. The product view reads the matching column.
   const githubColumn = vendor === 'claude' ? sql`claude_commit_count` : vendor === 'openai' ? sql`codex_commit_count` : sql`commit_count`;
-  const githubRows = (await run(sql`
+  const githubRows = await rawAll<{ user_id: string; commits: number | string }>(client, sql`
     SELECT user_id, SUM(COALESCE(${githubColumn}, 0)) AS commits
     FROM github_user_repo_stats
     WHERE date >= ${dayString(since)}
     GROUP BY user_id
-  `)) as Array<{ user_id: string; commits: number | string }>;
+  `);
   const githubCommits = new Map(githubRows.map(r => [r.user_id, n(r.commits)]));
 
   // Pull requests and accepted edits, from Claude Code's telemetry. Codex sends neither.
-  const otelRows = vendor === 'openai' ? [] : (await run(sql`
+  const otelRows = vendor === 'openai' ? [] : await rawAll<{ user_id: string; prs: number | string; edits: number | string }>(client, sql`
     SELECT m.user_id,
            SUM(CASE WHEN m.metric_name = 'claude_code.pull_request.count' THEN m.value ELSE 0 END) AS prs,
            SUM(CASE WHEN m.metric_name = 'claude_code.code_edit_tool.decision' AND m.type = 'accept' THEN m.value ELSE 0 END) AS edits
@@ -239,7 +238,7 @@ export async function getOutputGroups(vendor: Vendor, nowS = Math.floor(Date.now
       AND m.metric_name IN ('claude_code.pull_request.count', 'claude_code.code_edit_tool.decision')
       AND (csc.work_type IS NULL OR csc.work_type <> ${AUTOMATED_WORK_TYPE})
     GROUP BY m.user_id
-  `)) as Array<{ user_id: string; prs: number | string; edits: number | string }>;
+  `);
   const otel = new Map(otelRows.map(r => [r.user_id, { prs: Math.round(n(r.prs)), edits: Math.round(n(r.edits)) }]));
 
   const byTeam = new Map<string, Person[]>();

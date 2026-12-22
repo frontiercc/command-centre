@@ -21,6 +21,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/admin-auth';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { vendorClause, vendorExpr } from '@/lib/dashboard/product-sql';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
@@ -44,9 +45,7 @@ export interface PersonRow {
 type Row = { user_id: string; v: string; n: number | string; name: string | null; email: string | null; department: string | null };
 
 async function rows(query: ReturnType<typeof sql>): Promise<Row[]> {
-  const client = await getTypedClient();
-  const res = await (client as unknown as { execute: (q: unknown) => Promise<{ rows: unknown[] }> }).execute(query);
-  return res.rows as Row[];
+  return rawAll<Row>(await getTypedClient(), query);
 }
 
 /** The fewest of `list` (largest first) that together reach half of its total. */

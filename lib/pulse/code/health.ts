@@ -22,6 +22,7 @@
  */
 import { and, isNotNull, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawGet } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
 import { getCodeModelRates, isEstimatedPricing } from '@/lib/pulse/code/rates';
@@ -177,13 +178,13 @@ export async function getCodePulseHealth(): Promise<CodeHealth> {
   // ─── Codex: latest record received, once OpenAI is connected ───────────────
   let codex: CodeHealth['codex'] = null;
   if (openAiConnected(await getConnectedProducts())) {
-    const lastCodexRows = await client.execute(sql`
+    const lastCodex = await rawGet<{ m: number | string | null }>(client, sql`
       SELECT GREATEST(
         (SELECT MAX(ingested_at) FROM codex_turns),
         (SELECT MAX(ingested_at) FROM codex_actions),
         (SELECT MAX(ingested_at) FROM cowork_messages WHERE source = 'codex')
       ) AS m`);
-    const m = (lastCodexRows as unknown as { rows: Array<{ m: number | string | null }> }).rows[0]?.m;
+    const m = lastCodex?.m;
     codex = { lastRecordAt: m != null ? Number(m) : null };
   }
 

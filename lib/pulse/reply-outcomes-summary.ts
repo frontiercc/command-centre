@@ -11,6 +11,7 @@
  */
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { STRIPPED_MARKER } from '@/lib/retention/marker';
 import { missReasonLabel, MISSED_OUTCOMES, REPLY_OUTCOMES, toolName, type OutcomeSurface, type ReplyOutcome } from '@/lib/pulse/reply-outcomes-prompt';
 
@@ -51,8 +52,6 @@ export interface PersonMiss {
   userId: string;
 }
 
-type Raw = { execute: (q: unknown) => Promise<{ rows: unknown[] }> };
-
 function people(userIds: string[] | undefined, col = sql`user_id`) {
   return userIds ? sql`AND ${col} IN (${sql.join(userIds.map(u => sql`${u}`), sql`, `)})` : sql``;
 }
@@ -76,13 +75,13 @@ export function emptyOutcomes(surface: OutcomeSurface): ReplyOutcomes {
 export async function getReplyOutcomes(opts: { surface: OutcomeSurface; sinceS: number; userIds?: string[]; vendor?: OutcomeVendor; nowS?: number }): Promise<ReplyOutcomes> {
   const out = emptyOutcomes(opts.surface);
   if (opts.userIds && opts.userIds.length === 0) return out;
-  const db = (await getTypedClient()) as unknown as Raw;
-  const rows = (await db.execute(sql`
+  const db = await getTypedClient();
+  const rows = await rawAll<{ outcome: string; miss_reason: string | null; n: number | string }>(db, sql`
     SELECT reply_outcome AS outcome, miss_reason, COUNT(*) AS n
     FROM cowork_messages
     WHERE reply_outcome IS NOT NULL AND surface = ${opts.surface} AND occurred_at >= ${opts.sinceS} ${people(opts.userIds)} ${vendorFilter(opts.vendor)}
     GROUP BY reply_outcome, miss_reason
-  `)).rows as Array<{ outcome: string; miss_reason: string | null; n: number | string }>;
+  `);
   const reasons = new Map<string, number>();
   for (const r of rows) {
     const n = Number(r.n);
@@ -98,7 +97,7 @@ export async function getReplyOutcomes(opts: { surface: OutcomeSurface; sinceS: 
   out.reasons = [...reasons.entries()]
     .map(([reason, count]) => ({ reason, label: missReasonLabel(reason), count }))
     .sort((a, b) => b.count - a.count);
-  const unread = (await db.execute(sql`
+  const unread = await rawAll<{ n: number | string }>(db, sql`
     WITH p AS (
       SELECT m.session_id, m.occurred_at, m.reply_opening, m.reply_outcome,
              LEAD(m.id) OVER (PARTITION BY m.session_id ORDER BY m.occurred_at, m.seq) AS next_id
@@ -109,7 +108,7 @@ export async function getReplyOutcomes(opts: { surface: OutcomeSurface; sinceS: 
     SELECT COUNT(*) AS n FROM p LEFT JOIN reply_outcome_sessions r ON r.session_id = p.session_id
     WHERE p.reply_opening IS NOT NULL AND p.reply_outcome IS NULL
       AND (r.last_at >= p.occurred_at OR (p.next_id IS NULL AND p.occurred_at < ${(opts.nowS ?? Math.floor(Date.now() / 1000)) - QUIET_S}))
-  `)).rows as Array<{ n: number | string }>;
+  `);
   out.notJudged = Number(unread[0]?.n ?? 0);
   return out;
 }
@@ -138,13 +137,13 @@ export function groupMisses(rows: Array<MissRow & { cleaned: string }>): PersonM
 export async function getPersonMisses(opts: { surface: OutcomeSurface; sinceS: number; userIds: string[]; vendor?: OutcomeVendor }): Promise<PersonMiss[]> {
   if (opts.userIds.length === 0) return [];
   const { cleanPromptText } = await import('@/lib/usecases/prompt-text');
-  const db = (await getTypedClient()) as unknown as Raw;
-  const rows = (await db.execute(sql`
+  const db = await getTypedClient();
+  const rows = await rawAll<MissRow>(db, sql`
     SELECT id, occurred_at, reply_outcome, miss_reason, miss_note, COALESCE(content_full, content_preview) AS text, user_id, surface, source
     FROM cowork_messages
     WHERE reply_outcome IN ('after_correction', 'gave_up') AND surface = ${opts.surface} AND occurred_at >= ${opts.sinceS} ${people(opts.userIds)} ${vendorFilter(opts.vendor)}
     ORDER BY occurred_at DESC
     LIMIT 200
-  `)).rows as MissRow[];
+  `);
   return groupMisses(rows.map(r => ({ ...r, cleaned: r.text === STRIPPED_MARKER ? '' : cleanPromptText(r.text).slice(0, 300) }))).slice(0, MAX_MISSES);
 }

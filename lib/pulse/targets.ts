@@ -5,6 +5,7 @@
 import { sql } from 'drizzle-orm';
 import { getConfigValue } from '@/lib/config';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 import { getReplyOutcomes, type OutcomeVendor } from '@/lib/pulse/reply-outcomes-summary';
 import { buildTargetRows, parseTargetPct, type TargetRow, type TargetSurface, type Targets } from '@/lib/pulse/targets-core';
 
@@ -21,11 +22,11 @@ export async function getTargets(surface: TargetSurface): Promise<Targets> {
 
 /** The people in a department, resolved as everywhere else: the login account's first, then the monitored record's. */
 export async function departmentUserIds(department: string): Promise<string[]> {
-  const db = (await getTypedClient()) as unknown as { execute: (q: unknown) => Promise<{ rows: unknown[] }> };
-  const rows = (await db.execute(sql`
+  const db = await getTypedClient();
+  const rows = await rawAll<{ id: string }>(db, sql`
     SELECT u.id FROM users u LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id
     WHERE COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) = ${department}
-  `)).rows as Array<{ id: string }>;
+  `);
   return rows.map(r => r.id);
 }
 
