@@ -5,7 +5,7 @@
  * How the Audit Log turns a message's `flag_reason` string into the severity
  * it displays, and when a flag should be shown as fully dismissed.
  *
- * CLIENT-SAFE ON PURPOSE. `app/audit/page.tsx` is a client component, so it
+ * CLIENT-SAFE ON PURPOSE. `components/audit/EventsTable.tsx` is a client component, so it
  * cannot import `lib/alerts/pii-alerts.ts` (which opens a database client).
  * This module has no imports at all, which is what lets the logic be unit
  * tested — it lived inline in the page before and therefore never was. That
