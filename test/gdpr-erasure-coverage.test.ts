@@ -214,7 +214,7 @@ describe('gdpr erasure coverage drift-lock', () => {
   });
 
   it("every 'deleted'/'nulled' entry is actually referenced in deleteUserData's source", () => {
-    const src = fs.readFileSync(path.join(process.cwd(), 'lib/db/queries.ts'), 'utf8');
+    const src = fs.readFileSync(path.join(process.cwd(), 'lib/db/queries/user-data.ts'), 'utf8');
     const fnStart = src.indexOf('export async function deleteUserData');
     expect(fnStart).toBeGreaterThan(-1);
     // function body ends at the next top-level export after it
