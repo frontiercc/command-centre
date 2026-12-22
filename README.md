@@ -51,7 +51,7 @@ ChatGPT and Codex support is in preview, and we are looking for organisations on
 
 **Get started:** [1. Try it with sample data](#1-quick-start-try-it-with-sample-data) · [2. Connect Claude for Teams](#2-connect-claude-for-teams) · [3. Connect Claude for Enterprise](#3-connect-claude-for-enterprise) · [4. Connect ChatGPT and Codex](#4-connect-chatgpt-and-codex)
 
-**Explore:** [What it does](#what-it-does) · [How it works](#how-it-works) · [Your first ten minutes](docs/first-ten-minutes.md) · [Walkthrough video](https://vimeo.com/1247091267) · [FAQ](#questions-people-ask-first) · [Documentation](#documentation)
+**Explore:** [What it does](#what-it-does) · [How it works](#how-it-works) · [Your first ten minutes](docs/first-ten-minutes.md) · [Walkthrough](https://frontiercc.github.io/walkthrough/) · [FAQ](#questions-people-ask-first) · [Documentation](#documentation)
 
 ## What it does
 
