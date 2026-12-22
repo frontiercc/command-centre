@@ -10,13 +10,14 @@ import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
 import IdentityConflictsCard from '@/components/admin/IdentityConflictsCard';
 import CollectorConnection from '@/components/setup/CollectorConnection';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { ToggleRow } from '@/components/admin/precision-admin';
 import { PageBody, Panel, Muted, T, B, C, Tag, cx } from '@/components/precision/ui';
 import { firstSeenLabel } from '@/lib/sources/first-seen';
 
 interface OtelStatus {
   collectorTokenSet: boolean;
-  collector: { address: string; token: string | null };
+  collector?: { address: string; token: string | null };
   lastOtelEventAt: number | null;
   otelUserCount: number;
   newUsersToday: number;
@@ -44,6 +45,8 @@ export default function IngestionPage() {
   const [otelStatus, setOtelStatus] = useState<OtelStatus | null>(null);
   const [otelLoading, setOtelLoading] = useState(true);
   const [configLoading, setConfigLoading] = useState(true);
+  const [configLoaded, setConfigLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [csvInput, setCsvInput] = useState('');
   const [prepopulating, setPrepopulating] = useState(false);
   const [prepopulateResult, setPrepopulateResult] = useState<{ created: number; skipped: number } | null>(null);
@@ -54,28 +57,36 @@ export default function IngestionPage() {
 
   const fetchOtelStatus = () => {
     setOtelLoading(true);
-    return fetch('/api/admin/otel-status')
-      .then(r => r.json())
-      .then((d: OtelStatus) => {
+    return getJson<OtelStatus>('/api/admin/otel-status')
+      .then(d => {
         setOtelStatus(d);
       })
       .catch(() => {})
       .finally(() => setOtelLoading(false));
   };
 
+  const loadConfig = () => getJson('/api/config')
+    .then(d => {
+      setAgentActions(String(d.agentActionsEnabled) === 'true');
+      if (d.otelExcludedEmails) {
+        try {
+          const list: string[] = JSON.parse(String(d.otelExcludedEmails));
+          setExcludedEmailsInput(list.join('\n'));
+        } catch { /* ignore */ }
+      }
+      setConfigLoaded(true);
+    })
+    .catch(() => {});
+
+  const retryConfig = () => {
+    setRetrying(true);
+    loadConfig().finally(() => setRetrying(false));
+  };
+
   useEffect(() => {
-    Promise.all([
-      fetchOtelStatus(),
-      fetch('/api/config').then(r => r.json()).then(d => {
-        setAgentActions(String(d.agentActionsEnabled) === 'true');
-        if (d.otelExcludedEmails) {
-          try {
-            const list: string[] = JSON.parse(String(d.otelExcludedEmails));
-            setExcludedEmailsInput(list.join('\n'));
-          } catch { /* ignore */ }
-        }
-      }).catch(() => {}).finally(() => setConfigLoading(false)),
-    ]);
+    fetchOtelStatus();
+    loadConfig().finally(() => setConfigLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Gate initial render on BOTH the status fetch and the config fetch, so the
@@ -189,7 +200,12 @@ export default function IngestionPage() {
             {/* Connect Claude: address, bearer token and settings ready to copy */}
             <Panel title="Connect Claude" subtitle="Your collector's address and bearer token, and the settings ready to copy.">
               {otelStatus?.collector ? (
-                <CollectorConnection address={otelStatus.collector.address} token={otelStatus.collector.token} />
+                <CollectorConnection
+                  address={otelStatus.collector.address}
+                  token={otelStatus.collector.token}
+                  // Without the address in use, the panel says it could not load rather than showing the old one.
+                  onAddressSaved={address => setOtelStatus(s => s && { ...s, collector: address && s.collector ? { ...s.collector, address } : undefined })}
+                />
               ) : (
                 <Muted>Could not load the collector details. Refresh the page to try again.</Muted>
               )}
@@ -342,6 +358,8 @@ export default function IngestionPage() {
               </div>
             </Panel>
 
+            {!configLoaded ? <LoadFailed onRetry={retryConfig} retrying={retrying} /> : (
+            <>
             <Panel title="Agent actions" subtitle="For the Audit Log's Agent actions tab" flush>
               <ToggleRow
                 first
@@ -382,6 +400,8 @@ export default function IngestionPage() {
                 </div>
               </div>
             </Panel>
+            </>
+            )}
           </>
         )}
 

@@ -10,7 +10,8 @@ import { useToast } from '@/components/shared/ToastProvider';
 import SecretRemoveButton from '@/components/admin/SecretRemoveButton';
 import HighlightsCard from '@/components/admin/HighlightsCard';
 import SystemHealthCard from '@/components/admin/SystemHealthCard';
-import { PageBody, Panel, SubHead, Figure, Pill, Notice, Muted, T, B, cx } from '@/components/precision/ui';
+import { PageBody, Panel, SubHead, Figure, Pill, Notice, Muted, T, B, cx, LOAD_FAILED } from '@/components/precision/ui';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { ToggleRow, Field } from '@/components/admin/precision-admin';
 import packageJson from '@/package.json';
 
@@ -195,6 +196,11 @@ export default function SystemPage() {
   const [targetFirstTimePct, setTargetFirstTimePct] = useState('');
   const [dbStats, setDbStats] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
+  // Each form stays hidden until its own settings have loaded, so Save never writes the starting values.
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [digestLoaded, setDigestLoaded] = useState(false);
+  const [settingsRetrying, setSettingsRetrying] = useState(false);
+  const [digestRetrying, setDigestRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const { showToast } = useToast();
 
@@ -238,16 +244,16 @@ export default function SystemPage() {
   const [connectorTokens, setConnectorTokens] = useState<ConnectorToken[]>([]);
   const [connectorEndpoints, setConnectorEndpoints] = useState<ConnectorEndpoints | null>(null);
   const [connectorLoading, setConnectorLoading] = useState(true);
+  const [connectorFailed, setConnectorFailed] = useState(false);
   const [connectorName, setConnectorName] = useState('');
   const [connectorMinting, setConnectorMinting] = useState(false);
   const [mintedToken, setMintedToken] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
-  const loadDigestConfig = () => {
-    fetch('/api/admin/digest')
-      .then(r => r.json())
-      .then((data: DigestConfig) => {
+  const loadDigestConfig = () =>
+    getJson<DigestConfig>('/api/admin/digest')
+      .then(data => {
         setDigestEnabled(!!data.digestEnabled);
         setDigestSendHourUtc(String(data.digestSendHourUtc ?? 7));
         setDigestRecipients(data.digestRecipients || '');
@@ -257,28 +263,25 @@ export default function SystemPage() {
         setDigestLastSentWeek(data.digestLastSentWeek);
         setDigestNextSendPreview(data.nextSendPreview || '');
         setDigestChannels(data.channels || { email: false, slack: false, teams: false });
+        setDigestLoaded(true);
       })
       .catch(console.error);
-  };
 
   const loadConnectorTokens = () => {
     setConnectorLoading(true);
-    fetch('/api/admin/connector-tokens')
-      .then(r => r.json())
-      .then((data: { tokens: ConnectorToken[]; endpoints: ConnectorEndpoints }) => {
+    getJson<{ tokens: ConnectorToken[]; endpoints: ConnectorEndpoints }>('/api/admin/connector-tokens')
+      .then(data => {
         setConnectorTokens(data.tokens || []);
         setConnectorEndpoints(data.endpoints || null);
+        setConnectorFailed(false);
       })
-      .catch(console.error)
+      .catch(() => setConnectorFailed(true))
       .finally(() => setConnectorLoading(false));
   };
 
-  useEffect(() => {
-    Promise.all([
-      fetch('/api/config').then(r => r.json()),
-      fetch('/api/db/stats').then(r => r.json()),
-    ])
-      .then(([configData, statsData]) => {
+  const loadSettings = () =>
+    getJson('/api/config')
+      .then(configData => {
         if (configData.organisationName) setOrganisationName(String(configData.organisationName));
         if (configData.ingestIntervalSeconds) setIngestIntervalSeconds(String(configData.ingestIntervalSeconds));
         if (configData.acceptableUsePolicy) setAcceptableUsePolicy(String(configData.acceptableUsePolicy));
@@ -298,12 +301,26 @@ export default function SystemPage() {
         if (configData.chatgptSeats) setChatgptSeats(String(configData.chatgptSeats));
         if (configData.chatgptSeatPriceMonthly) setChatgptSeatPriceMonthly(String(configData.chatgptSeatPriceMonthly));
         if (configData.coreAiModel) setCoreAiModel(String(configData.coreAiModel));
-        setDbStats(statsData);
+        setSettingsLoaded(true);
       })
-      .catch(console.error)
-      .finally(() => setLoading(false));
+      .catch(console.error);
 
-    loadDigestConfig();
+  const retrySettings = () => {
+    setSettingsRetrying(true);
+    loadSettings().finally(() => setSettingsRetrying(false));
+  };
+
+  const retryDigest = () => {
+    setDigestRetrying(true);
+    loadDigestConfig().finally(() => setDigestRetrying(false));
+  };
+
+  useEffect(() => {
+    const loadStats = getJson('/api/db/stats').then(setDbStats).catch(console.error);
+
+    // Each load handles its own failure, so one failing does not affect the others.
+    Promise.all([loadSettings(), loadDigestConfig(), loadStats]).finally(() => setLoading(false));
+
     loadConnectorTokens();
   }, []);
 
@@ -635,8 +652,10 @@ export default function SystemPage() {
 
         <SystemHealthCard />
 
+        {!settingsLoaded && <LoadFailed onRetry={retrySettings} retrying={settingsRetrying} />}
+
         {/* General */}
-        <Panel title="General" flush>
+        {settingsLoaded && <Panel title="General" flush>
           <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
             <Field label="Organisation name">
               <input
@@ -712,10 +731,10 @@ export default function SystemPage() {
               {saving ? 'Saving...' : 'Save settings'}
             </button>
           </div>
-        </Panel>
+        </Panel>}
 
         {/* Core AI model */}
-        <Panel title="Core AI model" flush>
+        {settingsLoaded && <Panel title="Core AI model" flush>
           <div className="p-4">
             <Field
               label="Model"
@@ -734,10 +753,10 @@ export default function SystemPage() {
               {coreAiSaving ? 'Saving…' : 'Save'}
             </button>
           </div>
-        </Panel>
+        </Panel>}
 
         {/* FinOps */}
-        <Panel title="FinOps" flush>
+        {settingsLoaded && <Panel title="FinOps" flush>
           <ToggleRow
             first
             label="Enable FinOps (cost and chargeback)"
@@ -798,10 +817,15 @@ export default function SystemPage() {
               {seatPriceSaving ? 'Saving…' : 'Save'}
             </button>
           </div>
-        </Panel>
+        </Panel>}
 
         {/* Weekly Digest */}
-        <Panel
+        {!digestLoaded && (
+          <Panel title="Weekly digest">
+            <LoadFailed onRetry={retryDigest} retrying={digestRetrying} />
+          </Panel>
+        )}
+        {digestLoaded && <Panel
           title="Weekly digest"
           flush
           right={
@@ -930,7 +954,7 @@ export default function SystemPage() {
               {digestTesting ? 'Sending...' : 'Send test now'}
             </button>
           </div>
-        </Panel>
+        </Panel>}
 
         <HighlightsCard />
 
@@ -1028,7 +1052,13 @@ export default function SystemPage() {
               </div>
 
               {/* Token table */}
-              {connectorTokens.length === 0 ? (
+              {connectorFailed ? (
+                <div className="px-4 py-3 border-t border-[#F2F2F2]">
+                  <Notice tone="error" action={<button type="button" onClick={loadConnectorTokens} className={B.secondary}>Try again</button>}>
+                    Couldn&apos;t load the connector tokens.
+                  </Notice>
+                </div>
+              ) : connectorTokens.length === 0 ? (
                 <div className="px-4 py-3 border-t border-[#F2F2F2]">
                   <Muted>No connector tokens yet. Mint one above to connect a BI tool or MCP client.</Muted>
                 </div>
@@ -1151,7 +1181,7 @@ export default function SystemPage() {
               </div>
             </>
           ) : (
-            <div className="p-4"><Muted>Loading...</Muted></div>
+            <div className="p-4"><Muted>{LOAD_FAILED}</Muted></div>
           )}
         </Panel>
 

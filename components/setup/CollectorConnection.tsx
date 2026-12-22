@@ -7,8 +7,9 @@
 // address and bearer token, and the settings ready to copy. Shown on
 // Admin → Ingestion and in the dashboard's Get started panel. Both routes
 // that supply the bearer token are admin-only.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { B } from '@/components/precision/ui';
+import { getJson } from '@/components/admin/load-settings';
 import { claudeCodeSettings } from '@/lib/setup/claude-settings';
 import { normaliseCollectorAddress } from '@/lib/setup/collector';
 
@@ -40,9 +41,15 @@ function Row({ label, value, mono = true, children }: { label: string; value: st
   );
 }
 
+/** The address in use, read from the server. Null when it could not be read. */
+const readAddress = () => getJson<{ collector?: { address?: string } }>('/api/admin/otel-status')
+  .then((s) => s.collector?.address ?? null)
+  .catch(() => null);
+
 // Saves the address as an admin setting (otelCollectorAddress), then reads back
 // the address in use, since a blank save falls back to CCC_COLLECTOR_ADDRESS.
-function AddressEditor({ current, onDone }: { current: string; onDone: (address: string | null) => void }) {
+// If that read fails, a typed address is the one now in use; after a blank save it is not known (null).
+function AddressEditor({ current, onSaved, onCancel }: { current: string; onSaved: (address: string | null) => void; onCancel: () => void }) {
   const [value, setValue] = useState(current);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -61,8 +68,7 @@ function AddressEditor({ current, onDone }: { current: string; onDone: (address:
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.error || 'Could not save the address');
-      const status = await fetch('/api/admin/otel-status').then((s) => s.json()).catch(() => null);
-      onDone(status?.collector?.address ?? null);
+      onSaved(await readAddress() ?? (normaliseCollectorAddress(value) || null));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save the address');
       setSaving(false);
@@ -81,7 +87,7 @@ function AddressEditor({ current, onDone }: { current: string; onDone: (address:
           aria-label="Collector address"
         />
         <button type="button" className={B.primary} onClick={save} disabled={saving}>{saving ? 'Saving' : 'Save'}</button>
-        <button type="button" className={B.secondary} onClick={() => onDone(current)} disabled={saving}>Cancel</button>
+        <button type="button" className={B.secondary} onClick={onCancel} disabled={saving}>Cancel</button>
       </div>
       <p className="m-0 mt-1 pl-[158px] text-[12px] text-[#666666]">
         The address people&apos;s machines use to reach the collector. Leave it blank to use CCC_COLLECTOR_ADDRESS from .env if it is set, or otherwise http://localhost:4318.
@@ -93,21 +99,24 @@ function AddressEditor({ current, onDone }: { current: string; onDone: (address:
 
 const PLACEHOLDER = '<your bearer token>';
 
-export default function CollectorConnection({ address: initialAddress, token }: { address: string; token: string | null }) {
+export default function CollectorConnection({ address, token, onAddressSaved }: {
+  address: string; token: string | null;
+  /** The address now in use, or null when it could not be read back after a save. */
+  onAddressSaved: (address: string | null) => void;
+}) {
   const [show, setShow] = useState(false);
-  const [address, setAddress] = useState(initialAddress);
   const [editing, setEditing] = useState(false);
-  useEffect(() => setAddress(initialAddress), [initialAddress]);
   const masked = '•'.repeat(16);
   return (
     <div className="text-[13px]">
       {editing ? (
         <AddressEditor
           current={address}
-          onDone={(saved) => {
-            if (saved) setAddress(saved);
+          onSaved={(saved) => {
             setEditing(false);
+            onAddressSaved(saved);
           }}
+          onCancel={() => setEditing(false)}
         />
       ) : (
         <Row label="Collector address" value={address}>

@@ -16,6 +16,7 @@ import HealthTab from '@/components/pulse/admin/HealthTab';
 import AuditTab from '@/components/pulse/admin/AuditTab';
 import HumanTimeChecks from '@/components/pulse/admin/HumanTimeChecks';
 import { effectiveCodeHumanTime } from '@/lib/pulse/human-time';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { PageBody, Tabs } from '@/components/precision/ui';
 import { sharedGet } from '@/components/shared/shared-get';
 
@@ -77,6 +78,8 @@ export default function AdminPulsePage() {
   });
   const [stats, setStats] = useState<PulseStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [configLoaded, setConfigLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [, setPendingCount] = useState(0);
@@ -89,11 +92,8 @@ export default function AdminPulsePage() {
       .catch(() => setUserRole('unknown'));
   }, []);
 
-  useEffect(() => {
-    Promise.all([
-      fetch('/api/config').then(r => r.json()),
-      fetch('/api/pulse/admin/stats').then(r => r.json()).catch(() => null),
-    ]).then(([configData, statsData]) => {
+  const loadConfig = () => getJson('/api/config')
+    .then(configData => {
       setConfig({
         pulseEnabled: String(configData.pulseEnabled ?? 'false'),
         pulseClassifierModel: String(configData.pulseClassifierModel ?? 'claude-haiku-5-5'),
@@ -107,8 +107,21 @@ export default function AdminPulsePage() {
         humanTimeCodeEnabled: String(configData.humanTimeCodeEnabled ?? ''),
         coreAiModel: String(configData.coreAiModel ?? ''),
       });
-      if (statsData) setStats(statsData);
-    }).finally(() => setLoading(false));
+      setConfigLoaded(true);
+    })
+    .catch(console.error);
+
+  const retryConfig = () => {
+    setRetrying(true);
+    loadConfig().finally(() => setRetrying(false));
+  };
+
+  useEffect(() => {
+    Promise.all([
+      loadConfig(),
+      getJson<PulseStats>('/api/pulse/admin/stats').then(setStats).catch(() => {}),
+    ]).finally(() => setLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const saveConfig = useCallback(async () => {
@@ -183,6 +196,9 @@ export default function AdminPulsePage() {
         {activeTab === 'overview' && (
           <OverviewTab
             config={config}
+            configLoaded={configLoaded}
+            retrying={retrying}
+            onRetry={retryConfig}
             stats={stats}
             saving={saving}
             saveMsg={saveMsg}
@@ -202,7 +218,8 @@ export default function AdminPulsePage() {
         {activeTab === 'health' && <HealthTab />}
 
         {activeTab === 'audit' && <AuditTab />}
-        {activeTab === 'audit' && (config.humanTimeEnabled === 'true' || effectiveCodeHumanTime(config.humanTimeCodeEnabled, config.humanTimeEnabled)) && <HumanTimeChecks />}
+        {activeTab === 'audit' && !configLoaded && <LoadFailed onRetry={retryConfig} retrying={retrying} />}
+        {activeTab === 'audit' && configLoaded && (config.humanTimeEnabled === 'true' || effectiveCodeHumanTime(config.humanTimeCodeEnabled, config.humanTimeEnabled)) && <HumanTimeChecks />}
 
       </PageBody>
     </>

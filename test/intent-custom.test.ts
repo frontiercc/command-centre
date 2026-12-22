@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { NextRequest } from 'next/server';
 import type { TestSql } from './helpers/sql';
 import { createTestDatabase } from './helpers/db';
 
@@ -69,5 +70,16 @@ describe('custom intent categories', () => {
   it('returns empty array on malformed JSON in config', async () => {
     await sql.run("INSERT INTO config (key, value) VALUES ('intent_custom_categories', 'not json') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
     expect(await getCustomCategories()).toEqual([]);
+  });
+
+  it('answers an error, not an empty list, to the page that edits them', async () => {
+    await sql.run("INSERT INTO config (key, value) VALUES ('intent_custom_categories', 'not json')");
+    vi.doMock('@/lib/auth/admin-auth', () => ({ getAdminSession: async () => ({ authenticated: true, role: 'admin' }), requireAdmin: async () => true }));
+    const { GET } = await import('../app/api/intent-categories/route');
+    expect((await GET(new NextRequest('http://localhost/api/intent-categories'))).status).toBe(500);
+    await sql.run("DELETE FROM config WHERE key = 'intent_custom_categories'");
+    const body = await (await GET(new NextRequest('http://localhost/api/intent-categories'))).json();
+    expect(body.custom).toEqual([]);
+    expect(body.builtIn.length).toBeGreaterThan(5);
   });
 });

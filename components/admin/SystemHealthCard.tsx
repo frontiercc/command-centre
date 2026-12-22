@@ -13,6 +13,7 @@ import { useEffect, useState, type ChangeEvent } from 'react';
 import type { SystemHealth, JobHealth, IntegrationHealth } from '@/lib/health/system-health';
 import { Panel, SubHead, Dot, C, B, cx } from '@/components/precision/ui';
 import { ToggleRow } from '@/components/admin/precision-admin';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { parseWorkHours, isValidTimeZone } from '@/lib/alerts/telemetry-silence';
 
 interface SilenceForm { hours: string; timeZone: string; workHours: string }
@@ -131,20 +132,29 @@ export default function SystemHealthCard() {
   const [alertsOn, setAlertsOn] = useState<boolean | null>(null);
   const [saveError, setSaveError] = useState(false);
   const [silence, setSilence] = useState<SilenceForm | null>(null);
+  const [settingsFailed, setSettingsFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
-  useEffect(() => {
-    fetch('/api/config')
-      .then(r => (r.ok ? r.json() : null))
+  const loadSettings = () =>
+    getJson('/api/config')
       .then(c => {
-        if (!c) return;
         setAlertsOn(String(c.systemHealthAlertsEnabled) === 'true');
         setSilence({
           hours: String(c.telemetrySilenceHours ?? '3'),
           timeZone: String(c.telemetrySilenceTimezone || 'Europe/London'),
           workHours: String(c.telemetrySilenceWorkHours || '08-18'),
         });
+        setSettingsFailed(false);
       })
-      .catch(() => {});
+      .catch(() => setSettingsFailed(true));
+
+  const retrySettings = () => {
+    setRetrying(true);
+    loadSettings().finally(() => setRetrying(false));
+  };
+
+  useEffect(() => {
+    loadSettings();
     fetch('/api/admin/system-health')
       .then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((d: SystemHealth) => setHealth(d))
@@ -183,6 +193,12 @@ export default function SystemHealthCard() {
       <p className="m-0 px-4 pt-3 pb-3 text-[13px] text-[#666666] leading-5">
         What the hub has recorded about its own work: scheduled jobs, telemetry arriving, telemetry it failed to accept, and the integrations it calls.
       </p>
+
+      {settingsFailed && (
+        <div className="px-4 pb-3">
+          <LoadFailed onRetry={retrySettings} retrying={retrying} title="The alert settings could not be loaded." />
+        </div>
+      )}
 
       {alertsOn !== null && (
         <ToggleRow

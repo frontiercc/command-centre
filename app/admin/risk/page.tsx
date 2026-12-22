@@ -11,6 +11,8 @@ import { useToast } from '@/components/shared/ToastProvider';
 import SecretRemoveButton from '@/components/admin/SecretRemoveButton';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { isOpenAiOnly, openAiConnected } from '@/lib/sources/connected-shared';
+import type { AppConfig } from '@/lib/config';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { PageBody, Panel, Notice, SubHead, Dot, SEVERITY_COLOR, B, cx } from '@/components/precision/ui';
 
 
@@ -113,52 +115,61 @@ export default function AdminRiskPage() {
   const [severityCritical, setSeverityCritical] = useState(DEFAULT_SEVERITY.critical);
 
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const { showToast } = useToast();
 
+  const loadSettings = () => getJson<Partial<AppConfig>>('/api/config')
+    .then(data => {
+      if (data.riskTokenMultiplier) setTokenMultiplier(String(data.riskTokenMultiplier));
+      if (data.riskFileAccessLimit) setFileAccessLimit(String(data.riskFileAccessLimit));
+      if (data.riskInactivityDays) setInactivityDays(String(data.riskInactivityDays));
+      if (data.riskSensitivity) setSensitivity(data.riskSensitivity);
+
+      // Booleans: check explicitly for false (defaults are true)
+      if (data.riskAlertAnomalyEnabled !== undefined) setAnomalyEnabled(data.riskAlertAnomalyEnabled);
+      if (data.riskAlertPolicyEnabled !== undefined) setPolicyEnabled(data.riskAlertPolicyEnabled);
+      if (data.riskAlertAdoptionEnabled !== undefined) setAdoptionEnabled(data.riskAlertAdoptionEnabled);
+      if (data.riskAlertRiskEnabled !== undefined) setRiskEnabled(data.riskAlertRiskEnabled);
+      if (data.riskAlertPulseCapabilityEnabled !== undefined) setPulseCapabilityEnabled(data.riskAlertPulseCapabilityEnabled);
+      // riskAlertFinanceDriftEnabled / riskAlertUseCaseEnabled are stored (and
+      // returned by GET /api/config) as the raw 'true'/'false' string, not a
+      // JSON boolean — compare against the string, don't assign it directly.
+      if (data.riskAlertFinanceDriftEnabled !== undefined) setFinanceDriftEnabled(data.riskAlertFinanceDriftEnabled !== 'false');
+      if (data.riskAlertUseCaseEnabled !== undefined) setUseCaseAlertEnabled(data.riskAlertUseCaseEnabled !== 'false');
+      if (data.codeAlertCostSpikeEnabled !== undefined) setCodeCostSpikeEnabled(data.codeAlertCostSpikeEnabled);
+      if (data.codeAlertModelPolicyEnabled !== undefined) setCodeModelPolicyEnabled(data.codeAlertModelPolicyEnabled);
+      if (data.codeAlertRepoExposureEnabled !== undefined) setCodeRepoExposureEnabled(data.codeAlertRepoExposureEnabled);
+      if (data.codeAlertFrictionEnabled !== undefined) setCodeFrictionEnabled(data.codeAlertFrictionEnabled);
+      if (data.codeCostSpikeFloorUsd) setCodeCostFloor(String(data.codeCostSpikeFloorUsd));
+      if (data.codexAlertSpendEnabled !== undefined) setCodexSpendEnabled(data.codexAlertSpendEnabled);
+      if (data.codexDailySpendLimitUsd) setCodexSpendLimit(String(data.codexDailySpendLimitUsd));
+      if (data.codeFrictionThreshold) setCodeFrictionPct(String(Math.round(data.codeFrictionThreshold * 100)));
+      try { if (data.codeModelAllowlist) setCodeModelAllowlist((JSON.parse(data.codeModelAllowlist) as string[]).join(', ')); } catch { /* leave blank */ }
+      try { if (data.codeSensitiveRepoPatterns) setCodeRepoPatterns((JSON.parse(data.codeSensitiveRepoPatterns) as string[]).join(', ')); } catch { /* leave blank */ }
+      try { if (data.fileUploadAlertPatterns) setFileUploadPatterns((JSON.parse(data.fileUploadAlertPatterns) as string[]).join(', ')); } catch { /* leave blank */ }
+      if (data.alertsSlackEnabled !== undefined) setAlertsSlackEnabled(data.alertsSlackEnabled);
+      if (data.alertsSlackWebhookUrl) setAlertsSlackWebhookUrl(data.alertsSlackWebhookUrl);
+      if (data.alertsTeamsEnabled !== undefined) setAlertsTeamsEnabled(data.alertsTeamsEnabled);
+      if (data.alertsTeamsWebhookUrl) setAlertsTeamsWebhookUrl(data.alertsTeamsWebhookUrl);
+
+      if (data.riskSeverityLowDesc) setSeverityLow(data.riskSeverityLowDesc);
+      if (data.riskSeverityMediumDesc) setSeverityMedium(data.riskSeverityMediumDesc);
+      if (data.riskSeverityHighDesc) setSeverityHigh(data.riskSeverityHighDesc);
+      if (data.riskSeverityCriticalDesc) setSeverityCritical(data.riskSeverityCriticalDesc);
+      setLoaded(true);
+    })
+    .catch(console.error);
+
+  const retry = () => {
+    setRetrying(true);
+    loadSettings().finally(() => setRetrying(false));
+  };
+
   useEffect(() => {
-    fetch('/api/config')
-      .then(r => r.json())
-      .then(data => {
-        if (data.riskTokenMultiplier) setTokenMultiplier(String(data.riskTokenMultiplier));
-        if (data.riskFileAccessLimit) setFileAccessLimit(String(data.riskFileAccessLimit));
-        if (data.riskInactivityDays) setInactivityDays(String(data.riskInactivityDays));
-        if (data.riskSensitivity) setSensitivity(data.riskSensitivity);
-
-        // Booleans: check explicitly for false (defaults are true)
-        if (data.riskAlertAnomalyEnabled !== undefined) setAnomalyEnabled(data.riskAlertAnomalyEnabled);
-        if (data.riskAlertPolicyEnabled !== undefined) setPolicyEnabled(data.riskAlertPolicyEnabled);
-        if (data.riskAlertAdoptionEnabled !== undefined) setAdoptionEnabled(data.riskAlertAdoptionEnabled);
-        if (data.riskAlertRiskEnabled !== undefined) setRiskEnabled(data.riskAlertRiskEnabled);
-        if (data.riskAlertPulseCapabilityEnabled !== undefined) setPulseCapabilityEnabled(data.riskAlertPulseCapabilityEnabled);
-        // riskAlertFinanceDriftEnabled / riskAlertUseCaseEnabled are stored (and
-        // returned by GET /api/config) as the raw 'true'/'false' string, not a
-        // JSON boolean — compare against the string, don't assign it directly.
-        if (data.riskAlertFinanceDriftEnabled !== undefined) setFinanceDriftEnabled(data.riskAlertFinanceDriftEnabled !== 'false');
-        if (data.riskAlertUseCaseEnabled !== undefined) setUseCaseAlertEnabled(data.riskAlertUseCaseEnabled !== 'false');
-        if (data.codeAlertCostSpikeEnabled !== undefined) setCodeCostSpikeEnabled(data.codeAlertCostSpikeEnabled);
-        if (data.codeAlertModelPolicyEnabled !== undefined) setCodeModelPolicyEnabled(data.codeAlertModelPolicyEnabled);
-        if (data.codeAlertRepoExposureEnabled !== undefined) setCodeRepoExposureEnabled(data.codeAlertRepoExposureEnabled);
-        if (data.codeAlertFrictionEnabled !== undefined) setCodeFrictionEnabled(data.codeAlertFrictionEnabled);
-        if (data.codeCostSpikeFloorUsd) setCodeCostFloor(String(data.codeCostSpikeFloorUsd));
-        if (data.codexAlertSpendEnabled !== undefined) setCodexSpendEnabled(data.codexAlertSpendEnabled);
-        if (data.codexDailySpendLimitUsd) setCodexSpendLimit(String(data.codexDailySpendLimitUsd));
-        if (data.codeFrictionThreshold) setCodeFrictionPct(String(Math.round(data.codeFrictionThreshold * 100)));
-        try { if (data.codeModelAllowlist) setCodeModelAllowlist((JSON.parse(data.codeModelAllowlist) as string[]).join(', ')); } catch { /* leave blank */ }
-        try { if (data.codeSensitiveRepoPatterns) setCodeRepoPatterns((JSON.parse(data.codeSensitiveRepoPatterns) as string[]).join(', ')); } catch { /* leave blank */ }
-        try { if (data.fileUploadAlertPatterns) setFileUploadPatterns((JSON.parse(data.fileUploadAlertPatterns) as string[]).join(', ')); } catch { /* leave blank */ }
-        if (data.alertsSlackEnabled !== undefined) setAlertsSlackEnabled(data.alertsSlackEnabled);
-        if (data.alertsSlackWebhookUrl) setAlertsSlackWebhookUrl(data.alertsSlackWebhookUrl);
-        if (data.alertsTeamsEnabled !== undefined) setAlertsTeamsEnabled(data.alertsTeamsEnabled);
-        if (data.alertsTeamsWebhookUrl) setAlertsTeamsWebhookUrl(data.alertsTeamsWebhookUrl);
-
-        if (data.riskSeverityLowDesc) setSeverityLow(data.riskSeverityLowDesc);
-        if (data.riskSeverityMediumDesc) setSeverityMedium(data.riskSeverityMediumDesc);
-        if (data.riskSeverityHighDesc) setSeverityHigh(data.riskSeverityHighDesc);
-        if (data.riskSeverityCriticalDesc) setSeverityCritical(data.riskSeverityCriticalDesc);
-      })
-      .catch(console.error)
-      .finally(() => setLoading(false));
+    loadSettings().finally(() => setLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const allDisabled = !anomalyEnabled && !policyEnabled && !adoptionEnabled && !riskEnabled && !pulseCapabilityEnabled
@@ -254,6 +265,17 @@ export default function AdminRiskPage() {
         <div className="flex items-center justify-center py-20">
           <LoadingSpinner />
         </div>
+      </div>
+    );
+  }
+
+  if (!loaded) {
+    return (
+      <div className="flex-1">
+        <TopBar title="Risk Scoring" />
+        <PageBody className="max-w-[1000px]">
+          <LoadFailed onRetry={retry} retrying={retrying} />
+        </PageBody>
       </div>
     );
   }

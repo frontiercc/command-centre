@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { PageBody, Panel, Muted, Dot, SEVERITY_COLOR, B, cx } from '@/components/precision/ui';
 
 interface IntentCategory {
@@ -62,21 +63,30 @@ export default function AdminIntentPage() {
   const [builtIn, setBuiltIn] = useState<IntentCategory[]>([]);
   const [custom, setCustom] = useState<IntentCategory[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<IntentCategory>(EMPTY_CATEGORY);
   const [phrasesText, setPhrasesText] = useState('');
   const { showToast } = useToast();
 
+  const loadSettings = () => getJson<{ builtIn?: IntentCategory[]; custom?: IntentCategory[] }>('/api/intent-categories')
+    .then(data => {
+      setBuiltIn(data.builtIn || []);
+      setCustom(data.custom || []);
+      setLoaded(true);
+    })
+    .catch(console.error);
+
+  const retry = () => {
+    setRetrying(true);
+    loadSettings().finally(() => setRetrying(false));
+  };
+
   useEffect(() => {
-    fetch('/api/intent-categories')
-      .then(r => r.json())
-      .then(data => {
-        setBuiltIn(data.builtIn || []);
-        setCustom(data.custom || []);
-      })
-      .catch(console.error)
-      .finally(() => setLoading(false));
+    loadSettings().finally(() => setLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleBuiltIn = (id: string) => {
@@ -161,6 +171,17 @@ export default function AdminIntentPage() {
         <div className="flex items-center justify-center py-20">
           <LoadingSpinner />
         </div>
+      </div>
+    );
+  }
+
+  if (!loaded) {
+    return (
+      <div className="flex-1">
+        <TopBar title="Intent Detection" />
+        <PageBody className="max-w-[1000px]">
+          <LoadFailed onRetry={retry} retrying={retrying} />
+        </PageBody>
       </div>
     );
   }

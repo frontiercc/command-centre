@@ -6,6 +6,7 @@
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
+import { tokensText } from '@/lib/ui/tokens';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
 import CodeClassifierTab from '@/components/pulse/admin/CodeClassifierTab';
@@ -17,6 +18,7 @@ import { DEFAULT_CODE_CLASSIFIER_CONFIG } from '@/lib/pulse/code/classifier-prom
 import { codeWorkTypeLabel } from '@/lib/pulse/code/work-type-labels';
 import { PageBody, Panel, Tabs, Figure, Tag, Pill, Notice, Muted, SubHead, B, T, cx, LOAD_FAILED } from '@/components/precision/ui';
 import { ToggleRow, Field } from '@/components/admin/precision-admin';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 
 type Tab = 'overview' | 'github' | 'value' | 'framework' | 'rates' | 'data-quality' | 'classifier-health' | 'tiers';
 
@@ -94,7 +96,7 @@ interface RatesData {
 }
 
 interface CodeHealth {
-  unpricedModels: Array<{ model: string; sessions: number; totalTokens: number }>;
+  unpricedModels: Array<{ model: string; sessions: number; totalTokens: number; cachedTokens: number }>;
   estimatedModels: Array<{ model: string; sessions: number }>;
   unattributedOtel: { rows: number; distinctEmails: number };
   orphanSessions: number;
@@ -186,25 +188,37 @@ function ValueCalibrationsPanel() {
     timeSavedMinPerPr: '',
     timeSavedMinPerCommit: '',
   });
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const { showToast } = useToast();
 
-  useEffect(() => {
-    fetch('/api/config')
-      .then(r => r.json())
-      .then(c => setForm(f => ({
-        ...f,
-        codeValueEnabled: String(c.codeValueEnabled ?? 'true'),
-        codeValueLiftPct: normDefault('codeValueLiftPct', c.codeValueLiftPct),
-        codeValueLoadedComp: normDefault('codeValueLoadedComp', c.codeValueLoadedComp),
-        codeValueCodingHrs: normDefault('codeValueCodingHrs', c.codeValueCodingHrs),
-        codeValueTeamSize: c.codeValueTeamSize ?? '',
-        codeValueAnnualSpend: c.codeValueAnnualSpend ?? '',
-        timeSavedMinPerPr: normDefault('timeSavedMinPerPr', c.timeSavedMinPerPr),
-        timeSavedMinPerCommit: normDefault('timeSavedMinPerCommit', c.timeSavedMinPerCommit),
-      })))
-      .catch(() => {});
-  }, []);
+  const load = () =>
+    getJson<Record<string, string | undefined>>('/api/config')
+      .then(c => {
+        setForm(f => ({
+          ...f,
+          codeValueEnabled: String(c.codeValueEnabled ?? 'true'),
+          codeValueLiftPct: normDefault('codeValueLiftPct', c.codeValueLiftPct),
+          codeValueLoadedComp: normDefault('codeValueLoadedComp', c.codeValueLoadedComp),
+          codeValueCodingHrs: normDefault('codeValueCodingHrs', c.codeValueCodingHrs),
+          codeValueTeamSize: c.codeValueTeamSize ?? '',
+          codeValueAnnualSpend: c.codeValueAnnualSpend ?? '',
+          timeSavedMinPerPr: normDefault('timeSavedMinPerPr', c.timeSavedMinPerPr),
+          timeSavedMinPerCommit: normDefault('timeSavedMinPerCommit', c.timeSavedMinPerCommit),
+        }));
+        setLoaded(true);
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+
+  const retryLoad = () => {
+    setRetrying(true);
+    load().finally(() => setRetrying(false));
+  };
+
+  useEffect(() => { load(); }, []);
 
   const handleSave = async () => {
     setSaving(true);
@@ -235,6 +249,9 @@ function ValueCalibrationsPanel() {
     { key: 'timeSavedMinPerPr', label: 'Minutes per PR', placeholder: '150' },
     { key: 'timeSavedMinPerCommit', label: 'Minutes per AI-assisted commit', placeholder: '20' },
   ];
+
+  if (loading) return <LoadingSpinner />;
+  if (!loaded) return <LoadFailed onRetry={retryLoad} retrying={retrying} />;
 
   return (
     <Panel
@@ -298,20 +315,30 @@ function FrameworkAdminPanel() {
   const [instanceUrl, setInstanceUrl] = useState('');
   const [token, setToken] = useState('');
   const [tokenConfigured, setTokenConfigured] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const { showToast } = useToast();
 
-  useEffect(() => {
-    fetch('/api/config')
-      .then(r => r.json())
+  const load = () =>
+    getJson<Record<string, string | boolean | undefined>>('/api/config')
       .then(c => {
         setEnabled(c.dxFrameworkEnabled === true || c.dxFrameworkEnabled === 'true');
         setMock(c.dxFrameworkMock === 'true');
-        setInstanceUrl(c.dxInstanceUrl || '');
+        setInstanceUrl(String(c.dxInstanceUrl || ''));
         setTokenConfigured(!!c.dxApiKey);
+        setLoaded(true);
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {})
+      .finally(() => setLoading(false));
+
+  const retryLoad = () => {
+    setRetrying(true);
+    load().finally(() => setRetrying(false));
+  };
+
+  useEffect(() => { load(); }, []);
 
   const handleSave = async () => {
     setSaving(true);
@@ -337,6 +364,9 @@ function FrameworkAdminPanel() {
       setSaving(false);
     }
   };
+
+  if (loading) return <LoadingSpinner />;
+  if (!loaded) return <LoadFailed onRetry={retryLoad} retrying={retrying} />;
 
   return (
     <Panel
@@ -407,17 +437,21 @@ function RatesPanel({ prefillModel }: { prefillModel: string | null }) {
   const [rows, setRows] = useState<Array<{ model: string } & ModelRate>>([]);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const { showToast } = useToast();
 
-  const load = () => {
-    fetch('/api/pulse/code/rates')
-      .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
-      .then((d: RatesData) => {
+  const load = () =>
+    getJson<RatesData>('/api/pulse/code/rates')
+      .then(d => {
         setData(d);
         setFailed(false);
         setRows(Object.entries(d.rates).map(([model, r]) => ({ model, ...r })));
       })
       .catch(() => setFailed(true));
+
+  const retryLoad = () => {
+    setRetrying(true);
+    load().finally(() => setRetrying(false));
   };
 
   useEffect(() => { load(); }, []);
@@ -453,7 +487,7 @@ function RatesPanel({ prefillModel }: { prefillModel: string | null }) {
     }
   };
 
-  if (!data) return failed ? <Panel title="Model rates ($/MTok)"><Muted>{LOAD_FAILED}</Muted></Panel> : <LoadingSpinner />;
+  if (!data) return failed ? <LoadFailed onRetry={retryLoad} retrying={retrying} title="The model rates could not be loaded." /> : <LoadingSpinner />;
 
   return (
     <Panel title="Model rates ($/MTok)" flush>
@@ -604,7 +638,7 @@ function HealthPanel({ onAddRate }: { onAddRate: (model: string) => void }) {
                 <Tag tone="warn">Unpriced</Tag>
               </span>
               <span className="text-[13px] text-[#8F8F8F] tabular-nums">
-                {m.sessions} session{m.sessions === 1 ? '' : 's'} · {m.totalTokens.toLocaleString()} tokens · unpriced
+                {m.sessions} session{m.sessions === 1 ? '' : 's'} · {tokensText(m.totalTokens, m.cachedTokens, n => n.toLocaleString('en-GB'))} · unpriced
               </span>
             </div>
             <button type="button" onClick={() => onAddRate(m.model)} className={cx(B.secondary, 'shrink-0')}>
@@ -728,6 +762,10 @@ function CodePulseAdminContent() {
   const [clfBusy, setClfBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [prefillModel, setPrefillModel] = useState<string | null>(null);
+  // The Overview forms need both of these loaded, so Save never writes the starting values.
+  const [clfLoaded, setClfLoaded] = useState(false);
+  const [configLoaded, setConfigLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
   // Data Quality tab's "Add rate" deep-links here with ?tab=rates&model=<id>.
   const handleAddRate = (model: string) => {
@@ -735,48 +773,53 @@ function CodePulseAdminContent() {
     setTab('rates');
   };
 
-  const load = () => {
-    fetch('/api/pulse/code/github')
-      .then(r => r.json())
-      .then((d: GithubData) => {
+  const load = () =>
+    getJson<GithubData>('/api/pulse/code/github')
+      .then(d => {
         setData(d);
         // Manual multi-repo list: the owner/repo entries the admin tracks.
         const repos = [...new Set(d.mappings.map(m => m.github_repo).filter(Boolean))];
         setRepoList(repos.length > 0 ? repos : ['']);
       })
       .catch(() => {});
-  };
 
-  const loadClassifier = () => {
-    fetch('/api/pulse/code/classifier')
-      .then(r => r.json())
-      .then((d: ClassifierData) => {
+  const loadClassifier = () =>
+    getJson<ClassifierData>('/api/pulse/code/classifier')
+      .then(d => {
         setClf(d);
+        // The route answers with a blank model when it could not read these settings.
+        if (!d.model) return;
         setClfEnabled(d.enabled);
         setClfModel(d.model);
         setClfIncludePrompt(d.includePrompt);
+        setClfLoaded(true);
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  };
+      .catch(() => {});
 
-  useEffect(() => {
-    load();
-    loadClassifier();
-    fetch('/api/anthropic/models')
-      .then(r => r.json())
-      .then(d => setModels(d.models ?? []))
-      .catch(() => setModels([]))
-      .finally(() => setModelsLoading(false));
-    fetch('/api/config')
-      .then(r => r.json())
+  const loadConfig = () =>
+    getJson<Record<string, string | undefined>>('/api/config')
       .then(d => {
         setBriefingModel(d.codeBriefingModel ?? ''); setOrgBriefingModel(d.pulseBriefingModel ?? '');
         setHumanTimeCode(effectiveCodeHumanTime(d.humanTimeCodeEnabled, d.humanTimeEnabled));
         setClassifyCodex(d.codeClassifyCodex !== 'false');
         setTargets(readTargets(d.codeEffortTargets));
+        setConfigLoaded(true);
       })
       .catch(() => {});
+
+  const retryLoad = (loads: Array<() => Promise<void>>) => {
+    setRetrying(true);
+    Promise.all(loads.map(run => run())).finally(() => setRetrying(false));
+  };
+
+  useEffect(() => {
+    // Each load handles its own failure, so one failing does not affect the others.
+    Promise.all([load(), loadClassifier(), loadConfig()]).finally(() => setLoading(false));
+    fetch('/api/anthropic/models')
+      .then(r => r.json())
+      .then(d => setModels(d.models ?? []))
+      .catch(() => setModels([]))
+      .finally(() => setModelsLoading(false));
   }, []);
 
   const handleTargetsSave = async () => {
@@ -872,6 +915,8 @@ function CodePulseAdminContent() {
     }
   };
 
+  const settingsLoaded = clfLoaded && configLoaded;
+
   if (loading) return (
     <>
       <TopBar title="Developer Pulse admin" subtitle="Judged-layer configuration, GitHub overlay, and module status" />
@@ -893,8 +938,10 @@ function CodePulseAdminContent() {
 
         {activeTab === 'overview' && (
           <div className="flex flex-col gap-4">
+            {!settingsLoaded && <LoadFailed onRetry={() => retryLoad([loadClassifier, loadConfig])} retrying={retrying} />}
+
             {/* Module settings */}
-            <Panel title="Module settings" flush>
+            {settingsLoaded && <Panel title="Module settings" flush>
               <ToggleRow
                 first
                 label="Session classifier enabled"
@@ -949,10 +996,10 @@ function CodePulseAdminContent() {
                   {clfBusy ? 'Saving...' : 'Save'}
                 </button>
               </PanelActions>
-            </Panel>
+            </Panel>}
 
             {/* Intended share per kind of work: the line Team Coaching reads a team against. */}
-            {(() => {
+            {settingsLoaded && (() => {
               const workTypes = clf?.config?.workTypes?.length
                 ? clf.config.workTypes
                 : DEFAULT_CODE_CLASSIFIER_CONFIG.workTypes;
@@ -1012,16 +1059,16 @@ function CodePulseAdminContent() {
             })()}
 
             {/* Module status */}
-            {clf ? (
+            {clf && data ? (
               <Panel title="Module status" flush>
                 <PanelFigures cols={3}>
                   <Figure label="Briefings generated" value={String(clf.briefings)} />
-                  <Figure label="Repos mapped to GitHub" value={String(data?.mappings?.length ?? 0)} />
+                  <Figure label="Repos mapped to GitHub" value={String(data.mappings.length)} />
                   <Figure
                     label="Last GitHub sync"
                     value={
                       <span className="text-[14px] leading-5 font-medium tracking-normal">
-                        {data?.lastSync ? new Date(data.lastSync).toLocaleString() : 'Never'}
+                        {data.lastSync ? new Date(data.lastSync).toLocaleString() : 'Never'}
                       </span>
                     }
                   />
@@ -1045,7 +1092,9 @@ function CodePulseAdminContent() {
 
         {activeTab === 'github' && (
           <div className="flex flex-col gap-4">
-            <Panel title="GitHub access" flush>
+            {!data && <LoadFailed onRetry={() => retryLoad([load])} retrying={retrying} />}
+
+            {data && <Panel title="GitHub access" flush>
               <div className="px-4 py-3 flex flex-col gap-3">
                 <p className="m-0 text-[13px] text-[#666666] leading-5">
                   Command Centre stores daily commit and PR counts per repo, plus per-person daily commit counts via
@@ -1080,9 +1129,9 @@ function CodePulseAdminContent() {
                   Leave blank to keep the current token.
                 </p>
               </div>
-            </Panel>
+            </Panel>}
 
-            <Panel title="Tracked repositories" flush>
+            {data && <Panel title="Tracked repositories" flush>
               <div className="px-4 py-3 flex flex-col gap-3">
                 <p className="m-0 text-[13px] text-[#666666] leading-5">
                   The GitHub repositories to pull shipping volume for, as <code className={inlineCode}>owner/repo</code>.
@@ -1133,7 +1182,7 @@ function CodePulseAdminContent() {
                   {data?.lastSync ? `Last sync: ${new Date(data.lastSync).toLocaleString()}` : 'Never synced'} · automatic every 12 hours
                 </span>
               </PanelActions>
-            </Panel>
+            </Panel>}
 
             <GithubIdentityPanel onToast={showToast} />
           </div>

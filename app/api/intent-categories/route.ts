@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api/errors';
 import { getAdminSession, requireAdmin } from '@/lib/auth/admin-auth';
 import { BUILT_IN_CATEGORIES } from '@/lib/intent/categories';
-import { getCustomCategories, saveCustomCategories } from '@/lib/intent/custom';
+import { readCustomCategories, saveCustomCategories } from '@/lib/intent/custom';
 import type { IntentCategory } from '@/lib/intent/types';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +26,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const custom = await getCustomCategories();
+  let custom: IntentCategory[];
+  try {
+    custom = await readCustomCategories();
+  } catch (err) {
+    return errorResponse('api/intent-categories', err);
+  }
 
   // Built-in toggle overrides: check if admin has toggled any built-in off
   const builtInOverrides = custom.filter(c => c.builtIn);

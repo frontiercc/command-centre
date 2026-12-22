@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { type TierConfig, type TaskTypeDef } from '@/lib/pulse/tier-config';
 import { Panel, Muted, Notice, Tag, B, cx } from '@/components/precision/ui';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { Field, SaveMsg } from '@/components/admin/precision-admin';
 
 type TierKey = 'tier1' | 'tier2' | 'tier3';
@@ -21,27 +22,35 @@ export default function TierConfigTab() {
   const [original, setOriginal] = useState<TierConfig | null>(null);
   const [defaults, setDefaults] = useState<TierConfig | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
 
+  const load = () => getJson<{ config: TierConfig; defaults?: TierConfig; promptPreview: string }>('/api/pulse/admin/tiers')
+    .then(d => {
+      setConfig(d.config);
+      setOriginal(d.config);
+      setDefaults(d.defaults ?? null);
+      setPreview(d.promptPreview);
+    })
+    .catch(() => {});
+
+  const retry = () => {
+    setRetrying(true);
+    load().finally(() => setRetrying(false));
+  };
+
   useEffect(() => {
-    fetch('/api/pulse/admin/tiers')
-      .then(r => r.json())
-      .then(d => {
-        setConfig(d.config);
-        setOriginal(d.config);
-        setDefaults(d.defaults ?? null);
-        setPreview(d.promptPreview);
-      })
-      .finally(() => setLoading(false));
+    load().finally(() => setLoading(false));
   }, []);
 
-  if (loading || !config) {
+  if (loading) {
     return <Panel><Muted>Loading tier configuration…</Muted></Panel>;
   }
+  if (!config) return <LoadFailed onRetry={retry} retrying={retrying} />;
 
   const patchTier = (k: TierKey, field: 'name' | 'description', value: string) => {
     setConfig(c => c ? { ...c, tiers: { ...c.tiers, [k]: { ...c.tiers[k], [field]: value } } } : c);

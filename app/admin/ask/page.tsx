@@ -8,6 +8,7 @@ import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
+import { LoadFailed } from '@/components/admin/load-settings';
 import { B, Empty, Figure, Notice, PageBody, Panel, Strip, T, Tag, cx } from '@/components/precision/ui';
 
 interface LogRow {
@@ -42,6 +43,7 @@ const when = (s: number) => new Date(s * 1000).toLocaleString('en-GB', { day: 'n
 export default function AdminAskPage() {
   const [data, setData] = useState<AdminAsk | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ askEnabled: false, askMonthlyCapUsd: '5', askLogRetentionDays: '90' });
   const [errors, setErrors] = useState<{ cap?: string; days?: string }>({});
@@ -57,6 +59,11 @@ export default function AdminAskPage() {
     .finally(() => setLoading(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void load(); }, []);
+
+  const retry = () => {
+    setRetrying(true);
+    load().finally(() => setRetrying(false));
+  };
 
   const save = async () => {
     const cap = Number(form.askMonthlyCapUsd);
@@ -85,6 +92,14 @@ export default function AdminAskPage() {
   };
 
   if (loading) return <div className="p-8"><LoadingSpinner /></div>;
+  if (!data) return (
+    <>
+      <TopBar title="Ask the data" subtitle="Questions about the data, for admins, answered from the pages' own figures" />
+      <PageBody>
+        <LoadFailed onRetry={retry} retrying={retrying} />
+      </PageBody>
+    </>
+  );
   const spend = data?.month.spendUsd ?? 0;
   const cap = Number(data?.monthlyCapUsd ?? 0);
   const asked = Object.values(data?.month.outcomes ?? {}).reduce((a, b) => a + b, 0);

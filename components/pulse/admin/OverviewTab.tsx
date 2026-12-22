@@ -8,6 +8,7 @@ import GenerateBriefingButton from '@/components/pulse/GenerateBriefingButton';
 import CapabilityQueue from '@/components/pulse/CapabilityQueue';
 import PsrBaselines from '@/components/pulse/admin/PsrBaselines';
 import { Panel, Figure, B, cx, Muted, LOAD_FAILED } from '@/components/precision/ui';
+import { LoadFailed } from '@/components/admin/load-settings';
 import { ToggleRow, Field, SaveMsg } from '@/components/admin/precision-admin';
 
 interface ModuleConfig {
@@ -34,6 +35,10 @@ interface PulseStats {
 
 interface OverviewTabProps {
   config: ModuleConfig;
+  /** False until the saved settings have loaded; the form is not shown before then. */
+  configLoaded: boolean;
+  retrying: boolean;
+  onRetry: () => void;
   stats: PulseStats | null;
   saving: boolean;
   saveMsg: string | null;
@@ -113,7 +118,7 @@ function ModelSelect({
 }
 
 export default function OverviewTab({
-  config, stats, saving, saveMsg, onSave, onConfigChange, onPendingCountChange, isAdmin = true,
+  config, configLoaded, retrying, onRetry, stats, saving, saveMsg, onSave, onConfigChange, onPendingCountChange, isAdmin = true,
 }: OverviewTabProps) {
   const [models, setModels] = useState<{ id: string; display_name: string }[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
@@ -137,6 +142,7 @@ export default function OverviewTab({
   return (
     <div className="flex flex-col gap-4">
       {/* Module settings */}
+      {!configLoaded ? <LoadFailed onRetry={onRetry} retrying={retrying} /> : (
       <Panel title="Module settings" flush>
         <ToggleRow
           first
@@ -215,6 +221,7 @@ export default function OverviewTab({
           <SaveMsg msg={saveMsg} />
         </div>
       </Panel>
+      )}
 
       {/* Stats */}
       {stats ? (

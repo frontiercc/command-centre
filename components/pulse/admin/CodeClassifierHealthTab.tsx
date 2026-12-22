@@ -4,7 +4,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Panel, Strip, Figure, Tag, Notice, Muted, B, T, cx } from '@/components/precision/ui';
+import { Panel, Strip, Figure, Tag, Muted, B, T, cx } from '@/components/precision/ui';
+import { getJson, LoadFailed } from '@/components/admin/load-settings';
 
 interface QueueDepth { final: number; provisional: number; finalise: number; total: number }
 interface TierDistribution { tier1: number; tier2: number; tier3: number }
@@ -89,9 +90,9 @@ export default function CodeClassifierHealthTab() {
 
   const load = () => {
     setLoading(true);
-    fetch('/api/pulse/code/classifier')
-      .then(r => r.json())
-      .then(setData)
+    getJson<ClassifierHealthData>('/api/pulse/code/classifier')
+      // The route answers with a blank model when it could not read the classifier's health.
+      .then(d => { if (d.model) setData(d); })
       .catch(() => {})
       .finally(() => setLoading(false));
   };
@@ -150,7 +151,7 @@ export default function CodeClassifierHealthTab() {
     </Panel>
   );
   if (!data) return (
-    <Notice tone="error">Failed to load classifier health.</Notice>
+    <LoadFailed onRetry={load} title="Classifier health could not be loaded." />
   );
 
   if (!data.enabled) {
