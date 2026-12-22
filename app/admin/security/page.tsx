@@ -11,7 +11,7 @@ import { useToast } from '@/components/shared/ToastProvider';
 import { PageBody, Muted } from '@/components/precision/ui';
 import { sharedGet } from '@/components/shared/shared-get';
 import { sortLabels } from '@/lib/ui/alphabetical';
-import { loadConfig } from '@/components/admin/security/load-config';
+import { getJson } from '@/components/admin/load-settings';
 import SessionsPanel from '@/components/admin/security/SessionsPanel';
 import SettingsForms from '@/components/admin/security/SettingsForms';
 import TwoFactorPanel from '@/components/admin/security/TwoFactorPanel';
@@ -31,7 +31,7 @@ export default function SecurityPage() {
 
   const { showToast } = useToast();
 
-  const loadSettings = () => loadConfig()
+  const loadSettings = () => getJson<LoadedConfig>('/api/config')
     .then(setConfig)
     .catch(() => showToast('Failed to load configuration', 'error'));
 

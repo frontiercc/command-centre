@@ -8,10 +8,10 @@
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import SecretRemoveButton from '@/components/admin/SecretRemoveButton';
+import { getJson } from '@/components/admin/load-settings';
 import { ToggleRow } from '@/components/admin/precision-admin';
 import { useToast } from '@/components/shared/ToastProvider';
 import { Panel, Tag, B, cx } from '@/components/precision/ui';
-import { loadConfig } from './load-config';
 import { ApiKeyField, FormField, type LoadedConfig, type TestStatus } from './parts';
 
 // The secret fields handleSave() below posts to POST /api/config. The
@@ -104,7 +104,7 @@ export default function ApiKeysForm({ config }: { config: LoadedConfig }) {
         // instead of the raw value the user just typed (display only — the
         // real key is already saved; the POST route ignores masked values).
         try {
-          const cfg = await loadConfig();
+          const cfg = await getJson('/api/config');
           setAnthropicAiApiKey(String(cfg.anthropicAiApiKey || ''));
           setBedrockApiKey(String(cfg.bedrockApiKey || ''));
           setAnthropicAdminApiKey(String(cfg.anthropicAdminApiKey || ''));

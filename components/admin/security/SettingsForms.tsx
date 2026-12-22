@@ -5,7 +5,7 @@
 
 // The forms that save stored settings. Shown only once those settings have loaded: a form filled
 // with blanks would save the blanks, switching single sign-on off.
-import { Notice, B } from '@/components/precision/ui';
+import { LoadFailed } from '@/components/admin/load-settings';
 import ApiKeysForm from './ApiKeysForm';
 import SmtpPanel from './SmtpPanel';
 import SsoPanel from './SsoPanel';
@@ -14,19 +14,7 @@ import type { LoadedConfig } from './parts';
 export default function SettingsForms({ config, retrying, onRetry }: {
   config: LoadedConfig | null; retrying: boolean; onRetry: () => void;
 }) {
-  if (!config) {
-    return (
-      <div role="alert">
-        <Notice
-          tone="error"
-          title="Your settings could not be loaded."
-          action={<button type="button" onClick={onRetry} disabled={retrying} className={B.secondary}>{retrying ? 'Loading...' : 'Try again'}</button>}
-        >
-          Nothing has been changed.
-        </Notice>
-      </div>
-    );
-  }
+  if (!config) return <LoadFailed onRetry={onRetry} retrying={retrying} />;
   return (
     <>
       <ApiKeysForm config={config} />

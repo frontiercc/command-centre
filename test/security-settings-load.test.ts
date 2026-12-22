@@ -6,7 +6,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import React, { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import SettingsForms from '@/components/admin/security/SettingsForms';
-import { loadConfig } from '@/components/admin/security/load-config';
+import { getJson } from '@/components/admin/load-settings';
 import { ToastProvider } from '@/components/shared/ToastProvider';
 
 // The test build compiles JSX to React.createElement, which Next does not need in scope.
@@ -17,15 +17,15 @@ const page = (config: Record<string, unknown> | null, retrying = false) => rende
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-describe('loadConfig', () => {
+describe('getJson', () => {
   it('returns the stored settings', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ ssoEnabled: true }));
-    expect(await loadConfig()).toEqual({ ssoEnabled: true });
+    expect(await getJson('/api/config')).toEqual({ ssoEnabled: true });
   });
   it('fails on an error answer instead of reading it as empty settings', async () => {
     for (const status of [401, 500, 503]) {
       vi.stubGlobal('fetch', async () => Response.json({ error: 'no' }, { status }));
-      await expect(loadConfig()).rejects.toThrow(String(status));
+      await expect(getJson('/api/config')).rejects.toThrow(String(status));
     }
   });
 });
