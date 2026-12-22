@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Builds the index: everyone's month in one pass.
-import { inArray } from 'drizzle-orm';
 import { openaiShown } from '@/lib/sources/openai-visibility';
 import { getTypedClient } from '@/lib/db/client';
-import { schema } from '@/lib/db/schema';
 import { monthBounds } from '@/lib/finance/period';
 import { getCodeModelRates, type TokenUsage } from '@/lib/pulse/code/rates';
 import { buildSessionTaskTypeMap } from '@/lib/finance/model-efficiency';
@@ -14,7 +12,6 @@ import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import { PEER_WINDOW_DAYS, MIN_PEER_USERS, MIN_PEER_SESSIONS, MIN_WORK_SHARE_FOR_ROUTES } from '@/lib/finance/spend-review/limits';
 import type { ReviewSurface } from '@/lib/finance/spend-review/types';
 import type { SpendReviewPerson, SpendReviewTopRoute, SpendReviewIndex } from '@/lib/finance/spend-review/index-types';
-import { chunks, inChunks } from '@/lib/finance/spend-review/batches';
 import { peopleById } from '@/lib/finance/spend-review/people';
 import { loadCodeDefs, workLabel } from '@/lib/finance/spend-review/work-labels';
 import { median, addUsage, addNum, type ModelTally, newTally, tallySession, mainModel } from '@/lib/finance/spend-review/tally';
@@ -22,9 +19,9 @@ import { rereadShare, contextAdvice } from '@/lib/finance/spend-review/model-adv
 import {
   type SessionAcc, productsOf, codeSpendBySession, coworkSpendBySession, chatgptSpendBySession, codexSpendBySession,
 } from '@/lib/finance/spend-review/session-spend';
-import { codeWorkTypes, coworkTiers } from '@/lib/finance/spend-review/session-facts';
+import { codeWorkTypes, coworkTiers, producedOutput } from '@/lib/finance/spend-review/session-facts';
 import { scheduledTaskNames, scheduledTasksFrom } from '@/lib/finance/spend-review/scheduled-tasks';
-import { buildPopulation, peersExcluding } from '@/lib/finance/spend-review/peers';
+import { buildPopulation, peersExcluding, type ColleaguesSource } from '@/lib/finance/spend-review/peers';
 import {
   suggestionKey, emptyTools, routesFor, toolsUsedByUser, libraryEntries, pickTopRoute, indexRoute,
 } from '@/lib/finance/spend-review/routes';
@@ -67,7 +64,9 @@ interface PersonKind {
  * count use the same session grouping and the same `routesFor` as a person's
  * review, worked out for everyone in one pass rather than one review each.
  */
-export async function buildSpendReviewIndex(period: string, nowS: number = Math.floor(Date.now() / 1000)): Promise<SpendReviewIndex> {
+export async function buildSpendReviewIndex(
+  period: string, nowS: number = Math.floor(Date.now() / 1000), colleagues: ColleaguesSource = buildPopulation,
+): Promise<SpendReviewIndex> {
   const client = await getTypedClient();
   const codeDefs = await loadCodeDefs();
   const rates = await getCodeModelRates();
@@ -85,19 +84,19 @@ export async function buildSpendReviewIndex(period: string, nowS: number = Math.
     .filter(u => u.userId !== '__null_user__' && (u.totalUsd > 0 || tokenSum(u.tokens) > 0));
 
   // Every session this month, grouped per person by kind of work.
-  const codeAcc = await codeSpendBySession(client, rates, start, end, { all: true }, new Set());
-  const coworkAcc = await coworkSpendBySession(client, rates, start, end, { all: true });
-  const chatgptAcc = (await chatgptSpendBySession(client, rates, start, end, { all: true })).accs;
-  const codexAcc = await codexSpendBySession(client, rates, start, end, { all: true });
-  const codeWork = await codeWorkTypes(client, [...codeAcc.keys(), ...codexAcc.keys()]);
+  const [codeAcc, coworkAcc, { accs: chatgptAcc }, codexAcc] = await Promise.all([
+    codeSpendBySession(client, rates, start, end, { all: true }, new Set()),
+    coworkSpendBySession(client, rates, start, end, { all: true }),
+    chatgptSpendBySession(client, rates, start, end, { all: true }),
+    codexSpendBySession(client, rates, start, end, { all: true }),
+  ]);
   const coworkIds = [...coworkAcc.keys()];
-  const coworkWork = new Map<string, string>();
-  for (const part of chunks([...coworkIds, ...chatgptAcc.keys()])) for (const [k, v] of await buildSessionTaskTypeMap(client, part)) coworkWork.set(k, v);
-  const coworkTier = await coworkTiers(client, [...coworkIds, ...chatgptAcc.keys()]);
-  const cws = schema.coworkSessionStats;
-  const produced = new Map((await inChunks(coworkIds, part => client
-    .select({ session_id: cws.session_id, produced: cws.produced_output })
-    .from(cws).where(inArray(cws.session_id, part)))).map(r => [r.session_id, r.produced == null ? null : Number(r.produced) === 1]));
+  const [codeWork, coworkWork, coworkTier, produced] = await Promise.all([
+    codeWorkTypes(client, [...codeAcc.keys(), ...codexAcc.keys()]),
+    buildSessionTaskTypeMap(client, [...coworkIds, ...chatgptAcc.keys()]),
+    coworkTiers(client, [...coworkIds, ...chatgptAcc.keys()]),
+    producedOutput(client, coworkIds),
+  ]);
 
   const kindsByUser = new Map<string, Map<string, PersonKind>>();
   const orgUsage = new Map<string, TokenUsage>();
@@ -134,7 +133,7 @@ export async function buildSpendReviewIndex(period: string, nowS: number = Math.
   const peerEnd = Math.min(end, nowS);
   const peerStart = peerEnd - PEER_WINDOW_DAYS * 86400;
   const kindKeys = [...orgKindSpend.keys()];
-  const population = await buildPopulation(client, rates, peerStart, peerEnd, kindKeys);
+  const population = await colleagues(client, rates, peerStart, peerEnd, kindKeys);
   const toolsByUser = await toolsUsedByUser(client, peerStart, peerEnd, null);
   const library = await libraryEntries(client, population.toolNames);
   const peopleInfo = await peopleById(client, users.map(u => u.userId));
@@ -148,7 +147,7 @@ export async function buildSpendReviewIndex(period: string, nowS: number = Math.
   }
 
   const reach = { claude: newReach(), openai: newReach() };
-  const people: SpendReviewPerson[] = users.map(u => {
+  const reviewed = (u: typeof users[number]): SpendReviewPerson => {
     const info = peopleInfo.get(u.userId);
     const department = info?.department ?? null;
     const kinds = kindsByUser.get(u.userId) ?? new Map<string, PersonKind>();
@@ -216,7 +215,13 @@ export async function buildSpendReviewIndex(period: string, nowS: number = Math.
       topRoute: pickTopRoute(candidates),
       _efficiency: figs,
     };
-  });
+  };
+  const people: SpendReviewPerson[] = [];
+  for (const [i, u] of users.entries()) {
+    people.push(reviewed(u));
+    // On a big hub this is seconds of arithmetic: let other people's requests in between.
+    if (i % 25 === 24) await new Promise(resolve => setImmediate(resolve));
+  }
   people.sort((a, b) => b.totalUsd - a.totalUsd);
   const efficiency = rankEfficiency(people, 'claude');
   // ChatGPT and Codex hidden (the OpenAI panel): no OpenAI board, as every other OpenAI figure.

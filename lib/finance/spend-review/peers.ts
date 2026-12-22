@@ -7,12 +7,12 @@ import { schema } from '@/lib/db/schema';
 import type { ModelRates, TokenUsage } from '@/lib/pulse/code/rates';
 import { buildSessionTaskTypeMap } from '@/lib/finance/model-efficiency';
 import type { ReviewSurface } from '@/lib/finance/spend-review/types';
-import { type Client, chunks, inChunks } from '@/lib/finance/spend-review/batches';
+import type { Client } from '@/lib/finance/spend-review/batches';
 import { addUsage, addNum, type ModelTally, type TallyLike, newTally, tallySession, mainModel } from '@/lib/finance/spend-review/tally';
 import {
   codeSpendBySession, coworkSpendBySession, chatgptSpendBySession, codexSpendBySession,
 } from '@/lib/finance/spend-review/session-spend';
-import { coworkTiers, sessionTools } from '@/lib/finance/spend-review/session-facts';
+import { coworkTiers, producedOutput, sessionTools } from '@/lib/finance/spend-review/session-facts';
 
 function toolKey(type: 'skill' | 'connector', name: string): string {
   return `${type}\u0000${name}`;
@@ -51,38 +51,38 @@ interface Population {
 }
 
 /**
- * Everyone's sessions of the given kinds of work (keys `${surface}:${workKey}`)
- * in the window. Built once; `peersExcluding` then gives any person's
+ * Everyone's sessions of the given kinds of work (keys `${surface}:${workKey}`, or null for
+ * every kind) in the window. Built once; `peersExcluding` then gives any person's
  * colleagues, so the index and each review work routes out the same way.
  */
-export async function buildPopulation(client: Client, rates: ModelRates, start: number, end: number, kindKeys: string[]): Promise<Population> {
+export async function buildPopulation(client: Client, rates: ModelRates, start: number, end: number, kindKeys: string[] | null): Promise<Population> {
   // Codex sessions ('codex:' ids) carry Claude Code's kinds of work and ChatGPT
   // conversations ('chatgpt:' ids) Cowork's, but each is its own population: a
   // person's ChatGPT work is compared with colleagues' ChatGPT work only.
-  const wantedKinds = new Set(kindKeys);
-  const kindsOf = (prefix: string) => kindKeys.filter(k => k.startsWith(`${prefix}:`)).map(k => k.slice(prefix.length + 1));
+  const wantedKinds = kindKeys && new Set(kindKeys);
+  const kindsOf = (prefix: string) => (kindKeys ?? []).filter(k => k.startsWith(`${prefix}:`)).map(k => k.slice(prefix.length + 1));
   const codeKinds = [...new Set([...kindsOf('code'), ...kindsOf('codex')])];
   const coworkKinds = [...new Set([...kindsOf('cowork'), ...kindsOf('chatgpt')])];
   const sessionKind = new Map<string, string>(); // sessionId → `${surface}:${kind}`
   const sessionTier = new Map<string, number>();
 
-  if (codeKinds.length) {
+  if (!kindKeys || codeKinds.length) {
     const csc = schema.codeSessionClassifications;
     const css = schema.codeSessionStats;
     const rows = await client
       .select({ session_id: csc.session_id, work_type: csc.work_type, tier: csc.tier })
       .from(csc)
       .innerJoin(css, eq(css.session_id, csc.session_id))
-      .where(and(inArray(csc.work_type, codeKinds), eq(csc.status, 'classified'), gte(css.last_at, start), lt(css.first_at, end)));
+      .where(and(kindKeys ? inArray(csc.work_type, codeKinds) : undefined, eq(csc.status, 'classified'), gte(css.last_at, start), lt(css.first_at, end)));
     for (const r of rows) {
       const kind = `${r.session_id.startsWith('codex:') ? 'codex' : 'code'}:${r.work_type}`;
-      if (!wantedKinds.has(kind)) continue;
+      if (wantedKinds && !wantedKinds.has(kind)) continue;
       sessionKind.set(r.session_id, kind);
       sessionTier.set(r.session_id, Number(r.tier));
     }
   }
 
-  if (coworkKinds.length) {
+  if (!kindKeys || coworkKinds.length) {
     // Candidate sessions carrying any of the labels, then the same per-session
     // collapse every person's own sessions go through.
     const pc = schema.pulseClassifications;
@@ -91,12 +91,10 @@ export async function buildPopulation(client: Client, rates: ModelRates, start: 
       .selectDistinct({ session_id: cm.session_id })
       .from(pc)
       .innerJoin(cm, eq(cm.id, pc.cowork_message_id))
-      .where(and(inArray(pc.task_type, coworkKinds), isNull(cm.product), gte(cm.occurred_at, start), lt(cm.occurred_at, end)));
-    for (const part of chunks(cand.map(r => r.session_id))) {
-      for (const [sid, kind] of await buildSessionTaskTypeMap(client, part)) {
-        const key = `${sid.startsWith('chatgpt:') ? 'chatgpt' : 'cowork'}:${kind}`;
-        if (wantedKinds.has(key)) sessionKind.set(sid, key);
-      }
+      .where(and(kindKeys ? inArray(pc.task_type, coworkKinds) : undefined, isNull(cm.product), gte(cm.occurred_at, start), lt(cm.occurred_at, end)));
+    for (const [sid, kind] of await buildSessionTaskTypeMap(client, cand.map(r => r.session_id))) {
+      const key = `${sid.startsWith('chatgpt:') ? 'chatgpt' : 'cowork'}:${kind}`;
+      if (!wantedKinds || wantedKinds.has(key)) sessionKind.set(sid, key);
     }
   }
 
@@ -105,18 +103,18 @@ export async function buildPopulation(client: Client, rates: ModelRates, start: 
   const coworkIds = idsOf('cowork');
   const chatgptIds = idsOf('chatgpt');
   const codexIds = idsOf('codex');
-  const accs = [
-    ...(await codeSpendBySession(client, rates, start, end, { sessionIds: codeIds }, new Set())).values(),
-    ...(await coworkSpendBySession(client, rates, start, end, { sessionIds: coworkIds })).values(),
-    ...(chatgptIds.length ? (await chatgptSpendBySession(client, rates, start, end, { sessionIds: chatgptIds })).accs.values() : []),
-    ...(codexIds.length ? (await codexSpendBySession(client, rates, start, end, { sessionIds: codexIds })).values() : []),
-  ];
-  const tools = await sessionTools(client, [...codeIds, ...coworkIds, ...chatgptIds, ...codexIds]);
-  for (const [sid, tier] of await coworkTiers(client, [...coworkIds, ...chatgptIds])) sessionTier.set(sid, tier);
-  const cws = schema.coworkSessionStats;
-  const produced = new Map((await inChunks(coworkIds, part => client
-    .select({ session_id: cws.session_id, produced: cws.produced_output })
-    .from(cws).where(inArray(cws.session_id, part)))).map(r => [r.session_id, r.produced == null ? null : Number(r.produced) === 1]));
+  // None of these needs another's answer, so they are asked together.
+  const [code, cowork, chatgpt, codex, tools, tiers, produced] = await Promise.all([
+    codeSpendBySession(client, rates, start, end, { sessionIds: codeIds }, new Set()),
+    coworkSpendBySession(client, rates, start, end, { sessionIds: coworkIds }),
+    chatgptIds.length ? chatgptSpendBySession(client, rates, start, end, { sessionIds: chatgptIds }).then(r => r.accs) : null,
+    codexIds.length ? codexSpendBySession(client, rates, start, end, { sessionIds: codexIds }) : null,
+    sessionTools(client, [...codeIds, ...coworkIds, ...chatgptIds, ...codexIds]),
+    coworkTiers(client, [...coworkIds, ...chatgptIds]),
+    producedOutput(client, coworkIds),
+  ]);
+  const accs = [...code.values(), ...cowork.values(), ...(chatgpt?.values() ?? []), ...(codex?.values() ?? [])];
+  for (const [sid, tier] of tiers) sessionTier.set(sid, tier);
 
   const byKind = new Map<string, Map<string, UserKindShare>>();
   const toolNames = new Set<string>();
@@ -147,6 +145,29 @@ export async function buildPopulation(client: Client, rates: ModelRates, start: 
     }
   }
   return { byKind, toolNames: [...toolNames] };
+}
+
+/** Gives a builder its colleagues: for its own kinds of work, or shared (shareColleagues). */
+export type ColleaguesSource = typeof buildPopulation;
+
+/**
+ * Colleagues for every kind of work, read once and given to each review that asks: the index and
+ * the reviews opened from it, or a report's reviews, compare with the same people in the same
+ * window, and reading them is most of a review's work. Read again after `freshMs`, or for another
+ * window. One window is held at a time.
+ */
+export function shareColleagues(freshMs = Infinity): ColleaguesSource {
+  let held: { day: number; at: number; population: Promise<Population> } | null = null;
+  return (client, rates, start, end) => {
+    const now = Date.now();
+    const day = Math.floor((end - 1) / 86400);
+    if (!held || held.day !== day || now - held.at >= freshMs) {
+      const mine = { day, at: now, population: buildPopulation(client, rates, start, end, null) };
+      mine.population.catch(() => { if (held === mine) held = null; });
+      held = mine;
+    }
+    return held.population;
+  };
 }
 
 /**

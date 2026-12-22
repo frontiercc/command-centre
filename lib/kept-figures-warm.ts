@@ -21,6 +21,8 @@ import { buildCodeUsersList } from '@/lib/pulse/code/users-list';
 import { buildChargebackView } from '@/lib/finance/chargeback-view';
 import { buildSpendTrend } from '@/lib/finance/trend';
 import { buildModelEfficiency } from '@/lib/finance/model-efficiency';
+import { buildSpendReviewIndex, pageColleagues } from '@/lib/finance/spend-review';
+import { cached, FRESH_MS } from '@/lib/finance/spend-review-cache';
 
 let registered = false;
 
@@ -52,6 +54,12 @@ export async function warmViews(): Promise<WarmView[]> {
         views.push({ key: `model-efficiency:${surface}:${period}`, build: () => buildModelEfficiency(surface, period, Math.floor(Date.now() / 1000)) });
       }
     }
+  }
+  if (config.chargebackEnabled === true) {
+    // Last: the longest to build on a big hub. Kept by Spend Review's own cache, which its page reads.
+    const nowS = Math.floor(Date.now() / 1000);
+    const period = currentPeriod(nowS);
+    views.push({ key: `spend-review:${period}`, build: async () => (await cached(`index:${period}`, FRESH_MS, () => buildSpendReviewIndex(period, nowS, pageColleagues))).computedAt });
   }
   return views;
 }

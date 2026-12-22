@@ -5,7 +5,9 @@
 import type { TokenUsage } from '@/lib/pulse/code/rates';
 
 export function median(values: number[]): number | null {
-  const v = values.filter(n => Number.isFinite(n)).sort((a, b) => a - b);
+  // Colleagues' spends arrive in order, thousands at a time: only put in order what is not.
+  const inOrder = values.every((n, i) => Number.isFinite(n) && (i === 0 || values[i - 1] <= n));
+  const v = inOrder ? values : values.filter(n => Number.isFinite(n)).sort((a, b) => a - b);
   if (v.length === 0) return null;
   const mid = Math.floor(v.length / 2);
   return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;

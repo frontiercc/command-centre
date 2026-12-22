@@ -224,12 +224,17 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
        u.email,
        pm.dds,
        pm.oti,
-       -- When they last worked: the time of their latest classified prompt, not
-       -- when the classifier got to it (on a fresh install that is everyone at once).
-       (SELECT MAX(cm.occurred_at) FROM pulse_classifications pc
-        ${PC_MESSAGE}
-        WHERE pc.user_id = u.id AND pc.classifier_status = 'classified') AS last_active
+       act.last_active
      FROM users u
+     -- When they last worked: the time of their latest classified prompt, not when the
+     -- classifier got to it (on a fresh install that is everyone at once). Worked out for the
+     -- department in one pass: asked person by person, Postgres searches everyone's prompts each time.
+     LEFT JOIN (
+       SELECT pc.user_id, MAX(cm.occurred_at) AS last_active FROM pulse_classifications pc
+        ${PC_MESSAGE}
+        WHERE pc.user_id IN (SELECT id FROM users WHERE department = ${dept}) AND pc.classifier_status = 'classified'
+        GROUP BY pc.user_id
+     ) act ON act.user_id = u.id
      LEFT JOIN (
        SELECT scope_id AS user_id, dds, oti
        FROM ${metricsTable}

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Builds one person's review for a month.
-import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { monthBounds } from '@/lib/finance/period';
@@ -16,7 +16,7 @@ import {
   MAX_OUTPUTS_PER_SESSION,
 } from '@/lib/finance/spend-review/limits';
 import type { ReviewSurface, ReviewSession, WorkRow, SpendReview } from '@/lib/finance/spend-review/types';
-import { inChunks } from '@/lib/finance/spend-review/batches';
+import { inChunks, anyOf } from '@/lib/finance/spend-review/batches';
 import { resolvePerson } from '@/lib/finance/spend-review/people';
 import { codeLike, loadCodeDefs, workLabel, workDefinition } from '@/lib/finance/spend-review/work-labels';
 import { median, addUsage, addNum, type ModelTally, newTally, tallySession, mainModel } from '@/lib/finance/spend-review/tally';
@@ -27,7 +27,7 @@ import {
 } from '@/lib/finance/spend-review/session-spend';
 import { codeWorkTypes, coworkTiers, sessionTools, sessionSpan } from '@/lib/finance/spend-review/session-facts';
 import { scheduledTaskNames, scheduledTasksFrom } from '@/lib/finance/spend-review/scheduled-tasks';
-import { buildPopulation, peersExcluding } from '@/lib/finance/spend-review/peers';
+import { buildPopulation, peersExcluding, type ColleaguesSource } from '@/lib/finance/spend-review/peers';
 import { emptyTools, routesFor, toolsUsedByUser, libraryEntries } from '@/lib/finance/spend-review/routes';
 
 // ─── The review ──────────────────────────────────────────────────────────────
@@ -36,6 +36,7 @@ export async function buildSpendReview(
   userId: string,
   period: string,
   nowS: number = Math.floor(Date.now() / 1000),
+  colleagues: ColleaguesSource = buildPopulation,
 ): Promise<SpendReview> {
   const client = await getTypedClient();
   const rates = await getCodeModelRates();
@@ -66,28 +67,28 @@ export async function buildSpendReview(
   const css = schema.codeSessionStats;
   const codeStats = new Map((await inChunks([...codeIds, ...codexIds], part => client
     .select({ session_id: css.session_id, first_at: css.first_at, last_at: css.last_at, active_secs: css.active_secs, prompts: css.user_msg_count, actions: css.tool_use_count, commits: css.commit_count })
-    .from(css).where(inArray(css.session_id, part)))).map(r => [r.session_id, r]));
+    .from(css).where(anyOf(css.session_id, part)))).map(r => [r.session_id, r]));
 
   const cws = schema.coworkSessionStats;
   const coworkStats = new Map((await inChunks(coworkIds, part => client
     .select({ session_id: cws.session_id, first_at: cws.first_event_at, last_at: cws.last_event_at, active_secs: cws.active_secs, actions: cws.tool_call_count, produced: cws.produced_output })
-    .from(cws).where(inArray(cws.session_id, part)))).map(r => [r.session_id, r]));
+    .from(cws).where(anyOf(cws.session_id, part)))).map(r => [r.session_id, r]));
 
   const cst = schema.chatgptSessionTime;
   const chatgptStats = new Map((await inChunks(chatgptIds, part => client
     .select({ session_id: cst.session_id, first_at: cst.first_at, last_at: cst.last_at, active_secs: cst.active_secs })
-    .from(cst).where(inArray(cst.session_id, part)))).map(r => [r.session_id, r]));
+    .from(cst).where(anyOf(cst.session_id, part)))).map(r => [r.session_id, r]));
 
   const cm = schema.coworkMessages;
   const promptCounts = new Map((await inChunks([...coworkIds, ...chatgptIds], part => client
     .select({ session_id: cm.session_id, n: sql<string>`COUNT(*)` })
-    .from(cm).where(and(inArray(cm.session_id, part), eq(cm.message_type, 'cowork_user_message')))
+    .from(cm).where(and(anyOf(cm.session_id, part), eq(cm.message_type, 'cowork_user_message')))
     .groupBy(cm.session_id))).map(r => [r.session_id, Number(r.n)]));
 
   const outputs = new Map<string, string[]>();
   for (const r of await inChunks(coworkIds, part => client
     .selectDistinct({ session_id: cm.session_id, name: cm.output_name })
-    .from(cm).where(and(inArray(cm.session_id, part), isNotNull(cm.output_name))))) {
+    .from(cm).where(and(anyOf(cm.session_id, part), isNotNull(cm.output_name))))) {
     const list = outputs.get(r.session_id) ?? [];
     if (r.name && list.length < MAX_OUTPUTS_PER_SESSION) list.push(r.name);
     outputs.set(r.session_id, list);
@@ -173,7 +174,7 @@ export async function buildSpendReview(
   const peerEnd = Math.min(end, nowS);
   const peerStart = peerEnd - PEER_WINDOW_DAYS * 86400;
   const kindKeys = [...groups.keys()].filter(k => !k.endsWith(':unclassified'));
-  const population = await buildPopulation(client, rates, peerStart, peerEnd, kindKeys);
+  const population = await colleagues(client, rates, peerStart, peerEnd, kindKeys);
   const personTools = (await toolsUsedByUser(client, peerStart, peerEnd, [userId])).get(userId) ?? emptyTools();
   const library = await libraryEntries(client, population.toolNames);
 

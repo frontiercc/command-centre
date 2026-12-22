@@ -8,7 +8,7 @@ import type { ModelRates } from '@/lib/pulse/code/rates';
 import { modelPrice } from '@/lib/finance/model-tiering';
 import { normalizeModelId } from '@/lib/pulse/code/rates';
 import type { ReviewSurface, ScheduledTask } from '@/lib/finance/spend-review/types';
-import { type Client, inChunks } from '@/lib/finance/spend-review/batches';
+import { type Client, inChunks, anyOf } from '@/lib/finance/spend-review/batches';
 import { SAVE_MAX_COST_RATIO, MIN_SAVE_FLOOR_USD } from '@/lib/finance/spend-review/model-advice';
 import type { SessionAcc } from '@/lib/finance/spend-review/session-spend';
 
@@ -19,7 +19,7 @@ export async function scheduledTaskNames(client: Client, sessionIds: string[]): 
   for (const r of await inChunks(sessionIds, part => client
     .select({ session_id: cm.session_id, head: sql<string>`LEFT(${cm.content_full}, 300)` })
     .from(cm)
-    .where(and(inArray(cm.session_id, part), inArray(cm.message_type, ['code_user_message', 'cowork_user_message']), sql`${cm.content_full} LIKE '<scheduled-task%'`)))) {
+    .where(and(anyOf(cm.session_id, part), inArray(cm.message_type, ['code_user_message', 'cowork_user_message']), sql`${cm.content_full} LIKE '<scheduled-task%'`)))) {
     const name = scheduledTaskName(r.head);
     if (name && r.session_id && !out.has(r.session_id)) out.set(r.session_id, name);
   }

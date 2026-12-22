@@ -102,17 +102,16 @@ export async function buildSessionTaskTypeMap(
   const sessionTaskType = new Map<string, string>();
   if (!sessionIds.length) return sessionTaskType;
 
-  // Postgres takes at most 65,535 values in one query, and a big hub has more
-  // sessions than that in a quarter, so ask in batches. The database applies the
-  // rule (sessionKindSql) and sends back one row per session, not every label.
+  // The ids go as one array value, in batches. The database applies the rule
+  // (sessionKindSql) and sends back one row per session, not every label.
   for (let i = 0; i < sessionIds.length; i += SESSION_ID_BATCH) {
     const part = sessionIds.slice(i, i + SESSION_ID_BATCH);
-    const rows = await rawAll<SessionKindRow>(client, sessionKindSql(sql.join(part.map(id => sql`${id}`), sql`, `)));
+    const rows = await rawAll<SessionKindRow>(client, sessionKindSql(sql`SELECT unnest(${sql.param(part)}::text[])`));
     for (const r of rows) sessionTaskType.set(r.session_id, r.task_type);
   }
 
   return sessionTaskType;
 }
 
-/** Session IDs per query in buildSessionTaskTypeMap, well under Postgres's 65,535. */
-const SESSION_ID_BATCH = 1000;
+/** Session ids per query in buildSessionTaskTypeMap. */
+const SESSION_ID_BATCH = 20_000;

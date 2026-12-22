@@ -159,11 +159,8 @@ export async function buildSessionOutputRate(nowS: number = Math.floor(Date.now(
     // Claude Chat: one row per conversation started in the window, produced from its replies.
     // A conversation with no reply on record is not measured.
     parts.push(sql`
-      SELECT c.session_id, c.first_at AS first_event_at, c.produced FROM (
-        SELECT x.session_id, x.first_at,
-               (SELECT CASE WHEN COUNT(*) = 0 THEN NULL
-                            WHEN SUM(m.artifacts_count + m.generated_files_count) > 0 THEN 1 ELSE 0 END
-                FROM chat_assistant_meta m WHERE m.conversation_id = x.session_id) AS produced
+      SELECT x.session_id, x.first_at AS first_event_at,
+             CASE WHEN SUM(m.artifacts_count + m.generated_files_count) > 0 THEN 1 ELSE 0 END AS produced
         FROM (
           SELECT cm.session_id, MIN(cm.occurred_at) AS first_at
           FROM cowork_messages cm
@@ -178,20 +175,19 @@ export async function buildSessionOutputRate(nowS: number = Math.floor(Date.now(
           GROUP BY cm.session_id
           HAVING MIN(cm.occurred_at) >= ${windowStart} AND MIN(cm.occurred_at) < ${windowEnd}
         ) x
-      ) c WHERE c.produced IS NOT NULL`);
+        JOIN chat_assistant_meta m ON m.conversation_id = x.session_id
+       GROUP BY x.session_id, x.first_at`);
   }
   if (vendor !== 'claude') {
     // ChatGPT: one row per conversation started in the window; a reply OpenAI lists files on made
     // something. Replies stored before the count was kept are not measured.
     parts.push(sql`
-      SELECT g.session_id, g.first_at AS first_event_at, g.produced FROM (
-        SELECT g0.session_id, g0.first_at,
-               (SELECT CASE WHEN COUNT(r.files_count) = 0 THEN NULL
-                            WHEN SUM(r.files_count) > 0 THEN 1 ELSE 0 END
-                FROM openai_replies r WHERE r.session_id = g0.session_id) AS produced
-        FROM chatgpt_session_time g0
-        WHERE g0.first_at >= ${windowStart} AND g0.first_at < ${windowEnd}
-      ) g WHERE g.produced IS NOT NULL`);
+      SELECT g.session_id, g.first_at AS first_event_at,
+             CASE WHEN SUM(r.files_count) > 0 THEN 1 ELSE 0 END AS produced
+        FROM chatgpt_session_time g
+        JOIN openai_replies r ON r.session_id = g.session_id AND r.files_count IS NOT NULL
+       WHERE g.first_at >= ${windowStart} AND g.first_at < ${windowEnd}
+       GROUP BY g.session_id, g.first_at`);
   }
 
   // The database counts the sessions by the week they started and by their kind of work (the

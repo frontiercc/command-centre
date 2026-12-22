@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Database reads over long lists of ids, split into batches.
-import { getTypedClient } from '@/lib/db/client';
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import type { getTypedClient } from '@/lib/db/client';
 
-const CHUNK = 1000;
+const CHUNK = 20_000;
 
 export type Client = Awaited<ReturnType<typeof getTypedClient>>;
 
-export function chunks<T>(arr: T[]): T[][] {
+function chunks<T>(arr: T[]): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < arr.length; i += CHUNK) out.push(arr.slice(i, i + CHUNK));
   return out;
@@ -20,4 +21,12 @@ export async function inChunks<T, R>(ids: T[], fn: (part: T[]) => Promise<R[]>):
   // overflows the call stack once a part returns more than about a hundred thousand rows.
   for (const part of chunks(ids)) for (const row of await fn(part)) out.push(row);
   return out;
+}
+
+/**
+ * SQL: the column is one of `ids`, sent as one array value. A list with a value per id takes the
+ * hub longer to write out than Postgres takes to answer it.
+ */
+export function anyOf(column: SQLWrapper, ids: string[]): SQL {
+  return sql`${column} = ANY(${sql.param(ids)}::text[])`;
 }

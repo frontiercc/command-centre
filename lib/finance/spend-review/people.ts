@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Who a review is about: names, emails and departments.
-import { eq, inArray, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { bestRecordFirst } from '@/lib/db/user-by-email';
-import { type Client, inChunks } from '@/lib/finance/spend-review/batches';
+import { type Client, inChunks, anyOf } from '@/lib/finance/spend-review/batches';
 
 /** A name or department, or null when blank: an empty admin_users value must not hide the users row's. */
 function filled(v: string | null | undefined): string | null {
@@ -32,8 +32,8 @@ export async function peopleById(client: Client, ids: string[]): Promise<Map<str
   if (!ids.length) return out;
   const u = schema.users;
   const au = schema.adminUsers;
-  const userRows = await inChunks(ids, part => client.select({ id: u.id, email: u.email, display_name: u.display_name, department: u.department }).from(u).where(inArray(u.id, part)));
-  const adminRows = await inChunks(ids, part => client.select({ linked: au.linked_cowork_user_id, display_name: au.display_name, department: au.department }).from(au).where(inArray(au.linked_cowork_user_id, part)));
+  const userRows = await inChunks(ids, part => client.select({ id: u.id, email: u.email, display_name: u.display_name, department: u.department }).from(u).where(anyOf(u.id, part)));
+  const adminRows = await inChunks(ids, part => client.select({ linked: au.linked_cowork_user_id, display_name: au.display_name, department: au.department }).from(au).where(anyOf(au.linked_cowork_user_id, part)));
   const admin = new Map(adminRows.filter(r => r.linked).map(r => [r.linked!, r]));
   for (const r of userRows) {
     const a = admin.get(r.id);
@@ -49,7 +49,7 @@ export async function userIdsByEmail(emails: string[]): Promise<Map<string, stri
   if (!wanted.length) return out;
   const client = await getTypedClient();
   const u = schema.users;
-  const rows = await inChunks(wanted, part => client.select({ id: u.id, email: u.email }).from(u).where(inArray(sql`lower(${u.email})`, part)).orderBy(bestRecordFirst()));
+  const rows = await inChunks(wanted, part => client.select({ id: u.id, email: u.email }).from(u).where(anyOf(sql`lower(${u.email})`, part)).orderBy(bestRecordFirst()));
   for (const r of rows) if (r.email && !out.has(r.email.toLowerCase())) out.set(r.email.toLowerCase(), r.id);
   return out;
 }

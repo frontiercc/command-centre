@@ -13,7 +13,7 @@ import { errorResponse } from '@/lib/api/errors';
 import { currentPeriod } from '@/lib/finance/period';
 import { getTypedClient } from '@/lib/db/client';
 import { cached, FRESH_MS, PAST_MONTH_FRESH_MS } from '@/lib/finance/spend-review-cache';
-import { buildSpendReviewIndex, userIdsByEmail, peopleById, priorPeriod, type SpendReviewPerson } from '@/lib/finance/spend-review';
+import { buildSpendReviewIndex, pageColleagues, userIdsByEmail, peopleById, priorPeriod, type SpendReviewPerson } from '@/lib/finance/spend-review';
 import { topTierName } from '@/lib/pulse/tier-names';
 import { getTierNames } from '@/lib/pulse/tier-config';
 import { getCodeTierNames } from '@/lib/pulse/code/weekly-tiers';
@@ -53,8 +53,9 @@ export async function GET(request: NextRequest) {
   try {
     // Anthropic only reports the CURRENT period, so limits sit beside this month only.
     const isCurrent = period === thisMonth;
+    const refresh = request.nextUrl.searchParams.get('refresh') === '1';
     const built = await cached(`index:${period}`, isCurrent ? FRESH_MS : PAST_MONTH_FRESH_MS,
-      () => buildSpendReviewIndex(period, nowS), { force: request.nextUrl.searchParams.get('refresh') === '1' });
+      () => buildSpendReviewIndex(period, nowS, refresh ? undefined : pageColleagues), { force: refresh });
     const index = built.value;
     // Early in a month nobody has enough sessions for the efficiency board yet: show the
     // previous month's, labelled as such, rather than an empty board.

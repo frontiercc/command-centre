@@ -41,8 +41,9 @@ export { modelKey } from '@/lib/finance/spend-review/session-spend';
 export {
   scheduledTaskName, cheaperFamiliesFor, summariseScheduledTask,
 } from '@/lib/finance/spend-review/scheduled-tasks';
-export { type UserKindShare, peersExcluding } from '@/lib/finance/spend-review/peers';
+export { type UserKindShare, peersExcluding, shareColleagues } from '@/lib/finance/spend-review/peers';
 export { suggestionKey, pickTopRoute } from '@/lib/finance/spend-review/routes';
 export { EFFICIENCY_MIN_SESSIONS, keepsDepth, efficiencyRatio } from '@/lib/finance/spend-review/efficiency';
+export { pageColleagues } from '@/lib/finance/spend-review/page-colleagues';
 export { buildSpendReview } from '@/lib/finance/spend-review/person-review';
 export { priorPeriod, halfSpendCount, buildSpendReviewIndex } from '@/lib/finance/spend-review/review-index';

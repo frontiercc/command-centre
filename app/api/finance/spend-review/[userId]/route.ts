@@ -13,7 +13,7 @@ import { promptTextVisibleFor } from '@/lib/auth/content-access';
 import { errorResponse } from '@/lib/api/errors';
 import { currentPeriod, monthBounds } from '@/lib/finance/period';
 import { officeSpendByUser, summariseOfficeSpend } from '@/lib/finance/office-spend';
-import { buildSpendReview } from '@/lib/finance/spend-review';
+import { buildSpendReview, pageColleagues } from '@/lib/finance/spend-review';
 import { canViewSpendReview } from '@/lib/finance/spend-review-access';
 import { cached, FRESH_MS, PAST_MONTH_FRESH_MS } from '@/lib/finance/spend-review-cache';
 import { getSpendLimits, indexByEmail, primaryRow, shareUsed, NEAR_LIMIT_SHARE } from '@/lib/anthropic/spend-limits';
@@ -51,8 +51,9 @@ export async function GET(
   try {
     const isCurrent = period === thisMonth;
     // The review is the same whoever looks at it; only canSeePrompts below depends on the viewer.
+    const refresh = request.nextUrl.searchParams.get('refresh') === '1';
     const built = await cached(`review:${userId}:${period}`, isCurrent ? FRESH_MS : PAST_MONTH_FRESH_MS,
-      () => buildSpendReview(userId, period, nowS), { force: request.nextUrl.searchParams.get('refresh') === '1' });
+      () => buildSpendReview(userId, period, nowS, refresh ? undefined : pageColleagues), { force: refresh });
     const review = built.value;
     const limits = await getSpendLimits();
     const { members, requests } = indexByEmail(limits);

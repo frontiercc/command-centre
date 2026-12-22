@@ -11,7 +11,7 @@ import { routeRank } from '@/lib/finance/spend-review-format';
 import { MIN_PEER_USERS, MAX_TOOL_ROUTES, MIN_TOOL_SESSION_SHARE, MIN_WORK_SHARE_FOR_ROUTES } from '@/lib/finance/spend-review/limits';
 import type { ReviewSurface, ReviewRoute, ModelFitRow } from '@/lib/finance/spend-review/types';
 import type { SpendReviewTopRoute } from '@/lib/finance/spend-review/index-types';
-import { type Client, inChunks } from '@/lib/finance/spend-review/batches';
+import { type Client, inChunks, anyOf } from '@/lib/finance/spend-review/batches';
 import type { ModelTally } from '@/lib/finance/spend-review/tally';
 import { deriveModelFit } from '@/lib/finance/spend-review/model-advice';
 import { splitToolKey, type PeerKind } from '@/lib/finance/spend-review/peers';
@@ -84,7 +84,7 @@ export async function libraryEntries(client: Client, names: string[]): Promise<M
   const sle = schema.skillLibraryEntries;
   const rows = await inChunks(names, part => client
     .select({ id: sle.id, name: sle.name, department: sle.department })
-    .from(sle).where(inArray(sle.name, part)));
+    .from(sle).where(anyOf(sle.name, part)));
   // Claimed or not, an entry has a Board page to link to.
   for (const r of rows) out.set(r.name, { id: Number(r.id), department: r.department ?? null });
   return out;

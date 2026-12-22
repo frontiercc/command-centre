@@ -12,7 +12,7 @@ import { normalizeModelId, type OpenAiProduct } from '@/lib/pulse/code/rates';
 import { SpendSplitAcc, type SpendSplit } from '@/lib/finance/where-money-went';
 import { chatgptSessionShares, codexSessionTurns, type OpenAiFilter } from '@/lib/finance/spend-review-openai';
 import type { ReviewSurface } from '@/lib/finance/spend-review/types';
-import { type Client, inChunks } from '@/lib/finance/spend-review/batches';
+import { type Client, inChunks, anyOf } from '@/lib/finance/spend-review/batches';
 import { addUsage, addNum, mainModel } from '@/lib/finance/spend-review/tally';
 
 /** One kind of work's split, merged from its sessions. */
@@ -61,7 +61,7 @@ async function chatgptProducts(client: Client, sessionIds: string[]): Promise<Ma
   const out = new Map<string, OpenAiProduct[]>();
   for (const r of await inChunks(sessionIds, part => client
     .selectDistinct({ session_id: rp.session_id, source: rp.source })
-    .from(rp).where(and(inArray(rp.session_id, part), inArray(rp.source, ['chatgpt_chat', 'chatgpt_work']))))) {
+    .from(rp).where(and(anyOf(rp.session_id, part), inArray(rp.source, ['chatgpt_chat', 'chatgpt_work']))))) {
     const list = out.get(r.session_id) ?? [];
     list.push(r.source === 'chatgpt_work' ? 'work' : 'chat');
     out.set(r.session_id, list);
@@ -108,12 +108,11 @@ export async function codeSpendBySession(
            SUM(calls) AS calls
       FROM (${codeUsageIn(start, end, { rawWhere, summaryWhere })}) u
      GROUP BY session_id, NULLIF(user_id, ''), NULLIF(model, '')${withSplit ? sql`, NULLIF(agent_name, ''), NULLIF(skill_name, ''), (query_source <> '')` : sql``}`);
-  const inList = (ids: string[]) => sql.join(ids.map(id => sql`${id}`), sql`, `);
   const rows = 'all' in filter
     ? await read()
     : 'userId' in filter
     ? await read(sql`m.user_id = ${filter.userId}`, sql`user_id = ${filter.userId}`)
-    : await inChunks(filter.sessionIds, part => read(sql`m.session_id IN (${inList(part)})`, sql`session_id IN (${inList(part)})`));
+    : await inChunks(filter.sessionIds, part => read(anyOf(sql`m.session_id`, part), anyOf(sql`session_id`, part)));
 
   const out = new Map<string, SessionAcc>();
   for (const r of rows) {
@@ -158,12 +157,11 @@ export async function coworkSpendBySession(
       FROM (${coworkUsageIn(start, end, { rawWhere, summaryWhere })}) u
      WHERE product = ''
      GROUP BY session_id, NULLIF(user_id, ''), NULLIF(model, ''), NULLIF(agent_name, ''), NULLIF(skill_name, ''), (query_source <> '')`);
-  const inList = (ids: string[]) => sql.join(ids.map(id => sql`${id}`), sql`, `);
   const rows = 'all' in filter
     ? await read()
     : 'userId' in filter
     ? await read(sql`m.user_id = ${filter.userId}`, sql`user_id = ${filter.userId}`)
-    : await inChunks(filter.sessionIds, part => read(sql`m.session_id IN (${inList(part)})`, sql`session_id IN (${inList(part)})`));
+    : await inChunks(filter.sessionIds, part => read(anyOf(sql`m.session_id`, part), anyOf(sql`session_id`, part)));
 
   const out = new Map<string, SessionAcc>();
   for (const r of rows) {
