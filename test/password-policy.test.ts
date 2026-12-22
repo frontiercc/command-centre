@@ -39,7 +39,7 @@ describe('password policy', () => {
     const files = [...walk(path.join(root, 'app', 'api')),
       path.join(root, 'app/admin/setup/page.tsx'),
       path.join(root, 'app/admin/reset-password/[token]/page.tsx'),
-      path.join(root, 'app/admin/security/page.tsx')];
+      path.join(root, 'components/admin/security/UsersPanel.tsx')];
     const hits = files.filter(f => /password[\w.]*\.length < 8\b|at least 8 characters/i.test(fs.readFileSync(f, 'utf8')))
       .map(f => path.relative(root, f));
     expect(hits).toEqual([]);
