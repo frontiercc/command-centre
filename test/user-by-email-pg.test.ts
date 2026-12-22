@@ -136,6 +136,15 @@ describe('everywhere a person is looked up by email', () => {
     expect((await ingestAnalyticsSnapshots()).snapshotsUpserted).toBe(1);
     expect(await sql.all('SELECT user_id, messages_sent FROM analytics_snapshots')).toEqual([{ user_id: 'ana', messages_sent: 7 }]);
     expect(await userIds()).toEqual(['ana']);
+
+    // The linked record is the API's own id, and a second record holds the API's spelling.
+    await sql.exec(`DELETE FROM analytics_snapshots; DELETE FROM users;`);
+    await addUser('api-id', 'Ana@t.local');
+    await addUser('other', 'ana@t.local');
+    await sql.run(`UPDATE admin_users SET linked_cowork_user_id = 'api-id' WHERE id = 'a-ana'`);
+    await setConfigValue('analyticsLastDate', new Date(Date.now() - 4 * 86400_000).toISOString().slice(0, 10));
+    expect((await ingestAnalyticsSnapshots()).errors).toEqual([]);
+    expect(await sql.all('SELECT user_id FROM analytics_snapshots')).toEqual([{ user_id: 'api-id' }]);
   });
 
   it('returning an account to the directory clears its activity record too', async () => {

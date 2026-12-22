@@ -3,7 +3,7 @@
 
 // The activity record (users.id) for an email, whatever capitals either side uses.
 // users.email is plain text, so two spellings of one address can both be stored. Every lookup
-// then picks the same one, so telemetry is stored under the record its owner is shown.
+// then picks the same one.
 import { sql } from 'drizzle-orm';
 import type { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';

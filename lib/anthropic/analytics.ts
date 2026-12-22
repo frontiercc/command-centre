@@ -145,7 +145,7 @@ async function upsertUser(
   // second row under a different id.
   if (email) {
     const existing = await userIdByEmail(tx, email);
-    if (existing && existing !== userId) {
+    if (existing) {
       await tx
         .update(schema.users)
         .set({
