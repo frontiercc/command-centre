@@ -18,6 +18,7 @@ import archiver from 'archiver';
 import { eq } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { userIdByEmail } from '@/lib/db/user-by-email';
 import { getUseCase, updateUseCase, type UseCase } from '@/lib/usecases/queries';
 import { bootstrapUseCase } from '@/lib/usecases/tracker';
 import { markDownloaded, type SkillDraftRecord } from '@/lib/usecases/skill-draft-store';
@@ -65,8 +66,8 @@ export async function buildSkillZip(draft: SkillDraftRecord, department: string 
 async function resolveAuthorUserId(actor: Actor, fallbackOwner: string | null, nowS: number): Promise<string> {
   const client = await getTypedClient();
   const u = schema.users;
-  const byEmail = await client.select({ id: u.id }).from(u).where(eq(u.email, actor.email)).limit(1);
-  if (byEmail[0]) return byEmail[0].id;
+  const byEmail = await userIdByEmail(client, actor.email);
+  if (byEmail) return byEmail;
   if (fallbackOwner) {
     const owner = await client.select({ id: u.id }).from(u).where(eq(u.id, fallbackOwner)).limit(1);
     if (owner[0]) return owner[0].id;
@@ -80,8 +81,7 @@ async function resolveAuthorUserId(actor: Actor, fallbackOwner: string | null, n
     id: actor.userId, email: actor.email, display_name: actor.email.split('@')[0],
     source: 'admin', first_seen_at: nowS, last_seen_at: nowS,
   } as never).onConflictDoNothing({ target: u.id });
-  const reread = await client.select({ id: u.id }).from(u).where(eq(u.email, actor.email)).limit(1);
-  return reread[0] ? reread[0].id : actor.userId;
+  return (await userIdByEmail(client, actor.email)) ?? actor.userId;
 }
 
 /** The skill name is already a claimed S&C Board entry this use case does not own. */

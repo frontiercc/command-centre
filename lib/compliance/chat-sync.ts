@@ -13,6 +13,7 @@ import { and, eq, notLike, sql } from 'drizzle-orm';
 import { isBoardHiddenConnector } from '@/lib/library/built-in-connectors';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { userIdByEmail } from '@/lib/db/user-by-email';
 import { withTx } from '@/lib/db/with-tx';
 import { detectPii } from '@/lib/pii/detect';
 import { replyOutputNames } from '@/lib/otel/output-name';
@@ -124,8 +125,7 @@ function displayNameFromEmail(email: string): string {
 /** Resolve a CCC user id by email; create users + admin_users
  *  (sentinel) rows when unseen. The admin_users sentinel enrolment
  *  (password_hash '__otel_pending__', role 'pulse') mirrors the OTel
- *  receiver, but the email MATCH here is deliberately case-insensitive —
- *  the OTel receiver's match is exact. */
+ *  receiver, and like it finds the person by email whatever the capitals. */
 export async function resolveUserByEmail(client: TypedClient, email: string, fallbackId: string, nowS: number): Promise<string> {
   // Two emails an admin merged are one person, as for telemetry and the OpenAI sync.
   const alias = await aliasUserId(client, email.trim().toLowerCase());
@@ -133,14 +133,10 @@ export async function resolveUserByEmail(client: TypedClient, email: string, fal
     await client.update(schema.users).set({ last_seen_at: nowS }).where(eq(schema.users.id, alias));
     return alias;
   }
-  const existing = await client
-    .select({ id: schema.users.id })
-    .from(schema.users)
-    .where(sql`lower(${schema.users.email}) = lower(${email})`)
-    .limit(1);
-  if (existing[0]) {
-    await client.update(schema.users).set({ last_seen_at: nowS }).where(eq(schema.users.id, existing[0].id));
-    return existing[0].id;
+  const existing = await userIdByEmail(client, email);
+  if (existing) {
+    await client.update(schema.users).set({ last_seen_at: nowS }).where(eq(schema.users.id, existing));
+    return existing;
   }
   await client.insert(schema.users).values({
     id: fallbackId, email, display_name: displayNameFromEmail(email),

@@ -21,8 +21,8 @@
 //     that full call-site audit first.
 //   • email uniqueness: only `admin_users.email` is `citext` (case-INSENSITIVE
 //     equality + unique constraint). `users.email` is deliberately plain
-//     `text` UNIQUE (case-SENSITIVE); making it citext would change how
-//     existing matches behave (the OTel receiver matches users.email exactly).
+//     `text` UNIQUE (case-SENSITIVE), so two spellings of one address can both
+//     be stored; look a person up with userIdByEmail (lib/db/user-by-email.ts).
 
 import {
   pgTable, text, integer, bigint, doublePrecision, numeric, jsonb,
