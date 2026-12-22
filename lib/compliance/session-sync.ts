@@ -177,13 +177,15 @@ function differentTools(turns: SessionTurn[], sent: ReadonlySet<string> | undefi
 
 /**
  * How alike a transcript and an OTel session are beyond their times, which say little when someone
- * starts several sessions at once: the prompts paired, less those OTel has over, and the tools in both.
+ * starts several sessions at once: the prompts paired, the share of the transcript's tools OTel saw
+ * too, and a little for prompts lining up steadily. OTel prompts and tools over and above the
+ * transcript's count slightly against it, however many: a session can have gone on for weeks.
  */
-function likeness(turns: SessionTurn[], pairs: number, facts: SessionFacts | undefined, sent: number): number {
+function likeness(turns: SessionTurn[], pairs: number, facts: SessionFacts | undefined, sent: number, sure: boolean): number {
   const a = ownTools(turns.flatMap(t => t.tools.map(x => x.name))), b = ownTools(facts?.tools ?? []);
-  const either = new Set([...a, ...b]).size;
-  const shared = either === 0 ? 1 : [...a].filter(n => b.has(n)).length / either;
-  return pairs - (Math.max(facts?.prompts ?? 0, sent) - pairs) / 2 + 2 * shared;
+  const shared = a.size === 0 ? (b.size === 0 ? 1 : 0.5) : [...a].filter(n => b.has(n)).length / a.size;
+  const over = Math.max(facts?.prompts ?? 0, sent) - pairs;
+  return pairs + 2 * shared + (sure ? 0.5 : 0) - Math.min(over, 2) / 2 - (b.size > a.size ? 0.25 : 0);
 }
 
 /**
@@ -279,7 +281,7 @@ export function matchTurns(turns: SessionTurn[], rows: OtelPromptRow[], sessionH
         // A note Claude wrote to itself can be among OTel's redacted prompts, so one more there is allowed for.
         && (pairs.length >= (total === 2 ? 0.6 : 0.5) * total || (total === 2 && sent.length === 2 && pairs[0].row === sent[0]) || (allWords && gap <= ALONE_WITH_WORDS_S));
       const alone = pairs.length === 1 && sent.length === 1 && gap <= (allWords ? ALONE_WITH_WORDS_S : ALONE_S);
-      return { id, sent, pairs, sure, linked, usable: sure || linked || whole || alone, offset, gap, like: likeness(turns, pairs.length, facts.get(id), sent.length) };
+      return { id, sent, pairs, sure, linked, usable: sure || linked || whole || alone, offset, gap, like: likeness(turns, pairs.length, facts.get(id), sent.length, sure) };
     }).filter(t => t !== null && t.usable) as Array<{ id: string; sent: OtelPromptRow[]; pairs: Pair[]; sure: boolean; linked: boolean; offset: number; gap: number; like: number }>;
     tries.sort((a, b) => Number(b.linked) - Number(a.linked) || b.pairs.filter(p => p.words).length - a.pairs.filter(p => p.words).length || b.like - a.like || a.gap - b.gap);
     const pick = tries[0];
@@ -337,8 +339,8 @@ async function fetchAllMessages(apiKey: string, family: SessionFamily, sessionId
 }
 
 /**
- * One session's transcript: match, fill, insert. Returns what it wrote. `decidedTo`: the time up to
- * which an earlier read, with OTel reporting the session, already decided what a person typed.
+ * One session's transcript: match, fill, insert. Returns what it wrote. `decided`: the span
+ * in which an earlier read, with OTel reporting the session, already decided what a person typed.
  */
 export async function syncSession(
   client: TypedClient,
@@ -347,13 +349,14 @@ export async function syncSession(
   surface: Surface,
   messages: ComplianceSessionMessage[],
   minOccurredAtS: number,
-  decidedTo: number | null = null,
+  decided: { from: number; to: number } | null = null,
 ): Promise<{ prompts: number; filled: number; replies: number; otelSeen: boolean }> {
   const out = { prompts: 0, filled: 0, replies: 0, otelSeen: false };
   const email = session.user?.email_address?.trim();
   if (!email) return out;
   // Cowork prompts lose their <sync_sources> block, kept as synced_resources, as the OTel receiver does.
-  const turns = buildTurns(messages)
+  const all = buildTurns(messages);
+  const turns = all
     .filter(t => t.occurredAt >= minOccurredAtS)
     .map(t => {
       if (surface !== 'cowork') return { ...t, synced: [] as ReturnType<typeof extractSyncSources> };
@@ -385,7 +388,9 @@ export async function syncSession(
       ...(sessionHint ? [eq(cm.session_id, sessionHint)] : [gte(cm.occurred_at, lo), lte(cm.occurred_at, hi)]),
     ))
     .orderBy(asc(cm.occurred_at), asc(cm.seq))) as OtelPromptRow[];
-  const facts = sessionHint || rows.length === 0 ? undefined : await sessionFacts(client, [...new Set(rows.map(r => r.session_id))]);
+  const facts = sessionHint || rows.length === 0 ? undefined : await sessionFacts(client, [...new Set(rows.map(r => r.session_id))],
+    // Where the transcript's start is too old to read, OTel's older prompts are not counted either.
+    turns.length < all.length ? Math.min(...turns.map(t => t.occurredAt)) - MATCH_WINDOW_S : 0);
   // Rows this sync inserted on an earlier read of the session, with the reply each had.
   const own = new Map((await client.select({ id: cm.id, reply: cm.reply_opening, session: cm.session_id }).from(cm)
     .where(and(eq(cm.source, 'compliance'), inArray(cm.id, turns.map(t => t.messageId))))).map(r => [r.id, r]));
@@ -438,7 +443,7 @@ export async function syncSession(
       // OTel was reporting the session and did not send this prompt: not typed by a person.
       if (wasCovered(turn, covered, sessionHint ? STEADY_S : MATCH_WINDOW_S)) continue;
       // Left out on an earlier read: what has changed since does not make it a person's prompt.
-      if (decidedTo !== null && turn.occurredAt <= decidedTo) continue;
+      if (decided && turn.occurredAt >= decided.from && turn.occurredAt <= decided.to) continue;
 
       const f = flagFor(turn.text, customCategories);
       await tx.insert(cm).values({
@@ -489,10 +494,10 @@ export async function syncSession(
 }
 
 /** How many prompts telemetry has for each of these Cowork sessions, and the names of the tools used in it. */
-async function sessionFacts(client: TypedClient, ids: string[]): Promise<Map<string, SessionFacts>> {
+async function sessionFacts(client: TypedClient, ids: string[], sinceS: number): Promise<Map<string, SessionFacts>> {
   const cm = schema.coworkMessages;
   const rows = await client.select({ id: cm.session_id, type: cm.message_type, tool: sql<string | null>`CASE WHEN ${cm.message_type} = 'cowork_tool_metadata' THEN ${cm.content_preview} END`, n: sql<number>`COUNT(*)` })
-    .from(cm).where(and(inArray(cm.session_id, ids), eq(cm.source, 'otel'), inArray(cm.message_type, [PROMPT_TYPE.cowork, 'cowork_tool_metadata'])))
+    .from(cm).where(and(inArray(cm.session_id, ids), eq(cm.source, 'otel'), inArray(cm.message_type, [PROMPT_TYPE.cowork, 'cowork_tool_metadata']), gte(cm.occurred_at, sinceS)))
     .groupBy(cm.session_id, cm.message_type, sql`3`);
   const out = new Map<string, { prompts: number; tools: Set<string> }>();
   for (const r of rows) {
@@ -592,7 +597,7 @@ export async function runSessionFamily(
         if (!surface) continue;
         const updatedS = Math.floor(Date.parse(session.updated_at) / 1000);
         if (!Number.isFinite(updatedS) || updatedS > nowS - SETTLE_S) continue; // still active: listed again next run
-        const prior = (await client.select({ updated_at: cs.updated_at, otel_seen: cs.otel_seen }).from(cs).where(eq(cs.id, session.id)).limit(1))[0];
+        const prior = (await client.select({ updated_at: cs.updated_at, otel_seen: cs.otel_seen, read_from: cs.read_from }).from(cs).where(eq(cs.id, session.id)).limit(1))[0];
         if (prior?.updated_at === session.updated_at) continue;
         if (result.sessionsRead >= cap) { complete = false; break walk; }
         result.sessionsRead++;
@@ -604,8 +609,9 @@ export async function runSessionFamily(
         } else {
           try {
             const messages = await fetchAllMessages(apiKey, family, session.id);
-            const decidedTo = prior && Number(prior.otel_seen) === 1 ? Math.floor(Date.parse(prior.updated_at) / 1000) : null;
-            const r = await syncSession(client, family, session, surface, messages, minOccurredAtS, decidedTo);
+            const decided = prior && Number(prior.otel_seen) === 1 && prior.read_from !== null
+              ? { from: Number(prior.read_from), to: Math.floor(Date.parse(prior.updated_at) / 1000) } : null;
+            const r = await syncSession(client, family, session, surface, messages, minOccurredAtS, decided);
             result.prompts += r.prompts;
             result.filled += r.filled;
             result.replies += r.replies;
@@ -627,7 +633,7 @@ export async function runSessionFamily(
         }
         const values = {
           id: session.id, family, product_surface: session.product_surface,
-          updated_at: session.updated_at, synced_at: nowS, otel_seen: otelSeen ? 1 : 0, prompts,
+          updated_at: session.updated_at, synced_at: nowS, otel_seen: otelSeen ? 1 : 0, prompts, read_from: minOccurredAtS,
         };
         await client.insert(cs).values(values).onConflictDoUpdate({ target: cs.id, set: values });
       }

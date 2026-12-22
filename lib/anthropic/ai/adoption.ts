@@ -43,7 +43,6 @@ export interface AdoptionNudge {
 }
 
 export async function generateAdoptionInsights(): Promise<AdoptionNudge[]> {
-  // getSnapshotsForPeriod is now async (converted in queries.ts) — await first.
   const snapshots = await getSnapshotsForPeriod(30);
   if (snapshots.length === 0) return [];
 

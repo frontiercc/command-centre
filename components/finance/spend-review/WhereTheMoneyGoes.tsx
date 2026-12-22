@@ -14,7 +14,8 @@ import type { ModelAdvice, WorkRow, Review } from '@/components/finance/spend-re
 import { useSurfaceName } from '@/components/finance/spend-review/names';
 import { EARLY_MONTH_DAYS } from '@/components/finance/spend-review/early-month';
 import { Chevron } from '@/components/finance/spend-review/Fold';
-import { MIN_WORK_SHARE_FOR_ROUTES, WorkDetail } from '@/components/finance/spend-review/WorkDetail';
+import { MIN_WORK_SHARE_FOR_ROUTES } from '@/lib/finance/spend-review/limits';
+import { WorkDetail } from '@/components/finance/spend-review/WorkDetail';
 
 /** "Build, deploy and tooling" → "build, deploy and tooling" for use inside a sentence. */
 /** A kind-of-work label inside a sentence: lower case, keeping acronyms such as API. */

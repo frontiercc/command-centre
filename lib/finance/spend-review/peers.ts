@@ -4,6 +4,7 @@
 // Colleagues' sessions of the same kind of work, with any one person left out.
 import { and, eq, gte, inArray, lt, isNull } from 'drizzle-orm';
 import { schema } from '@/lib/db/schema';
+import { openaiShown } from '@/lib/sources/openai-visibility';
 import type { ModelRates, TokenUsage } from '@/lib/pulse/code/rates';
 import { buildSessionTaskTypeMap } from '@/lib/finance/model-efficiency';
 import type { ReviewSurface } from '@/lib/finance/spend-review/types';
@@ -153,16 +154,17 @@ export type ColleaguesSource = typeof buildPopulation;
 /**
  * Colleagues for every kind of work, read once and given to each review that asks: the index and
  * the reviews opened from it, or a report's reviews, compare with the same people in the same
- * window, and reading them is most of a review's work. Read again after `freshMs`, or for another
- * window. One window is held at a time.
+ * window, and reading them is most of a review's work. Read again after `freshMs`, for another
+ * window, or when a price or the ChatGPT and Codex switch changes. One window is held at a time.
  */
 export function shareColleagues(freshMs = Infinity): ColleaguesSource {
-  let held: { day: number; at: number; population: Promise<Population> } | null = null;
-  return (client, rates, start, end) => {
+  let held: { key: string; at: number; population: Promise<Population> } | null = null;
+  return async (client, rates, start, end) => {
     const now = Date.now();
-    const day = Math.floor((end - 1) / 86400);
-    if (!held || held.day !== day || now - held.at >= freshMs) {
-      const mine = { day, at: now, population: buildPopulation(client, rates, start, end, null) };
+    // What the figures depend on besides the data: the window, the model prices, and whether ChatGPT and Codex count.
+    const key = JSON.stringify([Math.floor((end - 1) / 86400), await openaiShown(), rates]);
+    if (!held || held.key !== key || now - held.at >= freshMs) {
+      const mine = { key, at: now, population: buildPopulation(client, rates, start, end, null) };
       mine.population.catch(() => { if (held === mine) held = null; });
       held = mine;
     }

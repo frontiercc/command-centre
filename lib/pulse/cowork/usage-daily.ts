@@ -18,7 +18,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
-import { rawAll, rawRun } from '@/lib/db/raw';
+import { rawAll, rawRun, type Executes } from '@/lib/db/raw';
 import { withTx } from '@/lib/db/with-tx';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { DAY, dayStart, wholeDays } from '@/lib/pulse/code/usage-daily';
@@ -88,7 +88,7 @@ export async function recomputeCoworkUsageDays(pairs: Array<{ sid: string; day: 
  * cutoff's own day from the calls still kept. Runs inside the retention transaction (`tx`). In strip
  * mode model calls are kept (they carry no content), so the summary is left alone.
  */
-export async function pruneCoworkUsageDaily(tx: unknown, cutoff: number): Promise<void> {
+export async function pruneCoworkUsageDaily(tx: Executes, cutoff: number): Promise<void> {
   const day = dayStart(cutoff);
   await rawRun(tx, sql`DELETE FROM cowork_usage_daily WHERE day_start <= ${day} AND surface IN ('cowork', '')`);
   await rawRun(tx, sql`

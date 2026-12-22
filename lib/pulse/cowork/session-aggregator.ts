@@ -33,7 +33,7 @@
 
 import { and, eq, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
-import { rawAll } from '@/lib/db/raw';
+import { rawAll, type Executes } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { activeSecondsFromTimestamps } from '@/lib/pulse/session-active-time';
@@ -391,7 +391,7 @@ export async function runCoworkSessionAggJob(): Promise<void> {
  * matched session).
  */
 async function rawSessionsNeedingAggregation(
-  client: unknown,
+  client: Executes,
   sessionId?: string,
   limit = DEFAULT_LIMIT + 1,
   ingestedSince?: number,

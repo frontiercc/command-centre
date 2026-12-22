@@ -21,7 +21,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
-import { rawAll, rawRun } from '@/lib/db/raw';
+import { rawAll, rawRun, type Executes } from '@/lib/db/raw';
 import { withTx } from '@/lib/db/with-tx';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 
@@ -108,7 +108,7 @@ export async function recomputeCodeUsageDays(pairs: Array<{ sid: string; day: nu
  * still kept, so the summary never holds calls that retention has deleted. Runs inside the
  * retention transaction (`tx`).
  */
-export async function pruneCodeUsageDaily(tx: unknown, cutoff: number): Promise<void> {
+export async function pruneCodeUsageDaily(tx: Executes, cutoff: number): Promise<void> {
   const day = dayStart(cutoff);
   await rawRun(tx, sql`DELETE FROM code_usage_daily WHERE day_start <= ${day}`);
   await rawRun(tx, sql`

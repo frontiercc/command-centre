@@ -18,10 +18,14 @@ const MAX_ENTRIES = 500;
 
 interface Entry<T> { value: T; computedAt: number; }
 
-const entries = new Map<string, Entry<unknown>>();
-const inFlight = new Map<string, Promise<Entry<unknown>>>();
+// One store per process, on globalThis: Next.js loads this file once for the route handlers and again
+// for the scheduler, and an index the scheduler built must be the one the page finds.
+interface Store { entries: Map<string, Entry<unknown>>; inFlight: Map<string, Promise<Entry<unknown>>> }
+const holder = globalThis as unknown as { __spendReviewCache?: Store };
+holder.__spendReviewCache ??= { entries: new Map(), inFlight: new Map() };
+const { entries, inFlight } = holder.__spendReviewCache;
 
-/** Test hook. */
+/** Drops every kept result (a person was erased, or a test starts). */
 export function clearSpendReviewCache(): void {
   entries.clear();
   inFlight.clear();

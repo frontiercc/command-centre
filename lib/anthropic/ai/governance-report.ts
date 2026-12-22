@@ -29,7 +29,6 @@ export async function generateGovernanceReport(
 ): Promise<string> {
   // If sections provided, use them; otherwise include all
   const include = (id: string) => !sections || sections.includes(id);
-  // getSnapshotsForPeriod is now async (converted in queries.ts) — await first.
   const snapshots = await getSnapshotsForPeriod(30);
   const {
     getAlerts,
@@ -100,7 +99,6 @@ export async function generateGovernanceReport(
   let coworkSection: string;
 
   // hasCoworkContent/getRecentCoworkSessions
-  // are now async (converted in queries.ts) — await first.
   // ChatGPT Work, from OpenAI's Compliance API, beside Claude Cowork (counted on its own, never as Cowork).
   const gptWork = fig('chatgpt_work');
   const chatgptWorkBlock = gptWork ? `
@@ -214,8 +212,6 @@ ${codeFlaggedCount + (codex?.flaggedInPeriod ?? 0) > 0 ? `**Action required:** $
   // Build Chat Audit section
   let chatSection: string;
   {
-    // getChatMessageCount/getChatFlaggedCount are now async
-    // (converted in queries.ts) — await first.
     // Claude Chat's prompts in the report period (surface 'chat').
     let chatMessageCount = 0;
     let chatFlagged = 0;
@@ -258,7 +254,6 @@ ${chatFlagged + (gptChat?.flaggedInPeriod ?? 0) > 0 ? `**Action required:** ${ch
 
   // Build compliance sections (deterministic, code-generated). buildGdprSection
   // / buildComplianceGaps are now async — they call getChatFlaggedCount(),
-  // now async (converted in queries.ts) — await first.
   const gdprSection = include('gdpr') ? await buildGdprSection(periodStart, periodEnd) : '';
   const lgpdSection = include('lgpd') ? await buildLgpdSection(periodStart, periodEnd) : '';
   const euAiActSection = include('eu_ai_act') ? await buildEuAiActSection() : '';

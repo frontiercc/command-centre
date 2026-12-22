@@ -24,7 +24,7 @@ import { monthBounds, isCurrentMonth } from '@/lib/finance/period';
 import { priceTokens, getCodeModelRates, spendIsPartlyEstimated, normalizeModelId, type ModelRates } from '@/lib/pulse/code/rates';
 import { valueChatgptCost } from '@/lib/openai/cost-value';
 import { resolveDeptToCentre } from '@/lib/finance/cost-centres';
-import { rawAll } from '@/lib/db/raw';
+import { rawAll, type Executes } from '@/lib/db/raw';
 
 export interface ChargebackUser {
   userId: string;
@@ -200,7 +200,7 @@ export interface ChargebackShared {
   lookups?: Promise<ChargebackLookups>;
 }
 
-async function loadLookups(db: unknown): Promise<ChargebackLookups> {
+async function loadLookups(db: Executes): Promise<ChargebackLookups> {
   const [rates, userRows, deptToCentre, openaiRows, shown] = await Promise.all([
     getCodeModelRates(),
     rawAll<{ id: string; display_name: string | null; department: string | null }>(

@@ -260,6 +260,15 @@ describe('Compliance API session sync (postgres)', () => {
     }
   });
 
+  it('a prompt too old for the last read is still stored once the hub reads further back', async () => {
+    await otelPrompt('f1', 'cowork', T0 + 61, '<REDACTED>');
+    await otelPrompt('f2', 'cowork', T0 + 121, '<REDACTED>');
+    const msgs = [msg('user', T0 - 5000, text('Before telemetry was on')), msg('user', T0 + 60, text('One')), msg('user', T0 + 90, text('From the app')), msg('user', T0 + 120, text('Two'))];
+    // The last read looked back to T0 only, and left the app's text out.
+    await sync.syncSession(db, 'remote', session('cse_far', 'cowork_remote'), 'cowork', msgs, FLOOR, { from: T0, to: T0 + 200 });
+    expect((await q(`SELECT content_full FROM cowork_messages ORDER BY occurred_at`)).map(r => r.content_full)).toEqual(['Before telemetry was on', 'One', 'Two']);
+  });
+
   it('runSessionSync: skips active sessions, sessions already read and other products; moves the cursor', async () => {
     await config.setConfigValue('complianceAccessKey', 'sk-ant-api01-test');
     const calls: string[] = [];

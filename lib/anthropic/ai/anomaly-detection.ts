@@ -53,11 +53,8 @@ export async function runAnomalyDetection(): Promise<AnomalyAlert[]> {
   const watermarkDate = watermark > 0
     ? new Date(watermark * 1000).toISOString().split('T')[0]
     : null;
-  // getSnapshotsForPeriod is now async (converted in queries.ts) — await first.
   const snapshots = (await getSnapshotsForPeriod(7))
     .filter(s => !watermarkDate || s.snapshot_date > watermarkDate);
-  // getRecentCoworkMessages/getRecentChatMessages are now async
-  // (converted in queries.ts) — await first.
   const coworkMessages = (await getRecentCoworkMessages(100))
     .filter(m => m.occurred_at > watermark);
   const chatMessages = (await getRecentChatMessages(50))

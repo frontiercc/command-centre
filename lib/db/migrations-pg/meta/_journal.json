@@ -505,6 +505,13 @@
       "when": 1793318407000,
       "tag": "0071_capture_counts",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1793318408000,
+      "tag": "0072_compliance_session_read_from",
+      "breakpoints": true
     }
   ]
 }

@@ -19,7 +19,7 @@ Microsoft 365 Copilot is knowledge work, so it joins Work Pulse beside Cowork, C
 
 | Area | What changes | Where in the code today |
 |---|---|---|
-| Storage | Prompts go into `cowork_messages` with a new `source` (say `m365_copilot`), surface `cowork`, the person's own words only. Replies are never stored as text, the same rule as ChatGPT: keep the reply's time, so conversation time can be measured. | `lib/openai/sync.ts` (the ChatGPT pattern) |
+| Storage | Prompts go into `cowork_messages` with a new `source` (say `m365_copilot`), surface `cowork`, the person's own words only. Replies are never stored as text, the same rule as ChatGPT: keep the reply's time, so conversation time can be measured. | `lib/openai/sync/store-rows.ts` (the ChatGPT pattern) |
 | Sync | A new job beside the OpenAI one: interval-gated, a per-person position on `createdDateTime`, oldest first, a cap per run, Pause sync from day one. | `lib/openai/job.ts`, `lib/openai/client.ts`, `lib/ingestion/scheduler.ts` |
 | Identity | Records name people by Entra object id. The sync must look each id up in Graph (`User.Read.All`) to get an email, then match accounts by email as everywhere else. Someone with no single plain email is skipped. | `lib/otel/resolve-user.ts` (`resolveOtelUser`), `lib/email/address.ts` (`isPlainEmail`) |
 | Whom to poll | Graph has no organisation-wide call, so the sync needs a list of people to ask about: those holding a Copilot licence, read from Graph. | new |

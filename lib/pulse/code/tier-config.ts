@@ -28,16 +28,20 @@ function isValidCodeClassifierConfig(v: unknown): v is CodeClassifierConfig {
   return true;
 }
 
-export async function getCodeClassifierConfig(): Promise<CodeClassifierConfig> {
+/** The stored rubric, or the shipped one when none that makes sense is saved. Throws when the database does not answer, so the page that edits it never opens on the shipped one instead. */
+export async function readCodeClassifierConfig(): Promise<CodeClassifierConfig> {
+  const raw = await getConfigValue('codeClassifierConfig');
+  if (!raw) return { ...DEFAULT_CODE_CLASSIFIER_CONFIG };
   try {
-    const raw = await getConfigValue('codeClassifierConfig');
-    if (!raw) return { ...DEFAULT_CODE_CLASSIFIER_CONFIG };
     const parsed = JSON.parse(raw) as unknown;
-    if (!isValidCodeClassifierConfig(parsed)) return { ...DEFAULT_CODE_CLASSIFIER_CONFIG };
-    return parsed;
-  } catch {
-    return { ...DEFAULT_CODE_CLASSIFIER_CONFIG };
-  }
+    if (isValidCodeClassifierConfig(parsed)) return parsed;
+  } catch { /* not JSON: nothing in it to keep */ }
+  return { ...DEFAULT_CODE_CLASSIFIER_CONFIG };
+}
+
+/** The rubric for everything that only uses it: the shipped one when it cannot be read. */
+export async function getCodeClassifierConfig(): Promise<CodeClassifierConfig> {
+  return readCodeClassifierConfig().catch(() => ({ ...DEFAULT_CODE_CLASSIFIER_CONFIG }));
 }
 
 /** The configured definition of each Code kind of work, keyed by its stored name. Never throws. */

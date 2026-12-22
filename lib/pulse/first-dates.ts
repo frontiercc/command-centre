@@ -13,7 +13,7 @@
 // Dates only, never content. Erasure deletes a person's rows (deleteUserData).
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql, type SQL } from 'drizzle-orm';
-import { rawRun } from '@/lib/db/raw';
+import { rawRun, type Executes } from '@/lib/db/raw';
 import type { Vendor } from '@/lib/dashboard/vendor';
 import { vendorClause } from '@/lib/dashboard/product-sql';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
@@ -32,7 +32,7 @@ const KEEP_EARLIEST = sql`
  * before `workBefore` and Developer Pulse sessions that ended before `codeBefore`. Run inside
  * retention's transaction, before its deletes, so a date is kept or nothing is deleted.
  */
-export async function keepFirstDates(db: unknown, cutoffs: { workBefore: number; codeBefore: number }): Promise<void> {
+export async function keepFirstDates(db: Executes, cutoffs: { workBefore: number; codeBefore: number }): Promise<void> {
   await rawRun(db, sql`
     INSERT INTO pulse_first_dates (surface, user_id, vendor, first_at, first_deep_at)
     SELECT 'work', pc.user_id,

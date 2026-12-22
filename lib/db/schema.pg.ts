@@ -618,6 +618,8 @@ export const complianceSessions = pgTable('compliance_sessions', {
     synced_at: bigint({ mode: 'number' }).notNull(),
     otel_seen: integer().notNull().default(0),
     prompts: integer().notNull().default(0),
+    /** Prompts older than this were too old to read at the last read (epoch seconds; migration 0072). NULL: read before it was kept. */
+    read_from: bigint({ mode: 'number' }),
 }, (t) => [
     index('idx_compliance_sessions_updated').on(t.updated_at),
 ]);

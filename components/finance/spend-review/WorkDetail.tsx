@@ -11,12 +11,10 @@ import { Tag, SubHead, cx } from '@/components/precision/ui';
 import { displayDefinition } from '@/lib/pulse/code/work-type-labels';
 import WhereMoneyWent from '@/components/finance/WhereMoneyWent';
 import { hasBreakdown } from '@/lib/finance/where-money-went';
+import { MIN_WORK_SHARE_FOR_ROUTES } from '@/lib/finance/spend-review/limits';
 import type { Surface, ModelFitRow, WorkRow } from '@/components/finance/spend-review/types';
 import { useTierNames } from '@/components/finance/spend-review/names';
 import { routeKind, RouteText } from '@/components/finance/spend-review/RouteText';
-
-/** Mirrors MIN_WORK_SHARE_FOR_ROUTES in lib/finance/spend-review.ts. */
-export const MIN_WORK_SHARE_FOR_ROUTES = 0.1;
 
 function ModelTable({ rows, name, surface }: { rows: ModelFitRow[]; name: string; surface: Surface }) {
   const topTier = useTierNames(surface).t3;

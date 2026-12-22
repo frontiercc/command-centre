@@ -70,7 +70,7 @@ export async function warmViews(): Promise<WarmView[]> {
     // Last: the longest to build on a big hub. Kept by Spend Review's own cache, which its page reads.
     const nowS = Math.floor(Date.now() / 1000);
     const period = currentPeriod(nowS);
-    views.push({ key: `spend-review:${period}`, build: async () => (await cached(`index:${period}`, FRESH_MS, () => buildSpendReviewIndex(period, nowS, pageColleagues))).computedAt });
+    views.push({ key: `spend-review:${period}`, build: async () => (await cached(`index:${period}`, FRESH_MS, () => buildSpendReviewIndex(period, nowS, pageColleagues), { force: true })).computedAt });
   }
   return views;
 }
