@@ -63,6 +63,13 @@ function looksRandom(run: string): boolean {
   return /[a-z]/.test(run) && /[A-Z]/.test(run) ? digitRuns >= 3 || (digitRuns >= 2 && !/[a-z]{4}/.test(run)) : digitRuns >= 5;
 }
 
+/**
+ * Code that fetches a secret and holds none itself. Only forms no password takes: a call with nothing
+ * in it, after " = ", and the usual ways to read an environment variable by its name.
+ */
+const FETCHES = /^(?:os\.environ(?:\.get)?|os\.getenv|process\.env)(?=[[(]["']\w+["'][\])])|^process\.env\.[A-Z][A-Z0-9_]*(?![\w.$@!%#*-])/;
+const EMPTY_CALL = /^(?:await )?[A-Za-z_][A-Za-z_.]*(?=\(\)(?:[\s;,)]|$))/;
+
 const NAME = String.raw`[A-Za-z][\w.$-]{0,60}`;
 const FIELD = new RegExp(String.raw`(${NAME})(\\?["'])?(\s*(?:=>|:=|[:=])\s*)(\\?["'])?`, 'g');
 const QUERY_NAMES = /^(?:key|sig|signature|code|state|token|auth|x-amz-(?:signature|credential|security-token)|x-goog-signature|se?ssion)$/i;
@@ -78,6 +85,9 @@ function maskFields(text: string): string {
     // image/auth:1.2 and auth::token are names, not settings.
     const isName = text[m.index - 1] === '/' || text[start] === ':';
     if (isName || (!isSecretName(name) && !(inQuery && QUERY_NAMES.test(name)))) { FIELD.lastIndex = m.index + Math.max(name.length, 1); continue; }
+    const after = quote ? '' : text.slice(start, start + 200);
+    const reference = (FETCHES.exec(after) ?? (/^\s+=\s/.test(m[3]) ? EMPTY_CALL.exec(after) : null))?.[0].length ?? 0;
+    if (reference) { FIELD.lastIndex = start + reference; continue; }
     let end: number;
     if (quote) { const close = text.indexOf(quote, start); end = close === -1 ? text.length : close; }
     else { const stop = /[\s"'&,;}\])\\]/.exec(text.slice(start)); end = stop ? start + stop.index : text.length; }
@@ -147,22 +157,23 @@ function tokenise(text: string): Token[] {
   return out;
 }
 
-/** A word's value, with the shell's quoting taken off. */
-function unquote(raw: string): string {
+/** A word's value, with the shell's quoting taken off. `from` gets where each of its characters is in the word. */
+function unquote(raw: string, from: number[] = []): string {
   let out = '';
+  const add = (i: number) => { if (i < raw.length) { out += raw[i]; from.push(i); } };
   for (let i = 0; i < raw.length;) {
     const c = raw[i];
     if (c === "'" || (c === '$' && raw[i + 1] === "'")) {
       const ansi = c === '$';
       i += ansi ? 2 : 1;
-      while (i < raw.length && raw[i] !== "'") { if (ansi && raw[i] === '\\') i++; out += raw[i] ?? ''; i++; }
+      while (i < raw.length && raw[i] !== "'") { if (ansi && raw[i] === '\\') i++; add(i); i++; }
       i++;
     } else if (c === '"') {
       i++;
-      while (i < raw.length && raw[i] !== '"') { if (raw[i] === '\\' && /["\\$`]/.test(raw[i + 1] ?? '')) i++; out += raw[i] ?? ''; i++; }
+      while (i < raw.length && raw[i] !== '"') { if (raw[i] === '\\' && /["\\$`]/.test(raw[i + 1] ?? '')) i++; add(i); i++; }
       i++;
-    } else if (c === '\\' && /[\s"'\\$&|;<>()]/.test(raw[i + 1] ?? '')) { out += raw[i + 1]; i += 2; }
-    else { out += c; i++; }
+    } else if (c === '\\' && /[\s"'\\$&|;<>()]/.test(raw[i + 1] ?? '')) { add(i + 1); i += 2; }
+    else { add(i); i++; }
   }
   return out;
 }
@@ -196,11 +207,34 @@ interface Context { keeps: string[]; depth: number }
 /** Text that personal-data masking must not touch: a login and host an investigation needs. */
 const keep = (ctx: Context, text: string) => { ctx.keeps.push(text); return `\uE000${ctx.keeps.length - 1}\uE001`; };
 
-/** Puts a masked value back in the quotes the word had. */
-const requote = (raw: string, masked: string) => {
-  const q = /^[^"']*(["'])/.exec(raw)?.[1];
-  return q || /\s/.test(masked) ? `${q ?? '"'}${masked}${q ?? '"'}` : masked;
-};
+/** Every quote in a word is closed. */
+function isClosed(raw: string): boolean {
+  let q = '';
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '\\' && q !== "'") i++;
+    else if (q ? raw[i] === q : raw[i] === '"' || raw[i] === "'") q = q ? '' : raw[i];
+  }
+  return !q;
+}
+
+/** Puts a masked value back in the quotes the word had, with everything but what was hidden as it was written. */
+function requote(raw: string, masked: string): string {
+  const from: number[] = [], value = unquote(raw, from), kept = masked.split(HIDDEN);
+  let out = '', at = 0;
+  for (const [n, part] of kept.entries()) {
+    const last = n === kept.length - 1;
+    const i = n === 0 ? (value.startsWith(part) ? 0 : -1) : last ? (value.endsWith(part) ? value.length - part.length : -1) : value.indexOf(part, at);
+    if (i < at) { out = ''; break; }
+    // A character written with a backslash is taken with it.
+    const start = n === 0 ? 0 : i < value.length ? from[i] - (from[i] > 0 && raw[from[i] - 1] === '\\' && from[i - 1] !== from[i] - 1 ? 1 : 0) : (from[value.length - 1] ?? -1) + 1;
+    const end = last ? raw.length : i + part.length > 0 ? from[i + part.length - 1] + 1 : from[0];
+    out += (n > 0 ? HIDDEN : '') + raw.slice(start, Math.max(start, end));
+    at = i + part.length;
+  }
+  if (kept.length > 1 && out && isClosed(out) && unquote(out) === masked && tokenise(out).length === 1) return out;
+  const q = /^[^"']*(["'])/.exec(raw)?.[1] ?? (/\s/.test(masked) ? '"' : '');
+  return `${q}${q === '"' ? masked.replace(/(?<!\\)"/g, '\\"') : q ? masked.replace(/'/g, `'\\''`) : masked}${q}`;
+}
 
 /** One word no rule about its place has hidden: commands inside it, then secret shapes. */
 function maskWord(raw: string, ctx: Context): string {
@@ -219,7 +253,7 @@ const HEADER = /^\s*((?:proxy-)?authorization|cookie|set-cookie|[\w-]*(?:key|tok
 /** One simple command's words, masked in place. */
 function maskWords(words: string[], ctx: Context, pipedTo: string, afterHere: boolean): string[] {
   const out = words.map(() => null as string | null);
-  const value = words.map(unquote);
+  const value = words.map(w => unquote(w));
   if (afterHere && words.length) out[0] = HIDDEN; // <<< "x" feeds x to the command
 
   // The program: past VAR=x, wrappers and their flags.

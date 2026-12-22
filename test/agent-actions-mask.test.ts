@@ -71,6 +71,15 @@ describe('only the secret goes, never the command around it', () => {
     ['npx vitest run --passWithNoTests src/orders.test.ts', 'npx vitest run --passWithNoTests src/orders.test.ts'],
     [`git commit -m "auth: remove password reset"`, `git commit -m "auth: remove password reset"`],
     ['cargo test auth::token', 'cargo test auth::token'], ['docker pull acme/auth:1.2', 'docker pull acme/auth:1.2'], ['git log --show-signature HEAD~3', 'git log --show-signature HEAD~3'],
+    // code that fetches a secret does not hold one
+    [`python -c "token = get_token(); delete_all(token)"`, `python -c "token = get_token(); delete_all(token)"`],
+    [`python -c "import os; token = os.environ['TOKEN']; drop(token)"`, `python -c "import os; token = os.environ['TOKEN']; drop(token)"`],
+    [`node -e "const password = process.env.DB_PASSWORD; wipe(password)"`, `node -e "const password = process.env.DB_PASSWORD; wipe(password)"`],
+    [`python -c "password = 'kestrel'; login(password)"`, `python -c "password = '[hidden]'; login(password)"`],
+    [`${CU} -X DELETE -u admin:'kestrel' https://x.io/a`, `${CU} -X DELETE -u 'admin:[hidden]' https://x.io/a`],
+    // quotes inside quotes stay as they were
+    [`echo "say \\"hi\\" password=kestrel" > note.txt`, `echo "say \\"hi\\" password=[hidden]" > note.txt`],
+    [`curl -d "{\\"password\\":\\"kestrel\\",\\"id\\":7}" https://x.io`, `curl -d "{\\"password\\":\\"[hidden]\\",\\"id\\":7}" https://x.io`],
     ['docker exec db mysql -uroot -pkestrel orders', 'docker exec db mysql -uroot -p[hidden] orders'], ['kubectl exec db-0 -- mysql -pkestrel', 'kubectl exec db-0 -- mysql -p[hidden]'],
     ["# don't echo this\nmysql -uroot -pkestrel", "# don't echo this\nmysql -uroot -p[hidden]"],
     ["$pw = ConvertTo-SecureString 'kestrel' -AsPlainText -Force", '$pw = ConvertTo-SecureString [hidden] -AsPlainText -Force'],
@@ -80,6 +89,14 @@ describe('only the secret goes, never the command around it', () => {
     for (const t of ['Check the password is long enough', 'Verify the token was issued by Okta']) expect(maskText(t)).toMatchObject({ text: t, secret: false });
     expect(maskText('https://x.io/run?token=kestrel&action=delete-all').text).toBe('https://x.io/run?token=[hidden]&action=delete-all');
   });
+});
+
+it('hides what could be a password even where it looks like code or part of an edit', () => {
+  for (const cmd of [
+    `sed -i "s|__TOKEN__|$(${CU} -s -u admin:${PW} https://vault.local/token)|" app.conf`, `sed -i "s|x|$(mysql -uroot -p${PW} -N -e 'select 1')|" f`, `sed -i 's/PASSWORD=CHANGE_ME/${PW}/' .env`,
+    `sed -i 's/DB_PASSWORD=.*/DB_PASSWORD=$${PW}/' .env`, `sed -i s/password=.*/password=Kes,${PW}/ app.conf`, `psql "host=db user=app password=${PW}.secret dbname=orders"`, `echo 'JWT_SECRET: ${PW}.api.secret' >> c.yml`,
+    `sqlcmd -S "Server=db;Password=${PW}.pass;Database=x"`, `${CU} "https://x.io/login?user=a&password=Kes_trel(${PW})x"`, `python -c "db_password=make_pw(${PW}); x"`, `python -c "password=self.password=${PW}; x"`, `python -c "password = ${PW}(); x"`,
+  ]) expect(maskCommand(cmd).text, cmd).not.toContain(PW);
 });
 
 describe('what an investigation needs stays readable', () => {

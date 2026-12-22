@@ -100,7 +100,7 @@ export async function adoptComplianceTwin(tx: Tx, p: {
 }
 
 /** Removes a session the sync made once OTel's session holds all its prompts; its uploaded files' names move across. */
-async function dropEmptySession(tx: Tx, from: string, to: string): Promise<void> {
+export async function dropEmptySession(tx: Tx, from: string, to: string): Promise<void> {
   const cs = schema.coworkSessions;
   const left = await tx.select({ id: schema.coworkMessages.id }).from(schema.coworkMessages).where(eq(schema.coworkMessages.session_id, from)).limit(1);
   if (left[0]) return;

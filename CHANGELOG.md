@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1 (2026-12-22)
+
+- Cowork prompts are no longer counted twice when telemetry starts late.
+- Claude Code prompts are matched correctly when a computer's clock is wrong.
+- Agent actions keeps quotes, and calls like `get_token()`, as they were written.
+- No migrations.
+
 ## 1.8.0 (2026-12-21)
 
 - See how often the AI's answers worked first time and, when they didn't, why.
