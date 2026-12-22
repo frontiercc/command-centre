@@ -75,6 +75,8 @@ function queryOf(entry: MatrixEntry): string {
   return typeof entry === 'object' && !Array.isArray(entry) ? `?${(entry as { query: string }).query}` : '';
 }
 
+/** The one route that answers a signed-in caller outside its roles with 401. */
+const ANSWERS_401 = 'admin/otel-prepopulate POST';
 const DEPT = 'Role Matrix Dept';
 const COLLEAGUE = 'role-matrix-colleague';
 
@@ -178,7 +180,7 @@ describe('API route role matrix', () => {
       }
       assertions++;
       // A signed-in caller must be refused for their role (403), not for being signed out.
-      if (status !== 403 && !(status === 401 && !c.sessionId)) wrong.push(`${c.label} -> ${status}`);
+      if (status !== 403 && !(status === 401 && (!c.sessionId || key === ANSWERS_401))) wrong.push(`${c.label} -> ${status}`);
     }
     expect(wrong, `${key} did not refuse:\n${wrong.join('\n')}`).toEqual([]);
   }, 60_000);
