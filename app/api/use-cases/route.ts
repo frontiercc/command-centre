@@ -1,19 +1,14 @@
 // Copyright 2026 Lee James
 // SPDX-License-Identifier: Apache-2.0
 
-// Async Drizzle on Postgres.
-// resolveLinkedUserId is the only inline query in this leaf route; createUseCase/
-// listUseCases (lib/usecases/queries.ts) are already async and stay awaited.
 import { NextRequest, NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { ownUserId } from '@/lib/auth/own-user';
 import { createUseCase, listUseCases } from '@/lib/usecases/queries';
 import { getUseCasePlatformSessions, getUseCaseProductSessions, getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity } from '@/lib/usecases/platform-sessions';
 import { shownLifecycle } from '@/lib/usecases/lifecycle';
 import { openaiShown } from '@/lib/sources/openai-visibility';
-import { getTypedClient } from '@/lib/db/client';
-import { schema } from '@/lib/db/schema';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,29 +58,11 @@ export async function GET(request: NextRequest) {
 
   // Surface the viewer's linked cowork user id via a response header (not the
   // JSON body — the body shape is a bare array and is asserted as such by
-  // existing tests). Same resolution as /api/pulse/me: linked_cowork_user_id
-  // first, falling back to an email match against `users`.
-  const linkedUserId = await resolveLinkedUserId(session.email);
+  // existing tests).
+  const linkedUserId = await ownUserId(session);
   if (linkedUserId) res.headers.set('X-Linked-User-Id', linkedUserId);
 
   return res;
-}
-
-async function resolveLinkedUserId(email?: string): Promise<string | null> {
-  if (!email) return null;
-  const client = await getTypedClient();
-  const linkedRows = await client
-    .select({ linked_cowork_user_id: schema.adminUsers.linked_cowork_user_id })
-    .from(schema.adminUsers)
-    .where(eq(schema.adminUsers.email, email))
-    .limit(1);
-  if (linkedRows[0]?.linked_cowork_user_id) return linkedRows[0].linked_cowork_user_id;
-  const byEmailRows = await client
-    .select({ id: schema.users.id })
-    .from(schema.users)
-    .where(eq(schema.users.email, email))
-    .limit(1);
-  return byEmailRows[0]?.id ?? null;
 }
 
 export async function POST(request: NextRequest) {

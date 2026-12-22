@@ -16,14 +16,10 @@ import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { getCodeModelRates, priceTokens, type ModelRates } from '@/lib/pulse/code/rates';
 import { valueChatgptCost } from '@/lib/openai/cost-value';
+import { rawAll as rawAllOn } from '@/lib/db/raw';
 
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[] }>;
-}
 async function rawAll<T>(query: unknown): Promise<T[]> {
-  const client = (await getTypedClient()) as unknown as RawFacade;
-  const res = await client.execute(query);
-  return res.rows as T[];
+  return rawAllOn<T>(await getTypedClient(), query);
 }
 
 function people(column: SQL, userIds: string[] | undefined): SQL {

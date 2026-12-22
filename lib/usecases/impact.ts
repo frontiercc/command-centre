@@ -22,6 +22,7 @@ import { weekStart, weekStarts } from '@/lib/pulse/period';
 import { chunk } from '@/lib/usecases/impact-rollup';
 import { listUseCases } from '@/lib/usecases/queries';
 import { getWindowDistinctUsers } from '@/lib/usecases/weeks';
+import { rawAll } from '@/lib/db/raw';
 
 const WEEK = 7 * 86400;
 const WINDOW_WEEKS = 13;
@@ -67,16 +68,6 @@ export interface UseCaseImpact {
   /** Session counts per product: cowork and code are Claude's; chatgpt and codex OpenAI's. */
   participation: { skills: ImpactParticipationItem[]; connectors: ImpactParticipationItem[]; models: ImpactParticipationItem[]; surfaces: { cowork: number; code: number; chatgpt: number; codex: number }; cappedAt: number | null };
   depth: { weeks: ImpactDepthWeek[]; rubricChangesAt: number[] };
-}
-
-// ─── Raw execution (rawAll: raw-SQL facade over execute()) ──
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
 }
 
 function inList(ids: string[]) {

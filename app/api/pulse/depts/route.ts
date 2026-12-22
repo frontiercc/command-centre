@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Async Drizzle on Postgres. Follows the
-// standard pattern: getTypedClient() + a local rawAll()
-// facade for the "latest row per scope" tuple-IN-subquery + double LEFT JOIN
+// standard pattern: getTypedClient() + rawAll()
+// for the "latest row per scope" tuple-IN-subquery + double LEFT JOIN
 // below (far clearer as raw SQL than a Drizzle query-builder equivalent, and
 // this exact shape is what test/pulse-granularity-readers.test.ts already
 // pins as "the exact patched SQL from depts route"). Postgres supports
@@ -13,20 +13,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/admin-auth';
+import { rawAll } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
 
 
 export const dynamic = 'force-dynamic';
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
 
 interface RawDeptRow {
   department: string;

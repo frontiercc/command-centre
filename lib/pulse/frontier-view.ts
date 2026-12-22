@@ -555,21 +555,3 @@ export async function buildFrontierView(
     tier3People,
   };
 }
-
-/**
- * The signed-in person's own Cowork user id, resolved the same way /api/pulse/me
- * resolves "my" data: the admin account's linked_cowork_user_id, else a users row
- * with the same email. Null when they have no Cowork activity of their own.
- */
-export async function resolveViewerUserId(email: string | undefined): Promise<string | null> {
-  if (!email) return null;
-  const client = await getTypedClient();
-  const linked = await client
-    .select({ id: schema.adminUsers.linked_cowork_user_id })
-    .from(schema.adminUsers)
-    .where(eq(schema.adminUsers.email, email))
-    .limit(1);
-  if (linked[0]?.id) return linked[0].id;
-  const byEmail = await client.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, email)).limit(1);
-  return byEmail[0]?.id ?? null;
-}

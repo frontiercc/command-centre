@@ -17,24 +17,9 @@ import { savepointEach } from './savepoint';
 import { productExpr } from '@/lib/dashboard/product-sql';
 import { PRODUCTS, zeroCounts, type ProductCounts, type ProductId } from '@/lib/dashboard/vendor';
 import { OPENAI_SOURCES } from '@/lib/openai/sources';
+import { rawAll } from '@/lib/db/raw';
 
 // ─── Phase 3 helpers (shared by converted functions) ───────────────────────
-
-/**
- * Minimal raw-execution facade. The Drizzle query BUILDER is thenable, but a
- * few queries here use table-valued / UNION / date-bucket SQL that is far
- * clearer as a raw statement. Raw execution goes through node-postgres's
- * `.execute().rows`, isolated here behind a narrow local cast rather than an
- * `as any` at each call site.
- */
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
-}
 
 /**
  * Affected-row count for UPDATE/DELETE. node-postgres's driver resolves

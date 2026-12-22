@@ -3,32 +3,19 @@
 
 // Async Drizzle on Postgres. Follows the
 // standard pattern: getTypedClient() + schema.<table> for
-// plain selects/joins, and a local rawAll()/rawGet() facade for the NOT-IN-
+// plain selects/joins, and rawAll()/rawGet() for the NOT-IN-
 // subquery pending-count read (mirrors lib/pulse/classifier.ts). The COUNT
 // aggregate is Number()-coerced (Postgres returns bigint and numeric as strings).
 import { NextRequest, NextResponse } from 'next/server';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
+import { rawGet } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
 
 export const dynamic = 'force-dynamic';
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
-async function rawGet<T>(client: unknown, query: unknown): Promise<T | undefined> {
-  const rows = await rawAll<T>(client, query);
-  return rows[0];
-}
 
 export async function GET(
   request: NextRequest,

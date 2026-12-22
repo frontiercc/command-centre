@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { getAdminSession, isDeptScoped, canAccessCoworkPulse } from '@/lib/auth/admin-auth';
 import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
+import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
@@ -45,18 +46,9 @@ export async function GET(request: NextRequest) {
     const client = await getTypedClient();
     const raw = client as unknown as Exec;
 
-    const myId = async (): Promise<string | null> => {
-      const linked = await client.select({ id: schema.adminUsers.linked_cowork_user_id })
-        .from(schema.adminUsers).where(eq(schema.adminUsers.email, session.email!)).limit(1);
-      if (linked[0]?.id) return linked[0].id;
-      const byEmail = await client.select({ id: schema.users.id })
-        .from(schema.users).where(eq(schema.users.email, session.email!)).limit(1);
-      return byEmail[0]?.id ?? null;
-    };
-
     const asked = p.get('userId');
     const askedDept = p.get('dept');
-    const mine = await myId();
+    const mine = await ownUserId(session);
     // Whose work: one person, or every member of a department.
     let userIds: string[] = [];
     const names = new Map<string, string>();

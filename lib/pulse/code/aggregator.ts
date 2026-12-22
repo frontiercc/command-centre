@@ -31,6 +31,7 @@ import { runCodePulseAlerts } from '@/lib/alerts/code-pulse-alerts';
 import { weekStart, weekStarts } from '@/lib/pulse/period';
 import { activeSecondsFromTimestamps } from '@/lib/pulse/session-active-time';
 import { codexSpend } from '@/lib/openai/spend';
+import { rawAll } from '@/lib/db/raw';
 
 const DAY = 24 * 60 * 60;
 /** Developer Pulse's headline window: the last 30 days, compared with the 30 days before. */
@@ -48,20 +49,6 @@ export const ORG_SCOPE_ID = 'org';
 export type CodeMetricGranularity = 'rolling' | 'rolling_prior' | 'rolling_7d' | 'week';
 
 type TypedClient = Awaited<ReturnType<typeof getTypedClient>>;
-
-// ─── Phase 3 raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────
-// Reserved for the one query below (the "dirty sessions" UNION) that's
-// clearer as raw SQL than built via the query builder — Drizzle has no
-// portable UNION-of-two-different-shaped-selects combinator in use elsewhere
-// in this codebase.
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
-}
 
 // ─── Repo derivation ─────────────────────────────────────────────────────────
 

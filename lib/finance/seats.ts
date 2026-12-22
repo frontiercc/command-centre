@@ -26,16 +26,7 @@ import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { getAllConfig } from '@/lib/config';
 import { OPENAI_SOURCES } from '@/lib/openai/sources';
-
-// ─── Raw-execution facade (mirrors lib/usecases/tracker.ts / lib/finance/chargeback.ts) ──
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
-}
+import { rawAll } from '@/lib/db/raw';
 
 export interface SeatsSummary {
   licensed: number;

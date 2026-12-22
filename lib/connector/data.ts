@@ -15,16 +15,7 @@ import { ORG_SCOPE_ID } from '@/lib/pulse/code/aggregator';
 import { getCodePulseHealth } from '@/lib/pulse/code/health';
 import { hasCodexData, trendVendor } from '@/lib/pulse/code/vendor-view';
 import { visibleOpenAi } from '@/lib/sources/openai-visibility';
-
-// ─── Phase 3 raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
-}
+import { rawAll } from '@/lib/db/raw';
 
 /** Metrics sourced from code_metrics at 'organisation' scope via getWeeklySeries. */
 const CODE_METRICS_ALLOWLIST = [

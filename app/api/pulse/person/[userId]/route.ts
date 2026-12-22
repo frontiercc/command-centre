@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { getAdminSession, isDeptScoped, canAccessCoworkPulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getPerson360 } from '@/lib/pulse/person';
@@ -67,17 +68,7 @@ export async function GET(
     // everyone else only on their own page (a same-department colleague's page
     // does not carry it). "Own" = the linked account, else the same email.
     let seesPerson = canAccessPulseAdmin(session.role);
-    if (!seesPerson) {
-      const client = await getTypedClient();
-      const linked = session.userId
-        ? await client.select({ id: schema.adminUsers.linked_cowork_user_id }).from(schema.adminUsers)
-          .where(eq(schema.adminUsers.id, session.userId)).limit(1)
-        : [];
-      const byEmail = session.email
-        ? await client.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, session.email)).limit(1)
-        : [];
-      seesPerson = (linked[0]?.id ?? byEmail[0]?.id ?? null) === userId;
-    }
+    if (!seesPerson) seesPerson = (await ownUserId(session)) === userId;
     const humanTime = seesPerson
       ? { cowork: await readHumanTime('cowork', [userId]), code: await readHumanTime('code', [userId]) }
       : null;

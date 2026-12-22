@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Follows the pattern in (lib/db/queries.ts, lib/pulse/code/
-// aggregator.ts): getTypedClient() + a local rawAll() facade for the
+// aggregator.ts): getTypedClient() + rawAll() for the
 // UNION + correlated-subquery + LEFT JOIN below, which is far clearer as raw
 // SQL than a Drizzle query-builder equivalent. `cm.spend_usd` is Postgres
 // `numeric` (returned as a STRING) — Number()-coerced at the read site
@@ -12,6 +12,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { latestRunStart } from '@/lib/pulse/code/vendor-view';
+import { rawAll } from '@/lib/db/raw';
 
 export interface CodeDeptMember {
   user_id: string;
@@ -32,16 +33,6 @@ export interface CodeDeptMember {
   // the last 30 days: on the Claude and Codex tabs only commits matched to that
   // tool (the route's githubRepos.basis), on the All tab every commit.
   github_repo_count?: number;
-}
-
-// ─── Phase 3 raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
 }
 
 interface RawDeptMemberRow {

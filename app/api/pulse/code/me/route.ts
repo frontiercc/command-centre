@@ -12,6 +12,7 @@ import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import { getAdminSession, isDeptScoped, canAccessCodePulse } from '@/lib/auth/admin-auth';
+import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getCodeModelRates, priceTokens } from '@/lib/pulse/code/rates';
@@ -46,22 +47,6 @@ export async function GET(request: NextRequest) {
   const cam = schema.codeAssistantMeta;
   const csc = schema.codeSessionClassifications;
 
-  // Same resolution chain as /api/pulse/me: linked_cowork_user_id first, email second
-  async function resolveMyUserId(): Promise<string | null> {
-    const linkedRows = await client
-      .select({ linked_cowork_user_id: au.linked_cowork_user_id })
-      .from(au)
-      .where(eq(au.email, session.email!))
-      .limit(1);
-    if (linkedRows[0]?.linked_cowork_user_id) return linkedRows[0].linked_cowork_user_id;
-    const byEmailRows = await client
-      .select({ id: u.id })
-      .from(u)
-      .where(eq(u.email, session.email!))
-      .limit(1);
-    return byEmailRows[0]?.id ?? null;
-  }
-
   let userId: string | null = null;
   const queryUserId = request.nextUrl.searchParams.get('userId');
   if (queryUserId) {
@@ -86,9 +71,9 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
     }
-    if (!userId) userId = await resolveMyUserId();
+    if (!userId) userId = await ownUserId(session);
   } else {
-    userId = await resolveMyUserId();
+    userId = await ownUserId(session);
   }
 
   if (!userId) {
@@ -394,7 +379,7 @@ export async function GET(request: NextRequest) {
   };
 
   // Person-level human time: admins and managers for anyone, everyone else for themselves only.
-  const seesPerson = session.role === 'admin' || session.role === 'manager' || userId === (await resolveMyUserId());
+  const seesPerson = session.role === 'admin' || session.role === 'manager' || userId === (await ownUserId(session));
   const humanTime = seesPerson ? await readHumanTime('code', [userId], vendor) : null;
   // Link to this person's Spend Review, for whoever may open it
   // (lib/finance/spend-review-access.ts); it lives under FinOps and is hidden with it.

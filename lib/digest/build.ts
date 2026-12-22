@@ -32,20 +32,11 @@ import { getCoachingCountsByDept } from '@/lib/usecases/spread';
 import { SEVERITY_RANK } from '@/lib/alerts/severity';
 import { openaiShown } from '@/lib/sources/openai-visibility';
 import { hasCodexData } from '@/lib/pulse/code/vendor-view';
+import { rawAll } from '@/lib/db/raw';
 
 const DAY = 86400;
 const WEEK = 7 * DAY;
 const BRIEFING_EXCERPT_LEN = 400;
-
-// ─── Phase 3 raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
-}
 
 export interface DigestData {
   weekStart: number;

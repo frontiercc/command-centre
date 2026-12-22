@@ -28,6 +28,7 @@ import { getConfigValue } from '@/lib/config';
 import { extractText, stripCodeFences, parseModelJson } from '@/lib/anthropic/constants';
 import { queueAiCall } from '@/lib/ingestion/scheduler';
 import { getClaudeCredential } from '@/lib/anthropic/credential';
+import { rawAll } from '@/lib/db/raw';
 
 export interface OrgGrounding {
   topSkills: string[];
@@ -68,15 +69,6 @@ async function getClient(): Promise<Anthropic> {
   const apiKey = await getClaudeCredential();
   if (!apiKey) throw new Error('No AI API key configured');
   return createAnthropicClient(apiKey);
-}
-
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
 }
 
 /**

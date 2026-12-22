@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Async Drizzle on Postgres. Follows the
-// standard pattern: getTypedClient() + a local rawGet()
-// facade for the NOT-IN-subquery queue-depth read (mirrors lib/pulse/
+// standard pattern: getTypedClient() + rawGet()
+// for the NOT-IN-subquery queue-depth read (mirrors lib/pulse/
 // classifier.ts's own candidate-set query + app/api/pulse/admin/health/
 // route.ts). The COUNT aggregate is Number()-coerced (Postgres returns bigint and numeric as strings).
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { rawGet } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
 import { runClassifierJob } from '@/lib/pulse/classifier';
 import { drainJob } from '@/lib/pulse/drain';
@@ -16,20 +17,6 @@ import { getConfigValue } from '@/lib/config';
 import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
 
 export const dynamic = 'force-dynamic';
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
-async function rawGet<T>(client: unknown, query: unknown): Promise<T | undefined> {
-  const rows = await rawAll<T>(client, query);
-  return rows[0];
-}
 
 async function getQueueDepth(): Promise<number> {
   const client = await getTypedClient();

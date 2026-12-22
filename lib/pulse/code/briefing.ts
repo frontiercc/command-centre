@@ -11,7 +11,7 @@
  * — reuses the existing table, never collides with Cowork briefing scopes.
  *
  * Uses getTypedClient() + schema.pulseBriefings
- * for the plain insert/select, and a local rawAll() facade for the analytic
+ * for the plain insert/select, and rawAll() for the analytic
  * reads in buildDataSummary() (aggregates/GROUP BY are clearer as raw SQL —
  * Rule 2). Every COUNT/SUM aggregate read is Number()-coerced (Policy B —
  * bigint comes back as a STRING on Postgres); `code_metrics.spend_usd` (a
@@ -36,6 +36,7 @@ import { hasCodexData, pickCodeMetricsSource } from '@/lib/pulse/code/vendor-vie
 import { buildDailyWindow } from '@/lib/pulse/code/shipping-alignment';
 import { briefingCount, briefingUsd, wholeShares } from '@/lib/pulse/briefings/format';
 import { getClaudeCredential } from '@/lib/anthropic/credential';
+import { rawAll, rawGet } from '@/lib/db/raw';
 
 export const CODE_BRIEFING_SCOPE_ID = 'code-org';
 
@@ -74,20 +75,6 @@ export interface CodeBriefingRow {
   suggestion: string | null;
   model: string;
   generated_at: number;
-}
-
-// ─── Phase 3 raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
-}
-async function rawGet<T>(client: unknown, query: unknown): Promise<T | undefined> {
-  const rows = await rawAll<T>(client, query);
-  return rows[0];
 }
 
 async function buildDataSummary(codexPresent: boolean): Promise<string> {

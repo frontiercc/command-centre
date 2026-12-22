@@ -9,24 +9,15 @@
  * mapping rows on day one.
  *
  * Follows the pattern in lib/db/queries.ts / lib/pulse/code/dept.ts:
- * getTypedClient() + a local rawAll() facade for the JOIN below.
+ * getTypedClient() + rawAll() for the JOIN below.
  * All read columns here are TEXT (department/name/code) — no numeric/bigint
  * coercion is needed.
  */
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
 
 export interface ResolvedCentre { name: string; code: string | null; }
-
-// ─── Phase 3 raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
-}
 
 /** department (verbatim) -> its mapped cost centre. Unmapped depts are absent. */
 export async function resolveDeptToCentre(): Promise<Map<string, ResolvedCentre>> {

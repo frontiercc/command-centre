@@ -3,7 +3,7 @@
 
 // The Work Pulse Users list (app/api/pulse/admin/users). Async Drizzle on Postgres. Follows the
 // standard pattern (app/api/pulse/code/depts/route.ts): a
-// local rawAll() facade for the "latest metrics row per user" correlated
+// rawAll() for the "latest metrics row per user" correlated
 // subqueries + LEFT JOIN — clearer as raw SQL than the query builder here.
 // The optional dept filter is built as a CONDITIONAL SQL fragment (omitted when
 // no filter is supplied), the same shape depts/route.ts uses. Do not use a
@@ -22,16 +22,7 @@ import { getTypedClient } from '@/lib/db/client';
 import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
 import { productExpr } from '@/lib/dashboard/product-sql';
 import type { Vendor } from '@/lib/dashboard/vendor';
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
+import { rawAll } from '@/lib/db/raw';
 
 interface RawUserRow {
   id: string;

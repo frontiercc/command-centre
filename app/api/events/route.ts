@@ -4,7 +4,7 @@
 // Async Drizzle on Postgres. The three
 // audit-projection helpers below are dynamic multi-JOIN, multi-filter reads
 // (one with a derived-table subquery) — kept as raw `sql` templates through
-// the local rawAll() facade (mirrors lib/db/queries.ts's getDepartmentBreakdown
+// rawAll() (mirrors lib/db/queries.ts's getDepartmentBreakdown
 // precedent for "aliased LEFT JOIN derived tables, clearer as raw SQL").
 // Every `${value}` interpolation is a bound parameter (drizzle-orm's
 // sql tag), never string concatenation. The free-text search uses
@@ -18,6 +18,7 @@ import { getComplianceEvents, getComplianceEventById } from '@/lib/db/queries';
 import { getTypedClient } from '@/lib/db/client';
 import { getAdminSession, canAccessAuditLog } from '@/lib/auth/admin-auth';
 import { lacksDepartment, noDepartmentResponse } from '@/lib/auth/content-access';
+import { rawAll } from '@/lib/db/raw';
 import { logAccess } from '@/lib/audit/log';
 import { getCodeModelRates, priceModelsJson, priceTokens } from '@/lib/pulse/code/rates';
 import { isOpenAiSource, type OpenAiSource } from '@/lib/openai/sources';
@@ -25,16 +26,6 @@ import { isProductId, type ProductId } from '@/lib/dashboard/vendor';
 import { productClause, vendorClause } from '@/lib/dashboard/product-sql';
 import { chatgptSessionShares } from '@/lib/finance/spend-review-openai';
 import { PRODUCT_ORDER, productsIn } from '@/lib/pulse/cowork/products';
-
-// ─── Raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────────────
-interface RawFacade {
-  execute?: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute!(query);
-  return res.rows as T[];
-}
 
 /** Case-insensitive LIKE: ILIKE, since Postgres LIKE is case-sensitive. */
 function likeKeyword(): SQL {

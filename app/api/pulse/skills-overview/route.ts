@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { notBoardHiddenConnector, entryNotBoardHidden } from '@/lib/library/built-in-connectors';
 import { and, eq, gte, notInArray, sql } from 'drizzle-orm';
 import { canAccessOrgOverview, getAdminSession } from '@/lib/auth/admin-auth';
+import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { vendorExpr, toolTagExpr } from '@/lib/dashboard/product-sql';
@@ -37,24 +38,9 @@ export async function GET(request: NextRequest) {
   const now = Math.floor(Date.now() / 1000);
   const thirtyDaysAgo = now - 30 * 24 * 3600;
 
-  const au = schema.adminUsers;
   const u = schema.users;
   const csi = schema.coworkSkillInvocations;
   const cmi = schema.coworkMcpInvocations;
-
-  // Resolve the current user's cowork user_id: the linked activity record,
-  // else the users row with the same email.
-  const resolveUserId = async (): Promise<string | null> => {
-    const linkedRows = await client
-      .select({ linked_cowork_user_id: au.linked_cowork_user_id })
-      .from(au)
-      .where(eq(au.email, session.email!))
-      .limit(1);
-    const linked = linkedRows[0];
-    if (linked?.linked_cowork_user_id) return linked.linked_cowork_user_id;
-    const byEmailRows = await client.select({ id: u.id }).from(u).where(eq(u.email, session.email!)).limit(1);
-    return byEmailRows[0]?.id ?? null;
-  };
 
   const sixtyDaysAgo = now - 60 * 24 * 3600;
   interface Exec { execute: (q: ReturnType<typeof sql>) => Promise<{ rows: unknown[] }> }
@@ -64,7 +50,7 @@ export async function GET(request: NextRequest) {
   // Stage 1: the caller's activity record and the organisation-wide reads.
   // None depends on another, so they all run at the same time.
   const [userId, topSkillsRows, topConnectorsRows, spreadResult, soleResult] = await Promise.all([
-    resolveUserId(),
+    ownUserId(session),
 
     // Org top skills (30 days)
     client

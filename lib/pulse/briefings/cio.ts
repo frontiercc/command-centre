@@ -23,20 +23,12 @@ import {
   buildCioBriefingUserMessage,
   type CioBriefingContext,
 } from './prompts/cio';
+import { rawAll } from '@/lib/db/raw';
 
 async function getClient(): Promise<Anthropic> {
   const apiKey = await getClaudeCredential();
   if (!apiKey) throw new Error('No AI API key configured');
   return createAnthropicClient(apiKey);
-}
-
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
 }
 
 /**

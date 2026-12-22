@@ -20,6 +20,7 @@ import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { weekStart, weekStarts } from '@/lib/pulse/period';
 import type { Vendor } from '@/lib/dashboard/vendor';
+import { rawAll } from '@/lib/db/raw';
 
 export type TrendTable = 'code_metrics' | 'pulse_metrics';
 
@@ -52,15 +53,6 @@ export interface WeeklyPoint {
   weekStart: number;
   value: number | null;
   partial: boolean;
-}
-
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
 }
 
 /**

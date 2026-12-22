@@ -13,7 +13,7 @@ import { schema } from '@/lib/db/schema';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { generateUserWeeklyBriefing } from '@/lib/pulse/briefings/weekly';
 import { generateCioBriefing } from '@/lib/pulse/briefings/cio';
-import { ownUserId } from '@/lib/finance/spend-review-access';
+import { ownUserId } from '@/lib/auth/own-user';
 
 export const dynamic = 'force-dynamic';
 

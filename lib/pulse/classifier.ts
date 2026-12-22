@@ -21,18 +21,7 @@ import {
 } from '@/lib/pulse/prompts/tier-classification';
 import { isWorkPulseSurface, classifiableSource, classifyChatgptOn } from '@/lib/pulse/work-surfaces';
 import { getClaudeCredential } from '@/lib/anthropic/credential';
-
-// ─── Phase 3 raw-execution facade (mirrors lib/db/queries.ts's rawAll) ────────
-// Reserved for the one query below that's clearer as raw SQL (a NOT IN
-// subquery + ORDER BY + LIMIT) than built via the query builder.
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
-}
+import { rawAll } from '@/lib/db/raw';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 

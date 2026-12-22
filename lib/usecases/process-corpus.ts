@@ -40,6 +40,7 @@ import { cleanOutputName, cleanPromptText, type SessionClues } from '@/lib/useca
 import { chunk } from '@/lib/usecases/impact-rollup';
 import { isBuiltInTool } from '@/lib/finance/spend-review-builtins';
 import type { DeptExcerpt } from '@/lib/usecases/process-validate';
+import { rawAll } from '@/lib/db/raw';
 
 export interface DeptCorpus {
   department: string;
@@ -94,17 +95,6 @@ export type MinedSurface = 'cowork' | 'code';
 const MESSAGE_TYPE: Record<MinedSurface, string> = { cowork: 'cowork_user_message', code: 'code_user_message' };
 
 const IN_LIST_CHUNK = 500;
-
-interface RawFacade {
-  execute: (q: unknown) => Promise<{ rows: unknown[]; rowCount: number | null }>;
-}
-
-/** Raw-SQL facade over the Drizzle client's execute(). */
-async function rawAll<T>(client: unknown, query: unknown): Promise<T[]> {
-  const c = client as RawFacade;
-  const res = await c.execute(query);
-  return res.rows as T[];
-}
 
 export interface DeptRow {
   dept: string;
