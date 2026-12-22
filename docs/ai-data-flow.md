@@ -28,7 +28,7 @@ Command Centre only sees prompts after they have reached Claude, ChatGPT or Code
 | Sessions that produced a file, chargeback and FinOps totals | Briefings, recommendations, the risk score and the written parts of reports |
 | Personal data and intent detection (pattern and phrase matching) | Whether a possible personal-data match is genuine, and how serious a risky intent is |
 
-Some figures are worked out in code from AI judgements, such as the Work Pulse question cards (people doing meaningful or frontier work, the share of such tasks, and who frontier work rests on) and the weekly tier charts, so they carry the judgement's limits.
+Some figures are worked out in code from AI judgements, such as the Work Pulse question cards (people doing meaningful or frontier work, the share of such tasks, and how many people do half of the frontier work) and the weekly tier charts, so they carry the judgement's limits.
 
 ### How AI output is checked
 
