@@ -189,12 +189,6 @@ export async function getUserById(id: string): Promise<User | undefined> {
   return rows[0] as User | undefined;
 }
 
-export async function getUserCount(): Promise<number> {
-  const db = await getTypedClient();
-  const rows = await db.select({ count: sql<number | string>`count(*)` }).from(schema.users);
-  return Number(rows[0]?.count ?? 0);
-}
-
 export async function getActiveUsersThisWeek(): Promise<number> {
   const db = await getTypedClient();
   const weekAgo = Math.floor(Date.now() / 1000) - 7 * 24 * 60 * 60;

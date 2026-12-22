@@ -32,6 +32,7 @@
 //   docker compose exec hub node scripts/demo/01-organisation.cjs
 //   docker compose exec hub node scripts/demo/01-organisation.cjs --clean
 const { Client } = require('pg');
+const { linkSampleAccount } = require('./sample-account.cjs');
 
 const MARKER = 'ff-';
 const CLEAN_ONLY = process.argv.includes('--clean');
@@ -168,7 +169,7 @@ async function main() {
 
     // ── 2. Target users: every users row with a real department ──────────────
     const usersRes = await c.query(
-      `SELECT id, display_name, department FROM users WHERE department IS NOT NULL AND TRIM(department) != '' ORDER BY department, id`);
+      `SELECT id, email, display_name, department FROM users WHERE department IS NOT NULL AND TRIM(department) != '' ORDER BY department, id`);
     const users = usersRes.rows;
     console.log(`[fullflow] ${users.length} users across ${new Set(users.map(u => u.department)).size} departments.`);
 
@@ -180,20 +181,7 @@ async function main() {
       // one-off hand-rolled parallel computation.
       let adminCreated = 0;
       for (const u of users) {
-        const existing = await c.query(`SELECT id FROM admin_users WHERE id = $1 OR linked_cowork_user_id = $1`, [u.id]);
-        if (existing.rows.length > 0) {
-          // Backfill department on an existing linkage row if it's missing.
-          await c.query(
-            `UPDATE admin_users SET department = COALESCE(department, $1) WHERE id = $2 OR linked_cowork_user_id = $2`,
-            [u.department, u.id]);
-          continue;
-        }
-        await c.query(
-          `INSERT INTO admin_users (id, email, password_hash, display_name, role, department, linked_cowork_user_id, sso_enabled)
-           VALUES ($1, $2, '__otel_pending__', $3, 'pulse', $4, $1, 0)
-           ON CONFLICT (id) DO NOTHING`,
-          [u.id, `${u.id}@ff-pending.invalid`.toLowerCase(), u.display_name, u.department]);
-        adminCreated++;
+        if (await linkSampleAccount(c, { id: u.id, email: u.email, displayName: u.display_name, department: u.department })) adminCreated++;
       }
       console.log(`[fullflow] admin_users: linked ${adminCreated} new department rows (activates the live dept aggregator).`);
     }

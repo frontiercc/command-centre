@@ -157,13 +157,13 @@ async function getCoworkEventsForAudit(filters: {
 
     const rows = await rawAll<CoworkEventRow & {
       content_full: string | null; user_display_name: string | null; user_department: string | null;
-      total_cost_usd: number | string | null; total_input_tokens: number | null; total_output_tokens: number | null;
+      total_cost_usd: number | string | null; total_input_tokens: number | string | null; total_output_tokens: number | string | null;
       tool_call_count: number | null; unique_tools: string | null; models_used: string | null;
       duration_secs: number | null; files_uploaded: string | null;
       pii_verdict_reason: string | null;
       prompt_id: string | null;
       git_branch: string | null; cwd: string | null; total_commits: number | string | null; total_errors: number | string | null;
-      code_input_tokens: number | null; code_output_tokens: number | null;
+      code_input_tokens: number | string | null; code_output_tokens: number | string | null;
       code_tool_use_count: number | null; code_models_json: string | null; code_active_secs: number | null;
     }>(client, sql`
        SELECT cm.id, cm.session_id, cm.user_id, cm.message_type, cm.role, cm.content_preview, cm.content_full, cm.flagged, cm.flag_reason, cm.pii_verdict_reason, cm.occurred_at, cm.ingested_at, cm.surface, cm.source, cm.prompt_id, cm.product,
@@ -325,8 +325,10 @@ async function getCoworkEventsForAudit(filters: {
           ? codeCostUsd
           // total_cost_usd is numeric() on pg -> a STRING (Postgres returns bigint and numeric as strings).
           : (r.total_cost_usd !== null && r.total_cost_usd !== undefined ? Number(r.total_cost_usd) : null);
-        const inputTokens = isCode ? r.code_input_tokens : r.total_input_tokens;
-        const outputTokens = isCode ? r.code_output_tokens : r.total_output_tokens;
+        // bigint columns, so text too: the page adds the two, and two texts added are joined.
+        const count = (v: number | string | null | undefined) => (v === null || v === undefined ? null : Number(v));
+        const inputTokens = count(isCode ? r.code_input_tokens : r.total_input_tokens);
+        const outputTokens = count(isCode ? r.code_output_tokens : r.total_output_tokens);
         const toolCallCount = isCode ? r.code_tool_use_count : r.tool_call_count;
         const durationSecs = isCode ? r.code_active_secs : r.duration_secs;
         const modelsUsed = isCode ? (codeModels.length > 0 ? JSON.stringify(codeModels) : null) : r.models_used;

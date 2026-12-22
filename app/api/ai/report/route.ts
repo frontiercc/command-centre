@@ -10,6 +10,7 @@ import { getAdminSession, canAccessCorePlatform, canAccessPulseAdmin } from '@/l
 import { logAccess } from '@/lib/audit/log';
 import { getAllConfig } from '@/lib/config';
 import { availableSections, REPORT_SECTIONS } from '@/lib/reports/section-catalog';
+import { reportSummary } from '@/lib/reports/summary';
 import { effectiveCodeHumanTime } from '@/lib/pulse/human-time';
 
 // Disable Next.js route caching — all API routes read live data from the database
@@ -33,10 +34,11 @@ export async function GET(request: NextRequest) {
   if (id) {
     const report = await getReportById(id, { includeManagerOnly });
     if (!report) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    return NextResponse.json(report);
+    return NextResponse.json({ ...report, content_summary: reportSummary(report.content_md) });
   }
 
-  return NextResponse.json(await getReports(200, { includeManagerOnly }));
+  const reports = await getReports(200, { includeManagerOnly });
+  return NextResponse.json(reports.map((r) => ({ ...r, content_summary: reportSummary(r.content_md) })));
 }
 
 export async function POST(request: NextRequest) {
@@ -86,10 +88,6 @@ export async function POST(request: NextRequest) {
     await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'reports', action: 'WRITE', outcome: 'success', detail: `period=${periodStart}..${periodEnd}${department ? ` dept=${department}` : ''}` });
     const contentMd = await generateGovernanceReport(periodStart, periodEnd, sections, department);
 
-    // The executive summary is the text between its heading and the next heading.
-    const summary = executiveSummary(contentMd);
-    const contentSummary = summary ? summary.slice(0, 500) : contentMd.slice(0, 200);
-
     const report = {
       id: uuidv4(),
       report_type: reportType,
@@ -97,7 +95,7 @@ export async function POST(request: NextRequest) {
       period_end: periodEnd,
       generated_by: generatedBy,
       content_md: contentMd,
-      content_summary: contentSummary,
+      content_summary: reportSummary(contentMd),
       // Recorded so viewers never read it back from the list (R3).
       manager_only: sections.some((id: string) => REPORT_SECTIONS.find(d => d.id === id)?.managerOnly) ? 1 : 0,
     };
@@ -117,17 +115,6 @@ function isIsoDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const d = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
-}
-
-/** Text under "## Executive Summary" up to the next "##" heading, or null. Plain text search, no regular expression. */
-function executiveSummary(md: string): string | null {
-  const start = md.toLowerCase().indexOf('## executive summary');
-  if (start === -1) return null;
-  const lineEnd = md.indexOf('\n', start);
-  if (lineEnd === -1) return null;
-  const rest = md.slice(lineEnd + 1);
-  const end = rest.indexOf('\n##');
-  return (end === -1 ? rest : rest.slice(0, end)).trim() || null;
 }
 
 function getDefaultPeriodStart(): string {
