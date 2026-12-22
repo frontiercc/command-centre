@@ -9,11 +9,10 @@ import { getConfigValue, setConfigValue } from '@/lib/config';
 import { getCodeModelRates } from '@/lib/pulse/code/rates';
 import { runCodePulseAlerts } from '@/lib/alerts/code-pulse-alerts';
 import { weekStart, weekStarts } from '@/lib/pulse/period';
-import { codexSpend } from '@/lib/openai/spend';
+import { windowFigures } from '@/lib/pulse/code/aggregator/window-figures';
 import { rawAll } from '@/lib/db/raw';
 import {
-  codexActionCounts, computeScopeMetrics, EMPTY_OTEL_AGG, isCodexSession, otelMetricsForUsers,
-  skillLeverageForUsers, type SessionRow,
+  codexActionCounts, computeScopeMetrics, EMPTY_OTEL_AGG, isCodexSession, type SessionRow,
 } from '@/lib/pulse/code/aggregator/scope-metrics';
 import { rollupCodeSessionStats } from '@/lib/pulse/code/aggregator/session-rollup';
 import {
@@ -79,6 +78,8 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
     .from(css)
     .where(gte(css.last_at, priorPeriodStart));
 
+  const figures = windowFigures(client, rates);
+
   /**
    * Write org/user/team/function scope rows for a given session window.
    * Shared by the rolling (30-day, prior 30-day, 7-day) and weekly
@@ -91,8 +92,8 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
   async function writeScopes(sessions: SessionRow[], periodStart: number, granularity: CodeMetricGranularity, writer?: ScopeWriter, periodEnd?: number): Promise<void> {
     const write: ScopeWriter = writer ?? (async (scopeType, scopeId, scopeSessions, memberIds) => {
       await writeCodeMetric(client, scopeType, scopeId, periodStart, periodEnd ?? now,
-        computeScopeMetrics(scopeSessions, rates), await skillLeverageForUsers(client, memberIds, periodStart, periodEnd),
-        await otelMetricsForUsers(memberIds, periodStart, periodEnd), granularity);
+        computeScopeMetrics(scopeSessions, rates), await figures.skill(scopeType, memberIds, periodStart, periodEnd),
+        await figures.otel(scopeType, memberIds, periodStart, periodEnd), granularity);
     });
 
     // Organisation scope
@@ -100,9 +101,9 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
     await write('organisation', ORG_SCOPE_ID, sessions, orgUserIds, true);
 
     // User scope
-    for (const userId of orgUserIds) {
-      await write('user', userId, sessions.filter(s => s.user_id === userId), [userId], false);
-    }
+    const byPerson = new Map<string, SessionRow[]>(orgUserIds.map(id => [id, []]));
+    for (const s of sessions) if (s.user_id) byPerson.get(s.user_id)!.push(s);
+    for (const [userId, own] of byPerson) await write('user', userId, own, [userId], false);
 
     // Team scope (users.team_id)
     const teams = await client
@@ -276,13 +277,13 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
       async (scopeType, scopeId, scopeSessions, memberIds, isOrg) => {
         const end = periodEnd ?? now;
         const base = computeScopeMetrics(scopeSessions, rates);
-        const skill = vendor === 'openai' ? null : await skillLeverageForUsers(client, memberIds, periodStart, periodEnd);
+        const skill = vendor === 'openai' ? null : await figures.skill(scopeType, memberIds, periodStart, periodEnd);
         if (vendor === 'claude') {
           await writeCodeMetric(client, scopeType, scopeId, periodStart, end, base, skill,
-            await otelMetricsForUsers(memberIds, periodStart, periodEnd), granularity, vendor);
+            await figures.otel(scopeType, memberIds, periodStart, periodEnd), granularity, vendor);
           return;
         }
-        const codex = await codexSpend({ since: periodStart, until: periodEnd, userIds: isOrg ? undefined : memberIds }, rates);
+        const codex = await figures.codex(scopeType, isOrg ? undefined : memberIds, periodStart, periodEnd);
         const codexUsd = codex.turns === 0 ? 0 : codex.usd;
         if (vendor === 'openai') {
           const m = {
@@ -309,7 +310,7 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
           cacheHitRatio: cacheDen > 0 ? (claudeCr + codex.cachedTokens) / cacheDen : null,
         };
         await writeCodeMetric(client, scopeType, scopeId, periodStart, end, m, skill,
-          await otelMetricsForUsers(memberIds, periodStart, periodEnd), granularity, vendor);
+          await figures.otel(scopeType, memberIds, periodStart, periodEnd), granularity, vendor);
       };
     for (const vendor of ['all', 'claude', 'openai'] as const) {
       const pick = (rows: typeof augmented) => vendor === 'all' ? rows : rows.filter(s => isCodexSession(s) === (vendor === 'openai'));

@@ -80,6 +80,29 @@ export const EMPTY_OTEL_AGG: OtelMetricAgg = {
   prCount: 0, editAccept: 0, editReject: 0,
 };
 
+const OTEL = schema.codeOtelMetrics;
+const OTEL_SUMS = {
+  atu: sql<number | string>`COALESCE(SUM(CASE WHEN ${OTEL.metric_name}='claude_code.active_time.total' AND ${OTEL.type}='user' THEN ${OTEL.value} END),0)`,
+  atc: sql<number | string>`COALESCE(SUM(CASE WHEN ${OTEL.metric_name}='claude_code.active_time.total' AND ${OTEL.type}='cli' THEN ${OTEL.value} END),0)`,
+  la: sql<number | string>`COALESCE(SUM(CASE WHEN ${OTEL.metric_name}='claude_code.lines_of_code.count' AND ${OTEL.type}='added' THEN ${OTEL.value} END),0)`,
+  lr: sql<number | string>`COALESCE(SUM(CASE WHEN ${OTEL.metric_name}='claude_code.lines_of_code.count' AND ${OTEL.type}='removed' THEN ${OTEL.value} END),0)`,
+  prc: sql<number | string>`COALESCE(SUM(CASE WHEN ${OTEL.metric_name}='claude_code.pull_request.count' THEN ${OTEL.value} END),0)`,
+  ea: sql<number | string>`COALESCE(SUM(CASE WHEN ${OTEL.metric_name}='claude_code.code_edit_tool.decision' AND ${OTEL.type}='accept' THEN ${OTEL.value} END),0)`,
+  er: sql<number | string>`COALESCE(SUM(CASE WHEN ${OTEL.metric_name}='claude_code.code_edit_tool.decision' AND ${OTEL.type}='reject' THEN ${OTEL.value} END),0)`,
+};
+
+function otelAgg(row: Record<keyof typeof OTEL_SUMS, number | string> | undefined): OtelMetricAgg {
+  return {
+    activeTimeUserS: Math.round(Number(row?.atu ?? 0)),
+    activeTimeCliS: Math.round(Number(row?.atc ?? 0)),
+    linesAdded: Math.round(Number(row?.la ?? 0)),
+    linesRemoved: Math.round(Number(row?.lr ?? 0)),
+    prCount: Math.round(Number(row?.prc ?? 0)),
+    editAccept: Math.round(Number(row?.ea ?? 0)),
+    editReject: Math.round(Number(row?.er ?? 0)),
+  };
+}
+
 /**
  * Sum the Phase 1 OTel productivity metrics for a set of users over the window.
  *
@@ -98,27 +121,38 @@ export async function otelMetricsForUsers(userIds: string[], windowStart: number
   const client = await getTypedClient();
   const t = schema.codeOtelMetrics;
   const rows = await client
-    .select({
-      atu: sql<number | string>`COALESCE(SUM(CASE WHEN ${t.metric_name}='claude_code.active_time.total' AND ${t.type}='user' THEN ${t.value} END),0)`,
-      atc: sql<number | string>`COALESCE(SUM(CASE WHEN ${t.metric_name}='claude_code.active_time.total' AND ${t.type}='cli' THEN ${t.value} END),0)`,
-      la: sql<number | string>`COALESCE(SUM(CASE WHEN ${t.metric_name}='claude_code.lines_of_code.count' AND ${t.type}='added' THEN ${t.value} END),0)`,
-      lr: sql<number | string>`COALESCE(SUM(CASE WHEN ${t.metric_name}='claude_code.lines_of_code.count' AND ${t.type}='removed' THEN ${t.value} END),0)`,
-      prc: sql<number | string>`COALESCE(SUM(CASE WHEN ${t.metric_name}='claude_code.pull_request.count' THEN ${t.value} END),0)`,
-      ea: sql<number | string>`COALESCE(SUM(CASE WHEN ${t.metric_name}='claude_code.code_edit_tool.decision' AND ${t.type}='accept' THEN ${t.value} END),0)`,
-      er: sql<number | string>`COALESCE(SUM(CASE WHEN ${t.metric_name}='claude_code.code_edit_tool.decision' AND ${t.type}='reject' THEN ${t.value} END),0)`,
-    })
+    .select(OTEL_SUMS)
     .from(t)
     .where(and(inArray(t.user_id, userIds), gte(t.occurred_at, windowStart), windowEnd !== undefined ? lt(t.occurred_at, windowEnd) : undefined));
-  const row = rows[0];
-  return {
-    activeTimeUserS: Math.round(Number(row?.atu ?? 0)),
-    activeTimeCliS: Math.round(Number(row?.atc ?? 0)),
-    linesAdded: Math.round(Number(row?.la ?? 0)),
-    linesRemoved: Math.round(Number(row?.lr ?? 0)),
-    prCount: Math.round(Number(row?.prc ?? 0)),
-    editAccept: Math.round(Number(row?.ea ?? 0)),
-    editReject: Math.round(Number(row?.er ?? 0)),
-  };
+  return otelAgg(rows[0]);
+}
+
+/** otelMetricsForUsers for each person on their own, in one query. Someone with none is not in it. */
+export async function otelMetricsByPerson(windowStart: number, windowEnd?: number): Promise<Map<string, OtelMetricAgg>> {
+  const client = await getTypedClient();
+  const rows = await client
+    .select({ user_id: OTEL.user_id, ...OTEL_SUMS })
+    .from(OTEL)
+    .where(and(gte(OTEL.occurred_at, windowStart), windowEnd !== undefined ? lt(OTEL.occurred_at, windowEnd) : undefined))
+    .groupBy(OTEL.user_id);
+  return new Map(rows.filter(r => r.user_id !== null).map(r => [r.user_id as string, otelAgg(r)]));
+}
+
+/** skillLeverageForUsers for each person on their own, in one query. Someone with no uses is not in it. */
+export async function skillLeverageByPerson(client: TypedClient, windowStart: number, windowEnd?: number): Promise<Map<string, number>> {
+  const csi = schema.coworkSkillInvocations;
+  const css = schema.codeSessionStats;
+  const rows = await client
+    .select({
+      user_id: csi.user_id,
+      chained: sql<number | string>`SUM(CASE WHEN ${csi.invocation_type} = 'agent_chained' THEN 1 ELSE 0 END)`,
+      total: sql<number | string>`COUNT(*)`,
+    })
+    .from(csi)
+    .innerJoin(css, eq(css.session_id, csi.session_id))
+    .where(and(gte(csi.occurred_at, windowStart), windowEnd !== undefined ? lt(csi.occurred_at, windowEnd) : undefined))
+    .groupBy(csi.user_id);
+  return new Map(rows.map(r => [r.user_id, Number(r.chained) / Number(r.total)]));
 }
 
 export async function skillLeverageForUsers(client: TypedClient, userIds: string[], windowStart: number, windowEnd?: number): Promise<number | null> {
