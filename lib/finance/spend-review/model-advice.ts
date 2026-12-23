@@ -7,7 +7,7 @@ import { rankModelsByPrice, estimateCeilingUsd, modelPrice } from '@/lib/finance
 import { normalizeModelId, OPENAI_SPECIALIST_MODELS, openaiModelOffered, type OpenAiProduct } from '@/lib/pulse/code/rates';
 import { MIN_PEER_USERS, MIN_PEER_SESSIONS } from '@/lib/finance/spend-review/limits';
 import type { ReviewSurface, ModelFigures, ModelFitRow, ModelAdvice, ContextAdvice } from '@/lib/finance/spend-review/types';
-import { median, type ModelTally, type TallyLike } from '@/lib/finance/spend-review/tally';
+import { median, bySpend, type ModelTally, type TallyLike } from '@/lib/finance/spend-review/tally';
 
 /** Below this many sessions with a measured outcome, a rate is not shown or compared. */
 export const MIN_OUTCOME_SESSIONS = 5;
@@ -100,8 +100,10 @@ export function deriveModelFit(
 ): { rows: ModelFitRow[]; advice: ModelAdvice | null; trial: ModelAdvice | null } {
   const qualifies = (t: TallyLike | undefined) => !!t && t.people.size >= MIN_PEER_USERS && t.sessions >= MIN_PEER_SESSIONS;
   const models = new Set<string>([...you.keys(), ...[...colleagues.entries()].filter(([, t]) => qualifies(t)).map(([m]) => m)]);
-  const ordered = rankModelsByPrice([...models], rates);
-  for (const m of models) if (!ordered.includes(m)) ordered.push(m); // unpriced last
+  // By name first, so models at the same price are always in the same order.
+  const named = [...models].sort();
+  const ordered = rankModelsByPrice(named, rates);
+  for (const m of named) if (!ordered.includes(m)) ordered.push(m); // unpriced last
   const rows: ModelFitRow[] = ordered.map(model => ({
     model,
     spendUsd: 0,
@@ -110,7 +112,9 @@ export function deriveModelFit(
     colleagues: qualifies(colleagues.get(model)) ? figures(colleagues.get(model)!) : null,
   }));
 
-  const current = [...you.entries()].sort((a, b) => b[1].sessions - a[1].sessions)[0]?.[0];
+  // As many sessions on two models: the one that cost more, then by name, so the advice is steady.
+  const spent = (t: ModelTally) => t.spends.reduce((a, v) => a + v, 0);
+  const current = [...you.entries()].sort((a, b) => b[1].sessions - a[1].sessions || bySpend(spent(a[1]), spent(b[1])) || (a[0] < b[0] ? -1 : 1))[0]?.[0];
   // No advice from an unpriced current model: its cost cannot be compared.
   if (!current || rankModelsByPrice([current], rates).length === 0) return { rows, advice: null, trial: null };
   const baseRow = rows.find(r => r.model === current)!;
@@ -137,6 +141,9 @@ export function deriveModelFit(
   const savingTo = (m: string) => usage ? estimateCeilingUsd(usage, current, m, rates) : null;
   const sessionsOn = (m: string) => colleagues.get(m)?.sessions ?? 0;
 
+  /** Equally good suggestions: the one more colleague sessions stand behind, then by name. */
+  const settle = (a: string, b: string) => sessionsOn(b) - sessionsOn(a) || (a < b ? -1 : 1);
+
   const savingShare = (v: number | null) => (v !== null && workSpendUsd && workSpendUsd > 0 ? v / workSpendUsd : null);
 
   // Save: clearly cheaper per token (list price, so session size does not
@@ -145,7 +152,7 @@ export function deriveModelFit(
   const cheaper = candidates
     .filter(r => price(r.model)! <= currentPrice * SAVE_MAX_COST_RATIO)
     .map(r => ({ r, saving: savingTo(r.model) }))
-    .sort((x, y) => (y.saving ?? 0) - (x.saving ?? 0));
+    .sort((x, y) => bySpend(x.saving ?? 0, y.saving ?? 0) || settle(x.r.model, y.r.model));
   // The cheapest evidenced cheaper model whose results hold up, worth suggesting or not:
   // an untested trial must be a genuinely bigger step than this.
   let provenCheapestPrice: number | null = null;
@@ -176,7 +183,7 @@ export function deriveModelFit(
     const better = candidates
       .filter(r => price(r.model)! >= currentPrice * STEP_UP_MIN_PRICE_RATIO)
       .filter(r => (outcomeRate(r.colleagues!, metric) ?? -1) >= baseRate + STEP_UP_MIN_OUTCOME_GAIN)
-      .sort((a, b) => outcomeRate(b.colleagues!, metric)! - outcomeRate(a.colleagues!, metric)!);
+      .sort((a, b) => outcomeRate(b.colleagues!, metric)! - outcomeRate(a.colleagues!, metric)! || settle(a.model, b.model));
     if (better.length) {
       const r = better[0];
       step = {
@@ -250,7 +257,7 @@ export function contextAdvice(person: Map<string, TokenUsage>, peers: Map<string
  */
 export function withPersonSpend(rows: ModelFitRow[], spendByModel: Map<string, number>, workSpend: number, unpricedModels: Set<string> = new Set()): ModelFitRow[] {
   const out = rows.map(r => ({ ...r }));
-  for (const m of [...spendByModel.keys(), ...unpricedModels]) {
+  for (const m of [...[...spendByModel.keys()].sort(), ...[...unpricedModels].sort()]) {
     if (!out.some(r => r.model === m)) out.push({ model: m, spendUsd: 0, spendShare: 0, you: null, colleagues: null });
   }
   for (const r of out) {
@@ -259,5 +266,6 @@ export function withPersonSpend(rows: ModelFitRow[], spendByModel: Map<string, n
     r.spendUsd = v === undefined && unpricedModels.has(r.model) ? null : v ?? 0;
     r.spendShare = workSpend > 0 && r.spendUsd !== null ? r.spendUsd / workSpend : 0;
   }
-  return out.sort((a, b) => (b.spendUsd ?? -1) - (a.spendUsd ?? -1));
+  // Equal spend (models only colleagues used have none) keeps the order given: dearest first.
+  return out.sort((a, b) => bySpend(a.spendUsd ?? -1, b.spendUsd ?? -1));
 }

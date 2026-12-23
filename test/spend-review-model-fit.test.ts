@@ -14,6 +14,12 @@ import {
   SAVE_MAX_OUTCOME_DROP, STEP_UP_MIN_OUTCOME_GAIN, MIN_SAVE_USD, MIN_ADVICE_SESSIONS, savingWorthIt,
   contextAdvice, REREAD_SHARE_MIN, REREAD_ABOVE_PEERS, efficiencyRatio, keepsDepth,
 } from '@/lib/finance/spend-review';
+import { mainModel, bySpend, spendsWithout } from '@/lib/finance/spend-review/tally';
+import { withPersonSpend } from '@/lib/finance/spend-review/model-advice';
+import { summariseScheduledTask } from '@/lib/finance/spend-review/scheduled-tasks';
+import { toolKey } from '@/lib/finance/spend-review/peers';
+import { routesFor } from '@/lib/finance/spend-review/routes';
+import { MAX_TOOL_ROUTES } from '@/lib/finance/spend-review/limits';
 import { isBuiltInTool } from '@/lib/finance/spend-review-builtins';
 import { DEFAULT_RATES } from '@/lib/pulse/code/rates';
 
@@ -40,7 +46,72 @@ function rates(...models: string[]) {
   return Object.fromEntries(models.map(m => [m, DEFAULT_RATES[m] ?? { in: 0, out: 0, cacheWrite: 0, cacheRead: 0 }]));
 }
 
+describe('ties', () => {
+  it('names the same main model whichever was read first', () => {
+    expect(mainModel(new Map([[SONNET, 2], [OPUS, 2]]))).toBe(OPUS);
+    expect(mainModel(new Map([[OPUS, 2], [SONNET, 2]]))).toBe(OPUS);
+  });
+
+  it('treats sums that differ only by rounding as a tie', () => {
+    expect(bySpend(0.1 + 0.2 + 0.3, 0.3 + 0.2 + 0.1)).toBe(0);
+    expect(bySpend(2, 1)).toBeLessThan(0);
+    expect(bySpend(1, 1.01)).toBeGreaterThan(0);
+  });
+
+  it('suggests the same model out of two at one price, whichever was read first', () => {
+    const OLDER = 'claude-sonnet-4-5';
+    const OLDER_OPUS = 'claude-opus-4-5';
+    const fit = (mine: string, order: string[], sessions: Record<string, number>, deep: boolean) => deriveModelFit('cowork',
+      new Map([[mine, tally(6, 1, () => ({ spend: 5, produced: null, tier: 2 }))]]),
+      new Map(order.map(m => [m, tally(sessions[m] ?? N, 4, () => ({ spend: 1, produced: null, tier: deep ? 3 : 2 }))])),
+      USAGE(mine), rates(mine, ...order)).advice;
+    for (const order of [[SONNET, OLDER], [OLDER, SONNET]]) {
+      expect(fit(OPUS, order, {}, false)).toMatchObject({ direction: 'save', toModel: OLDER });
+      // More colleague sessions behind it wins.
+      expect(fit(OPUS, order, { [SONNET]: N * 2 }, false)).toMatchObject({ direction: 'save', toModel: SONNET });
+    }
+    for (const order of [[OPUS, OLDER_OPUS], [OLDER_OPUS, OPUS]]) {
+      expect(fit(SONNET, order, {}, true)).toMatchObject({ direction: 'step_up', toModel: OLDER_OPUS });
+    }
+  });
+
+  it('lists models only colleagues used dearest first, then by name, after the ones the person spent on', () => {
+    const colleagues = (order: string[]) => new Map(order.map(m => [m, tally(N, 4, () => ({ spend: 1, produced: null, tier: 2 }))]));
+    const you = new Map([[HAIKU, tally(6, 1, () => ({ spend: 5, produced: null, tier: 2 }))]]);
+    const all = [FABLE, 'claude-sonnet-4-5', SONNET, OPUS];
+    for (const order of [all, [...all].reverse()]) {
+      const { rows } = deriveModelFit('cowork', you, colleagues(order), USAGE(HAIKU), rates(HAIKU, ...all));
+      expect(withPersonSpend(rows, new Map([[HAIKU, 30]]), 30).map(r => r.model)).toEqual([HAIKU, FABLE, OPUS, 'claude-sonnet-4-5', SONNET]);
+    }
+  });
+
+  it('names the same costly model for a scheduled task that spent equally on two', () => {
+    const run = (order: string[]) => summariseScheduledTask('digest', 'cowork', [1, 2].map(startedAt => ({ startedAt, spendByModel: new Map(order.map(m => [m, 3])) })), DEFAULT_RATES);
+    expect(run([OPUS, 'claude-opus-4-5'])).toEqual(run(['claude-opus-4-5', OPUS]));
+  });
+
+  it('offers the same skills and connectors whichever was read first', () => {
+    const keys = [['skill', 'delta'], ['connector', 'delta'], ['skill', 'alpha'], ['skill', 'beta'], ['skill', 'gamma']].map(([t, n]) => toolKey(t as 'skill' | 'connector', n));
+    const offered = (order: string[]) => routesFor(
+      { share: 1, spendUsd: 10, surface: 'cowork', byModel: new Map(), usageByModel: new Map(), products: new Map() },
+      { users: { size: 4 }, sessionCount: 10, sessionSpends: spendsWithout([], []), spendByModel: new Map(), byModel: new Map(), usageByModel: new Map(),
+        toolUsers: new Map(order.map(k => [k, { size: 4 }])), toolSessions: new Map(order.map(k => [k, 5])) },
+      { skills: new Set(), connectors: new Set() }, new Map(), null, {},
+    ).routes.map(r => r.kind === 'tool' && `${r.toolType} ${r.name}`);
+    expect(offered(keys)).toHaveLength(MAX_TOOL_ROUTES);
+    expect(offered([...keys].reverse())).toEqual(offered(keys));
+  });
+});
+
 describe('deriveModelFit', () => {
+  it('gives the same advice whichever model was read first, when sessions tie: the one that cost more', () => {
+    const opus = [OPUS, tally(3, 1, () => ({ spend: 5, produced: null, tier: 2 }))] as const;
+    const sonnet = [SONNET, tally(3, 1, () => ({ spend: 2, produced: null, tier: 2 }))] as const;
+    for (const you of [new Map([opus, sonnet]), new Map([sonnet, opus])]) {
+      expect(deriveModelFit('cowork', you, new Map(), USAGE(OPUS), rates(OPUS, SONNET, HAIKU)).trial).toMatchObject({ fromModel: OPUS, toModel: HAIKU });
+    }
+  });
+
   it('saves with a model that is clearly cheaper per token and does as well', () => {
     const you = new Map([[OPUS, tally(6, 1, () => ({ spend: 5, produced: true, tier: 2 }))]]);
     const colleagues = new Map([

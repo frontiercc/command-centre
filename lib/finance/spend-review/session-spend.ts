@@ -4,15 +4,15 @@
 // What each session cost, read separately for Claude Code, Claude Cowork, ChatGPT and Codex.
 import { codeUsageIn, readCodeUsage } from '@/lib/pulse/code/usage-daily';
 import { coworkUsageIn, readCoworkUsage } from '@/lib/pulse/cowork/usage-daily';
-import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import { openaiShown } from '@/lib/sources/openai-visibility';
 import { schema } from '@/lib/db/schema';
 import { priceTokens, type ModelRates, type TokenUsage } from '@/lib/pulse/code/rates';
 import { normalizeModelId, type OpenAiProduct } from '@/lib/pulse/code/rates';
 import { SpendSplitAcc, type SpendSplit } from '@/lib/finance/where-money-went';
-import { chatgptSessionShares, codexSessionTurns, type OpenAiFilter } from '@/lib/finance/spend-review-openai';
+import { chatgptSessionShares, codexSessionTurns } from '@/lib/finance/spend-review-openai';
 import type { ReviewSurface } from '@/lib/finance/spend-review/types';
-import { type Client, inChunks, anyOf } from '@/lib/finance/spend-review/batches';
+import { type Client, chunks, inChunks, anyOf } from '@/lib/finance/spend-review/batches';
 import { addUsage, addNum, mainModel } from '@/lib/finance/spend-review/tally';
 
 /** One kind of work's split, merged from its sessions. */
@@ -82,7 +82,7 @@ export function productsOf(accs: SessionAcc[]): Map<string, OpenAiProduct[]> {
   return new Map([...sets].map(([m, s]) => [m, [...s]]));
 }
 
-type SessionFilter = { all: true } | { userId: string } | { sessionIds: string[] };
+type SessionFilter = { userId: string } | { sessionIds: string[] };
 
 function newAcc(surface: ReviewSurface, sessionId: string, userId: string): SessionAcc {
   return { surface, sessionId, userId, spend: 0, priced: false, hasUnpriced: false, unpricedModels: new Set(), spendByModel: new Map(), usageByModel: new Map(), split: new SpendSplitAcc(), subagents: new Set() };
@@ -108,9 +108,7 @@ export async function codeSpendBySession(
            SUM(calls) AS calls
       FROM (${codeUsageIn(start, end, { rawWhere, summaryWhere })}) u
      GROUP BY session_id, NULLIF(user_id, ''), NULLIF(model, '')${withSplit ? sql`, NULLIF(agent_name, ''), NULLIF(skill_name, ''), (query_source <> '')` : sql``}`);
-  const rows = 'all' in filter
-    ? await read()
-    : 'userId' in filter
+  const rows = 'userId' in filter
     ? await read(sql`m.user_id = ${filter.userId}`, sql`user_id = ${filter.userId}`)
     : await inChunks(filter.sessionIds, part => read(anyOf(sql`m.session_id`, part), anyOf(sql`session_id`, part)));
 
@@ -157,9 +155,7 @@ export async function coworkSpendBySession(
       FROM (${coworkUsageIn(start, end, { rawWhere, summaryWhere })}) u
      WHERE product = ''
      GROUP BY session_id, NULLIF(user_id, ''), NULLIF(model, ''), NULLIF(agent_name, ''), NULLIF(skill_name, ''), (query_source <> '')`);
-  const rows = 'all' in filter
-    ? await read()
-    : 'userId' in filter
+  const rows = 'userId' in filter
     ? await read(sql`m.user_id = ${filter.userId}`, sql`user_id = ${filter.userId}`)
     : await inChunks(filter.sessionIds, part => read(anyOf(sql`m.session_id`, part), anyOf(sql`session_id`, part)));
 
@@ -195,7 +191,7 @@ export async function coworkSpendBySession(
  * estimate. Cost with no reply to share it across is returned per person.
  */
 export async function chatgptSpendBySession(
-  client: Client, rates: ModelRates, start: number, end: number, filter: OpenAiFilter, unpriced?: Set<string>,
+  client: Client, rates: ModelRates, start: number, end: number, filter: SessionFilter | { userIds: string[] }, unpriced?: Set<string>,
 ): Promise<{ accs: Map<string, SessionAcc>; unmatchedByUser: Map<string, number> }> {
   // Hidden on the OpenAI panel: Spend Review reads as Claude-only.
   if (!(await openaiShown())) return { accs: new Map(), unmatchedByUser: new Map() };
@@ -221,7 +217,7 @@ export async function chatgptSpendBySession(
 
 /** Codex spend per session: each turn's tokens priced from the rates table. */
 export async function codexSpendBySession(
-  client: Client, rates: ModelRates, start: number, end: number, filter: OpenAiFilter, unpriced?: Set<string>,
+  client: Client, rates: ModelRates, start: number, end: number, filter: SessionFilter, unpriced?: Set<string>,
 ): Promise<Map<string, SessionAcc>> {
   if (!(await openaiShown())) return new Map();
   const { bySession, unpricedModels } = await codexSessionTurns(client, rates, start, end, filter);
@@ -240,6 +236,41 @@ export async function codexSpendBySession(
   }
   if (unpriced) for (const m of unpricedModels) unpriced.add(m);
   return accs;
+}
+
+/** Everyone's sessions with spend or tokens in the window: Claude Code, Codex or Cowork. */
+export async function sessionsWithSpend(client: Client, surface: 'code' | 'codex' | 'cowork', start: number, end: number): Promise<string[]> {
+  if (surface === 'codex') {
+    if (!(await openaiShown())) return [];
+    const ct = schema.codexTurns;
+    return (await client.selectDistinct({ id: ct.session_id }).from(ct).where(and(gte(ct.started_at, start), lt(ct.started_at, end)))).map(r => r.id);
+  }
+  const rows = surface === 'code'
+    ? await readCodeUsage<{ id: string }>(sql`SELECT DISTINCT session_id AS id FROM (${codeUsageIn(start, end)}) u`)
+    : await readCoworkUsage<{ id: string }>(sql`SELECT DISTINCT session_id AS id FROM (${coworkUsageIn(start, end)}) u WHERE product = ''`);
+  return rows.map(r => r.id);
+}
+
+/** People per batch of ChatGPT spend. */
+const CHATGPT_PEOPLE = 1_000;
+
+/**
+ * Everyone's ChatGPT spend, a group of people at a time: an hour's cost is shared across all of
+ * that person's replies in the hour, so a person is never split between groups. Nor is a
+ * conversation: people who replied in the same one are read together, in the first group.
+ */
+export async function* chatgptSpendInGroups(client: Client, rates: ModelRates, start: number, end: number): AsyncGenerator<SessionAcc[]> {
+  if (!(await openaiShown())) return;
+  const rp = schema.openaiReplies;
+  const inWindow = and(gte(rp.occurred_at, start), lt(rp.occurred_at, end));
+  const people = (await client.selectDistinct({ id: rp.user_id }).from(rp).where(inWindow)).map(r => r.id);
+  const shared = client.select({ id: rp.session_id }).from(rp).where(inWindow).groupBy(rp.session_id).having(sql`COUNT(DISTINCT ${rp.user_id}) > 1`);
+  const together = new Set((await client.selectDistinct({ id: rp.user_id }).from(rp).where(and(inWindow, inArray(rp.session_id, shared)))).map(r => r.id));
+  const groups = chunks(people.filter(id => !together.has(id)), CHATGPT_PEOPLE);
+  if (together.size) groups.unshift([...together]);
+  for (const userIds of groups) {
+    yield [...(await chatgptSpendBySession(client, rates, start, end, { userIds })).accs.values()];
+  }
 }
 
 /** True once OpenAI's Compliance API has sent a ChatGPT cost record or a Codex turn. */

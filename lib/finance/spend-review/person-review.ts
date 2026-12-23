@@ -19,7 +19,7 @@ import type { ReviewSurface, ReviewSession, WorkRow, SpendReview } from '@/lib/f
 import { inChunks, anyOf } from '@/lib/finance/spend-review/batches';
 import { resolvePerson } from '@/lib/finance/spend-review/people';
 import { codeLike, loadCodeDefs, workLabel, workDefinition } from '@/lib/finance/spend-review/work-labels';
-import { median, addUsage, addNum, type ModelTally, newTally, tallySession, mainModel } from '@/lib/finance/spend-review/tally';
+import { median, bySpend, addUsage, addNum, type ModelTally, newTally, tallySession, mainModel } from '@/lib/finance/spend-review/tally';
 import { deriveModelFit, contextAdvice, withPersonSpend } from '@/lib/finance/spend-review/model-advice';
 import {
   mergeSplits, type SessionAcc, productsOf, codeSpendBySession, coworkSpendBySession, chatgptSpendBySession,
@@ -189,7 +189,7 @@ export async function buildSpendReview(
       for (const [m, v] of a.spendByModel) addNum(personSpendByModel, m, v);
       for (const [m, u] of a.usageByModel) addUsage(personUsageByModel, m, u);
     }
-    const top = [...personSpendByModel.entries()].sort((a, b) => b[1] - a[1])[0];
+    const top = [...personSpendByModel.entries()].sort((a, b) => bySpend(a[1], b[1]) || (a[0] < b[0] ? -1 : 1))[0];
     const personByModel = new Map<string, ModelTally>();
     g.sessions.forEach((sess, i) => {
       const acc = g.accs[i];
@@ -228,9 +228,9 @@ export async function buildSpendReview(
     });
   }
   // Spend first; unclassified always last.
-  work.sort((a, b) => (a.workKey === null ? 1 : 0) - (b.workKey === null ? 1 : 0) || b.spendUsd - a.spendUsd);
+  work.sort((a, b) => (a.workKey === null ? 1 : 0) - (b.workKey === null ? 1 : 0) || bySpend(a.spendUsd, b.spendUsd) || (a.key < b.key ? -1 : 1));
 
-  sessions.sort((a, b) => (b.spendUsd ?? -1) - (a.spendUsd ?? -1) || (b.startedAt ?? 0) - (a.startedAt ?? 0));
+  sessions.sort((a, b) => bySpend(a.spendUsd ?? -1, b.spendUsd ?? -1) || (b.startedAt ?? 0) - (a.startedAt ?? 0) || (a.sessionId < b.sessionId ? -1 : 1));
 
   // 4. Cost drivers across the whole month, priced models only (as FinOps).
   const allSpend = new Map<string, number>();
@@ -239,13 +239,13 @@ export async function buildSpendReview(
     for (const [m, v] of a.spendByModel) addNum(allSpend, m, v);
     for (const [m, u] of a.usageByModel) addUsage(allUsage, m, u);
   }
-  const modelOrder = rankModelsByPrice([...allSpend.keys()], rates);
+  const modelOrder = rankModelsByPrice([...allSpend.keys()].sort(), rates);
   const spendByModelList: ModelSpend[] = modelOrder
     .map((model, i) => {
       const u = allUsage.get(model);
       return { model, tier: i + 1, spendUsd: allSpend.get(model) ?? 0, tokens: u ? tokenTotal(u) : 0, cachedTokens: u ? cachedTotal(u) : 0 };
     })
-    .sort((a, b) => b.spendUsd - a.spendUsd);
+    .sort((a, b) => bySpend(a.spendUsd, b.spendUsd));
   const totalUsage: TokenUsage = { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 };
   for (const m of modelOrder) {
     const u = allUsage.get(m);

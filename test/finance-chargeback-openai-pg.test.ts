@@ -128,6 +128,14 @@ describe('buildChargeback with OpenAI', () => {
     expect(s!.unpricedModels).toEqual(['gpt-6']);
   });
 
+  it('counts a ChatGPT record that names no model, at the figure OpenAI gives', async () => {
+    await sql.run(
+      `INSERT INTO openai_costs (id, user_id, hour_start, product, model, input_tokens, cached_input_tokens, output_tokens, cost_usd, billed_in)
+       VALUES ('oc-n1', 'u-openai', ?, 'chatgpt', NULL, 0, 0, 0, 1.5, 'usd')`, [Math.floor(Date.UTC(2025, 11, 10) / 1000)]);
+    const r = await buildChargeback('2025-12', NOW);
+    expect(r.surfaces.chatgpt!.usd).toBeCloseTo(1.5, 5);
+  });
+
   it('a month with no OpenAI usage still shows the OpenAI parts, at zero', async () => {
     const r = await buildChargeback('2026-02', NOW);
     expect(r.vendors).toEqual({ claudeUsd: 0, openaiUsd: 0 });

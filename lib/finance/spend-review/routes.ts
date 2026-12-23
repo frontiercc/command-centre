@@ -12,9 +12,9 @@ import { MIN_PEER_USERS, MAX_TOOL_ROUTES, MIN_TOOL_SESSION_SHARE, MIN_WORK_SHARE
 import type { ReviewSurface, ReviewRoute, ModelFitRow } from '@/lib/finance/spend-review/types';
 import type { SpendReviewTopRoute } from '@/lib/finance/spend-review/index-types';
 import { type Client, inChunks, anyOf } from '@/lib/finance/spend-review/batches';
-import type { ModelTally } from '@/lib/finance/spend-review/tally';
+import { bySpend, type ModelTally } from '@/lib/finance/spend-review/tally';
 import { deriveModelFit } from '@/lib/finance/spend-review/model-advice';
-import { splitToolKey, type PeerKind } from '@/lib/finance/spend-review/peers';
+import { splitToolKey, toolKey, type PeerKind } from '@/lib/finance/spend-review/peers';
 
 export function suggestionKey(r: ReviewRoute): string {
   if (r.kind === 'tool') return `tool:${r.toolType}:${r.name}`;
@@ -57,7 +57,7 @@ export function routesFor(
     if (lib?.department && lib.department !== department) continue;
     toolRoutes.push({ kind: 'tool', toolType, name, peerUsers: users.size, peerSessionShare, libraryEntryId: lib?.id ?? null });
   }
-  toolRoutes.sort((a, b) => b.peerUsers - a.peerUsers || b.peerSessionShare - a.peerSessionShare);
+  toolRoutes.sort((a, b) => b.peerUsers - a.peerUsers || b.peerSessionShare - a.peerSessionShare || (toolKey(a.toolType, a.name) < toolKey(b.toolType, b.name) ? -1 : 1));
   const routes: ReviewRoute[] = toolRoutes.slice(0, MAX_TOOL_ROUTES);
   if (fit.advice) routes.push(fit.advice);
   if (fit.trial) routes.push(fit.trial);
@@ -90,7 +90,7 @@ export async function libraryEntries(client: Client, names: string[]): Promise<M
   return out;
 }
 
-/** The route to lead with: largest estimated saving, then the bigger share of spend, then the first found. */
+/** The route to lead with: largest estimated saving, then the bigger share of spend, then the first given. */
 export function pickTopRoute(candidates: SpendReviewTopRoute[]): SpendReviewTopRoute | null {
   let best: SpendReviewTopRoute | null = null;
   for (const c of candidates) {
@@ -99,7 +99,7 @@ export function pickTopRoute(candidates: SpendReviewTopRoute[]): SpendReviewTopR
     if (rc !== rb) { if (rc < rb) best = c; continue; }
     const a = c.estSavingUsd ?? -1;
     const b = best.estSavingUsd ?? -1;
-    if (a > b || (a === b && c.workShare > best.workShare)) best = c;
+    if ((bySpend(a, b) || bySpend(c.workShare, best.workShare)) < 0) best = c;
   }
   return best;
 }

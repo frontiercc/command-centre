@@ -10,6 +10,7 @@ import { normalizeModelId } from '@/lib/pulse/code/rates';
 import type { ReviewSurface, ScheduledTask } from '@/lib/finance/spend-review/types';
 import { type Client, inChunks, anyOf } from '@/lib/finance/spend-review/batches';
 import { SAVE_MAX_COST_RATIO, MIN_SAVE_FLOOR_USD } from '@/lib/finance/spend-review/model-advice';
+import { bySpend } from '@/lib/finance/spend-review/tally';
 import type { SessionAcc } from '@/lib/finance/spend-review/session-spend';
 
 /** Session id → scheduled-task name, for sessions whose prompt opens `<scheduled-task name="...">`. */
@@ -41,7 +42,7 @@ export function scheduledTasksFrom(
   }
   return [...groups.entries()]
     .map(([key, g]) => summariseScheduledTask(key.slice(key.indexOf(':') + 1), g.surface, g.sessions, rates))
-    .sort((a, b) => b.spendUsd - a.spendUsd);
+    .sort((a, b) => bySpend(a.spendUsd, b.spendUsd) || (a.name < b.name ? -1 : 1));
 }
 
 /** One key per distinct suggestion, whichever kind of work it appears under. */
@@ -84,7 +85,7 @@ export function summariseScheduledTask(
     if (s.startedAt) days.add(new Date(s.startedAt * 1000).toISOString().slice(0, 10));
   }
   const spendUsd = [...byModel.values()].reduce((a, v) => a + v, 0);
-  const ranked = [...byModel.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const ranked = [...byModel.entries()].filter(([, v]) => v > 0).sort((a, b) => bySpend(a[1], b[1]) || (a[0] < b[0] ? -1 : 1));
   const costly = ranked.filter(([m]) => cheaperFamiliesFor(m, rates).length > 0);
   const costlyUsd = costly.reduce((a, [, v]) => a + v, 0);
   const costlyShare = spendUsd > 0 ? costlyUsd / spendUsd : 0;

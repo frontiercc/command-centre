@@ -111,11 +111,12 @@ export function shareHourlyCosts(costs: HourlyCost[], replies: Reply[], rates: M
 export type OpenAiFilter = { all: true } | { userId: string } | { sessionIds: string[] };
 
 /** ChatGPT cost per conversation over [start, end). A session filter is resolved to its people. */
-export async function chatgptSessionShares(client: Client, rates: ModelRates, start: number, end: number, filter: OpenAiFilter): Promise<SharedCosts> {
+export async function chatgptSessionShares(client: Client, rates: ModelRates, start: number, end: number, filter: OpenAiFilter | { userIds: string[] }): Promise<SharedCosts> {
   const oc = schema.openaiCosts;
   const or = schema.openaiReplies;
   let userIds: string[] | null = null;
   if ('userId' in filter) userIds = [filter.userId];
+  if ('userIds' in filter) userIds = filter.userIds;
   if ('sessionIds' in filter) {
     if (filter.sessionIds.length === 0) return { bySession: new Map(), byReply: new Map(), unmatchedByUser: new Map(), unpricedModels: new Set() };
     const rows = await inChunks(filter.sessionIds, part => client.selectDistinct({ user_id: or.user_id }).from(or).where(anyOf(or.session_id, part)));
