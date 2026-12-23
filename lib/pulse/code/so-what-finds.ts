@@ -82,13 +82,16 @@ export interface Finds {
   keyPeople: KeyPeople[];
 }
 
+/** A person's sessions of one kind of work and tier, counted by the database. */
 interface SessionRow {
   user_id: string;
   department: string | null;
   work_type: string;
   tier: number | string;
+  sessions: number | string;
+  /** Sessions with measured time, and that time added up. */
+  timed: number | string;
   active_secs: number | string | null;
-  last_at: number | string;
 }
 
 const n = (v: unknown) => Number(v ?? 0);
@@ -114,39 +117,41 @@ const EVERYONE = 'Everyone';
 
 /** Jobs where the people who hand them over whole finish far quicker, worth making the standard way. */
 export function standardJobs(rows: SessionRow[], deepPeople: Set<string>, labels: Map<string, string | undefined>, kept: Kept = keepNone): StandardJob[] {
-  const by = new Map<string, { deep: number[]; shallow: number[]; deepWho: Set<string>; shallowWho: Set<string> }>();
+  const side = () => ({ sessions: 0, minutes: 0, who: new Set<string>() });
+  const by = new Map<string, { deep: ReturnType<typeof side>; shallow: ReturnType<typeof side> }>();
   for (const r of rows) {
-    const mins = n(r.active_secs) / 60;
-    if (mins <= 0) continue;
-    const e = by.get(r.work_type) ?? { deep: [], shallow: [], deepWho: new Set<string>(), shallowWho: new Set<string>() };
-    if (deepPeople.has(r.user_id)) { e.deep.push(mins); e.deepWho.add(r.user_id); }
-    else { e.shallow.push(mins); e.shallowWho.add(r.user_id); }
+    if (n(r.timed) === 0) continue;
+    const e = by.get(r.work_type) ?? { deep: side(), shallow: side() };
+    const s = deepPeople.has(r.user_id) ? e.deep : e.shallow;
+    s.sessions += n(r.timed);
+    s.minutes += n(r.active_secs) / 60;
+    s.who.add(r.user_id);
     by.set(r.work_type, e);
   }
-  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const mean = (s: { sessions: number; minutes: number }) => s.minutes / s.sessions;
   return [...by.entries()]
     .filter(([workType, v]) =>
-      (v.deep.length >= JOB_MIN_SESSIONS && v.shallow.length >= JOB_MIN_SESSIONS &&
-        v.deepWho.size >= MIN_GROUP && v.shallowWho.size >= MIN_GROUP &&
+      (v.deep.sessions >= JOB_MIN_SESSIONS && v.shallow.sessions >= JOB_MIN_SESSIONS &&
+        v.deep.who.size >= MIN_GROUP && v.shallow.who.size >= MIN_GROUP &&
         mean(v.deep) < mean(v.shallow) * (1 - JOB_MIN_SAVING))
       // A decided job is still read while both sides have sessions to time.
-      || (kept(`standard_job:${workType}`, EVERYONE) && v.deep.length > 0 && v.shallow.length > 0))
+      || (kept(`standard_job:${workType}`, EVERYONE) && v.deep.sessions > 0 && v.shallow.sessions > 0))
     .map(([workType, v]) => {
       const deepMinutes = mean(v.deep);
       const shallowMinutes = mean(v.shallow);
       return {
         workType,
         label: codeWorkTypeLabel(workType, labels.get(workType)),
-        people: v.deepWho.size + v.shallowWho.size,
-        deepPeople: v.deepWho.size,
+        people: v.deep.who.size + v.shallow.who.size,
+        deepPeople: v.deep.who.size,
         deepMinutes,
-        shallowPeople: v.shallowWho.size,
-        shallowSessions: v.shallow.length,
+        shallowPeople: v.shallow.who.size,
+        shallowSessions: v.shallow.sessions,
         shallowMinutes,
-        hoursAMonth: Math.max(0, (v.shallow.length * (shallowMinutes - deepMinutes)) / 60),
+        hoursAMonth: Math.max(0, (v.shallow.sessions * (shallowMinutes - deepMinutes)) / 60),
       };
     })
-    .sort((a, b) => b.hoursAMonth - a.hoursAMonth);
+    .sort((a, b) => b.hoursAMonth - a.hoursAMonth || a.workType.localeCompare(b.workType));
 }
 
 /** Teams where one or two people hold most of the handed-over work. */
@@ -159,7 +164,7 @@ export function keyPeople(rows: SessionRow[], kept: Kept = keepNone): KeyPeople[
     teamPeople.get(d)!.add(r.user_id);
     if (n(r.tier) < 2) continue;
     const t = byTeam.get(d) ?? new Map<string, number>();
-    t.set(r.user_id, (t.get(r.user_id) ?? 0) + 1);
+    t.set(r.user_id, (t.get(r.user_id) ?? 0) + n(r.sessions));
     byTeam.set(d, t);
   }
   const out: KeyPeople[] = [];
@@ -185,7 +190,7 @@ export function keyPeople(rows: SessionRow[], kept: Kept = keepNone): KeyPeople[
       out.push({ department, people, holders: 2, share: top.slice(0, 2).reduce((a, b) => a + b, 0) / total });
     }
   }
-  return out.sort((a, b) => b.share - a.share);
+  return out.sort((a, b) => b.share - a.share || a.department.localeCompare(b.department));
 }
 
 /** Everything the page finds on its own. */
@@ -195,7 +200,8 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
 
   const rows = await rawAll<SessionRow>(client, sql`
     SELECT csc.user_id, ${departmentSql()} AS department, csc.work_type, csc.tier,
-           css.active_secs, css.last_at
+           COUNT(*) AS sessions, COUNT(*) FILTER (WHERE css.active_secs > 0) AS timed,
+           SUM(css.active_secs) FILTER (WHERE css.active_secs > 0) AS active_secs
     FROM code_session_classifications csc
     JOIN code_session_stats css ON css.session_id = csc.session_id
     LEFT JOIN users u ON u.id = csc.user_id
@@ -203,14 +209,15 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
     WHERE csc.status = 'classified' AND css.last_at >= ${since}
       AND csc.work_type <> ${AUTOMATED_WORK_TYPE}
       AND ${codeSessionVendor(sql`css.session_id`, vendor)}
+    GROUP BY 1, 2, 3, 4
   `);
 
   // Who hands whole pieces of work over, by the same rule the rest of the page uses.
   const perPerson = new Map<string, { sessions: number; deep: number }>();
   for (const r of rows) {
     const e = perPerson.get(r.user_id) ?? { sessions: 0, deep: 0 };
-    e.sessions++;
-    if (n(r.tier) >= 2) e.deep++;
+    e.sessions += n(r.sessions);
+    if (n(r.tier) >= 2) e.deep += n(r.sessions);
     perPerson.set(r.user_id, e);
   }
   const deepPeople = new Set(

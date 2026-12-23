@@ -14,7 +14,6 @@ import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
-import { codexActionCounts } from '@/lib/pulse/code/aggregator';
 import { getCodeWorkTypeDefinitions } from '@/lib/pulse/code/tier-config';
 import { codeWorkTypeLabel } from '@/lib/pulse/code/work-type-labels';
 import { getCodeTierNames } from '@/lib/pulse/code/weekly-tiers';
@@ -108,25 +107,34 @@ export function parseWorkTargets(raw: string | null | undefined): Record<string,
   }
 }
 
+/** A person's sessions of one kind of work and tier, in one of the two windows, counted by the database. */
 interface Row {
   user_id: string;
   name: string | null;
   department: string | null;
   work_type: string;
   tier: number | string;
-  last_at: number | string;
-  session_id: string;
-  skills_json: string | null;
-  /** Claude's estimate of how long this session's work would have taken by hand. */
+  /** Whether this counts the last 30 days, or the 30 before. */
+  in_window: boolean;
+  sessions: number | string;
+  with_skill: number | string;
+  /** Sessions with both a by-hand estimate and measured time, and those two added up. */
+  estimated: number | string;
   human_minutes: number | string | null;
-  active_secs: number | string | null;
-  commit_count: number | string | null;
-  models_json: string | null;
-  first_at: number | string | null;
+  estimated_secs: number | string | null;
+  /** Long sessions, and those that committed nothing. */
+  long: number | string;
+  long_nothing: number | string;
 }
+
+/** A team's single-step sessions, by the list of models each ran on. */
+interface ModelRow { department: string | null; models_json: string | null; sessions: number | string }
 
 const NO_DEPARTMENT = 'No department';
 const n = (v: unknown) => Number(v ?? 0);
+/** Alphabetical. A session can have no person on record, so either side can be missing. */
+const byText = (a: string | null, b: string | null) => (a ?? '').localeCompare(b ?? '');
+const sum = (rows: Row[], of: (r: Row) => number | string | null) => rows.reduce((a, r) => a + n(of(r)), 0);
 
 /** A person's department: the login account's first, then the monitored record's. */
 function departmentSql(): SQL {
@@ -135,8 +143,8 @@ function departmentSql(): SQL {
 
 function shares(rows: Row[], targets: Record<string, number>, labels: Map<string, string | undefined>): WorkShare[] {
   const by = new Map<string, number>();
-  for (const r of rows) by.set(r.work_type, (by.get(r.work_type) ?? 0) + 1);
-  const total = rows.length;
+  for (const r of rows) by.set(r.work_type, (by.get(r.work_type) ?? 0) + n(r.sessions));
+  const total = sum(rows, r => r.sessions);
   return [...by.entries()]
     .map(([workType, sessions]) => ({
       workType,
@@ -145,7 +153,7 @@ function shares(rows: Row[], targets: Record<string, number>, labels: Map<string
       share: total > 0 ? sessions / total : 0,
       target: targets[workType] ?? null,
     }))
-    .sort((a, b) => b.sessions - a.sessions);
+    .sort((a, b) => b.sessions - a.sessions || a.workType.localeCompare(b.workType));
 }
 
 function peopleFigures(rows: Row[]): {
@@ -156,18 +164,18 @@ function peopleFigures(rows: Row[]): {
   const by = new Map<string, { name: string; sessions: number; deep: number }>();
   for (const r of rows) {
     const e = by.get(r.user_id) ?? { name: r.name ?? r.user_id, sessions: 0, deep: 0 };
-    e.sessions++;
-    if (n(r.tier) >= 2) e.deep++;
+    e.sessions += n(r.sessions);
+    if (n(r.tier) >= 2) e.deep += n(r.sessions);
     by.set(r.user_id, e);
   }
   const champions = [...by.entries()]
     .filter(([, v]) => v.sessions >= CHAMPION_MIN_SESSIONS && v.deep / v.sessions > CHAMPION_SHARE)
-    .sort((a, b) => b[1].deep / b[1].sessions - a[1].deep / a[1].sessions || b[1].sessions - a[1].sessions)
+    .sort((a, b) => b[1].deep / b[1].sessions - a[1].deep / a[1].sessions || b[1].sessions - a[1].sessions || byText(a[0], b[0]))
     .slice(0, CHAMPIONS_PER_TEAM)
     .map(([userId, v]) => ({ userId, name: v.name, sessions: v.sessions, deepShare: v.deep / v.sessions }));
   const stuck = [...by.entries()]
     .filter(([, v]) => v.sessions >= STUCK_MIN_SESSIONS && v.deep / v.sessions < STUCK_SHARE)
-    .sort((a, b) => b[1].sessions - a[1].sessions)
+    .sort((a, b) => b[1].sessions - a[1].sessions || byText(a[0], b[0]))
     .slice(0, CHAMPIONS_PER_TEAM)
     .map(([userId, v]) => ({ userId, name: v.name, sessions: v.sessions, deepShare: v.deep / v.sessions }));
   return {
@@ -180,21 +188,15 @@ function peopleFigures(rows: Row[]): {
 
 /** What the by-hand estimates say a set of sessions would have taken, against measured time. */
 function freedFrom(rows: Row[], labels: Map<string, string | undefined>): TeamFigures['freed'] {
-  const withEstimate = rows.filter(r => r.human_minutes !== null && n(r.active_secs) > 0);
-  if (withEstimate.length === 0) return null;
+  const sessions = sum(rows, r => r.estimated);
+  if (sessions === 0) return null;
   const byKind = new Map<string, number>();
-  let byHand = 0, ai = 0;
-  for (const r of withEstimate) {
-    const m = n(r.human_minutes);
-    byHand += m;
-    ai += n(r.active_secs) / 60;
-    byKind.set(r.work_type, (byKind.get(r.work_type) ?? 0) + m);
-  }
-  const top = [...byKind.entries()].sort((a, b) => b[1] - a[1])[0];
+  for (const r of rows) if (n(r.estimated) > 0) byKind.set(r.work_type, (byKind.get(r.work_type) ?? 0) + n(r.human_minutes));
+  const top = [...byKind.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
   return {
-    sessions: withEstimate.length,
-    byHandHours: byHand / 60,
-    aiHours: ai / 60,
+    sessions,
+    byHandHours: sum(rows, r => r.human_minutes) / 60,
+    aiHours: sum(rows, r => r.estimated_secs) / 3600,
     topKind: top ? codeWorkTypeLabel(top[0], labels.get(top[0])) : null,
   };
 }
@@ -204,15 +206,14 @@ function repeatedWithoutSkill(rows: Row[], labels: Map<string, string | undefine
   const by = new Map<string, { sessions: number; people: Set<string>; withSkill: number }>();
   for (const r of rows) {
     const e = by.get(r.work_type) ?? { sessions: 0, people: new Set<string>(), withSkill: 0 };
-    e.sessions++;
+    e.sessions += n(r.sessions);
     e.people.add(r.user_id);
-    const skills = r.skills_json?.trim();
-    if (skills && skills !== '[]' && skills !== '{}') e.withSkill++;
+    e.withSkill += n(r.with_skill);
     by.set(r.work_type, e);
   }
   return [...by.entries()]
     .filter(([, v]) => v.sessions >= REPEAT_MIN_SESSIONS && v.people.size >= REPEAT_MIN_PEOPLE && v.withSkill === 0)
-    .sort((a, b) => b[1].sessions - a[1].sessions)
+    .sort((a, b) => b[1].sessions - a[1].sessions || a[0].localeCompare(b[0]))
     .slice(0, 3)
     .map(([workType, v]) => ({ workType, label: codeWorkTypeLabel(workType, labels.get(workType)), sessions: v.sessions, people: v.people.size }));
 }
@@ -226,38 +227,36 @@ function newStarters(rows: Row[], firstEver: Map<string, number>, nowS: number, 
     const first = firstEver.get(r.user_id);
     if (first === undefined || first < nowS - NEW_STARTER_DAYS * DAY) continue;
     const e = by.get(r.user_id) ?? { name: r.name ?? r.user_id, sessions: 0, deep: 0 };
-    e.sessions++;
-    if (n(r.tier) >= 2) e.deep++;
+    e.sessions += n(r.sessions);
+    if (n(r.tier) >= 2) e.deep += n(r.sessions);
     by.set(r.user_id, e);
   }
   return [...by.entries()]
     .map(([userId, v]) => ({ name: v.name, firstAt: firstEver.get(userId)!, sessions: v.sessions, deepShare: v.sessions > 0 ? v.deep / v.sessions : 0 }))
-    .sort((a, b) => b.firstAt - a.firstAt)
+    .sort((a, b) => b.firstAt - a.firstAt || byText(a.name, b.name))
     .slice(0, 5);
 }
 
 /** Long sessions that committed nothing. Null when the team has no long sessions at all. */
 function longNothing(rows: Row[]): TeamFigures['longNothing'] {
-  const long = rows.filter(r => n(r.active_secs) >= LONG_SESSION_SECS);
-  if (long.length === 0) return null;
-  const nothing = long.filter(r => n(r.commit_count) === 0).length;
-  return { sessions: nothing, long: long.length, share: nothing / long.length };
+  const long = sum(rows, r => r.long);
+  if (long === 0) return null;
+  const nothing = sum(rows, r => r.long_nothing);
+  return { sessions: nothing, long, share: nothing / long };
 }
 
 /** The model most of the team's single-step sessions ran on, from the session's own model list. */
-function costlyOnSimple(rows: Row[]): TeamFigures['costlyOnSimple'] {
-  const simple = rows.filter(r => n(r.tier) === 1);
-  if (simple.length === 0) return null;
+function costlyOnSimple(rows: ModelRow[]): TeamFigures['costlyOnSimple'] {
   const by = new Map<string, number>();
-  for (const r of simple) {
+  for (const r of rows) {
     let models: string[] = [];
     try {
       const parsed = JSON.parse(r.models_json ?? '[]');
       models = Array.isArray(parsed) ? parsed.map(String) : Object.keys(parsed ?? {});
     } catch { continue; }
-    for (const m of models) by.set(m, (by.get(m) ?? 0) + 1);
+    for (const m of models) by.set(m, (by.get(m) ?? 0) + n(r.sessions));
   }
-  const top = [...by.entries()].sort((a, b) => b[1] - a[1])[0];
+  const top = [...by.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
   if (!top || top[1] < 5) return null;
   return { model: top[0], sessions: top[1] };
 }
@@ -266,30 +265,38 @@ export async function getCoachingFigures(vendor: Vendor, nowS = Math.floor(Date.
   const since = nowS - 30 * DAY;
   const priorSince = nowS - 60 * DAY;
   const client = await getTypedClient();
-  const rows = await rawAll<Row>(client, sql`
-    SELECT csc.user_id,
-           COALESCE(NULLIF(au.display_name, ''), u.display_name, u.email) AS name,
-           ${departmentSql()} AS department,
-           csc.work_type, csc.tier, css.last_at, css.session_id, css.skills_json,
-           csc.human_minutes_likely AS human_minutes, css.active_secs,
-           css.commit_count, css.models_json, css.first_at
+  const judged = (from: number) => sql`
     FROM code_session_classifications csc
     JOIN code_session_stats css ON css.session_id = csc.session_id
     LEFT JOIN users u ON u.id = csc.user_id
     LEFT JOIN admin_users au ON au.linked_cowork_user_id = csc.user_id
-    WHERE csc.status = 'classified' AND css.last_at >= ${priorSince}
-      AND ${codeSessionVendor(sql`css.session_id`, vendor)}
-  `);
-
+    WHERE csc.status = 'classified' AND css.last_at >= ${from}
+      AND ${codeSessionVendor(sql`css.session_id`, vendor)}`;
+  const estimated = sql`csc.human_minutes_likely IS NOT NULL AND css.active_secs > 0`;
+  const long = sql`css.active_secs >= ${LONG_SESSION_SECS}`;
   // A Codex session's commits are in its own actions (codex_actions): Claude Code's telemetry, which
   // fills commit_count, never sees them. The same counts the per-product figures and the classifier use.
-  const codexIds = [...new Set(rows.map(r => r.session_id).filter(id => id.startsWith('codex:')))];
-  if (codexIds.length > 0) {
-    const counts = await codexActionCounts(client, codexIds);
-    for (const r of rows) {
-      if (r.session_id.startsWith('codex:')) r.commit_count = counts.get(r.session_id)?.commits ?? 0;
-    }
-  }
+  const commits = sql`CASE WHEN css.session_id LIKE 'codex:%'
+    THEN (SELECT COALESCE(SUM(ca.commit_count), 0) FROM codex_actions ca WHERE ca.session_id = css.session_id)
+    ELSE COALESCE(css.commit_count, 0) END`;
+  // The database adds the sessions up; the sessions themselves never reach the Hub.
+  const rows = await rawAll<Row>(client, sql`
+    SELECT csc.user_id, COALESCE(NULLIF(au.display_name, ''), u.display_name, u.email) AS name, ${departmentSql()} AS department,
+           csc.work_type, csc.tier, css.last_at >= ${since} AS in_window, COUNT(*) AS sessions,
+           COUNT(*) FILTER (WHERE BTRIM(css.skills_json, E' \\t\\r\\n') NOT IN ('', '[]', '{}')) AS with_skill,
+           COUNT(*) FILTER (WHERE ${estimated}) AS estimated,
+           SUM(csc.human_minutes_likely) FILTER (WHERE ${estimated}) AS human_minutes,
+           SUM(css.active_secs) FILTER (WHERE ${estimated}) AS estimated_secs,
+           COUNT(*) FILTER (WHERE ${long}) AS long,
+           COUNT(*) FILTER (WHERE CASE WHEN ${long} THEN (${commits}) = 0 ELSE FALSE END) AS long_nothing
+    ${judged(priorSince)}
+    GROUP BY 1, 2, 3, 4, 5, 6
+  `);
+  const modelRows = await rawAll<ModelRow>(client, sql`
+    SELECT ${departmentSql()} AS department, css.models_json, COUNT(*) AS sessions
+    ${judged(since)} AND csc.tier = 1 AND csc.work_type <> ${AUTOMATED_WORK_TYPE}
+    GROUP BY 1, 2
+  `);
 
   // When each person's very first session was, so the plan can spot new starters.
   const firstRows = await rawAll<{ user_id: string; first_at: number | string }>(client, sql`
@@ -315,26 +322,27 @@ export async function getCoachingFigures(vendor: Vendor, nowS = Math.floor(Date.
 
   // Automated runs are scripts, not people's work: every figure here, the kinds of work included,
   // reads only the sessions people ran themselves.
-  const inWindowAll = rows.filter(r => n(r.last_at) >= since);
+  const inWindowAll = rows.filter(r => r.in_window);
   const inWindow = inWindowAll.filter(r => r.work_type !== AUTOMATED_WORK_TYPE);
-  const before = rows.filter(r => n(r.last_at) < since && r.work_type !== AUTOMATED_WORK_TYPE);
+  const before = rows.filter(r => !r.in_window && r.work_type !== AUTOMATED_WORK_TYPE);
   const labels = await getCodeWorkTypeDefinitions();
   const targets = parseWorkTargets(await getConfigValue('codeEffortTargets'));
   const tierNames = await getCodeTierNames();
 
   const deepShare = (rs: Row[], people: number) =>
-    rs.length === 0 || people < MIN_TEAM_PEOPLE ? null : rs.filter(r => n(r.tier) >= 2).length / rs.length;
+    rs.length === 0 || people < MIN_TEAM_PEOPLE ? null : sum(rs.filter(r => n(r.tier) >= 2), r => r.sessions) / sum(rs, r => r.sessions);
 
   const byTeam = new Map<string, Row[]>();
   const byTeamBefore = new Map<string, Row[]>();
   for (const r of inWindowAll) {
     const d = r.department || NO_DEPARTMENT;
-    if (r.work_type !== AUTOMATED_WORK_TYPE) byTeam.set(d, [...(byTeam.get(d) ?? []), r]);
+    if (r.work_type !== AUTOMATED_WORK_TYPE) { const list = byTeam.get(d); if (list) list.push(r); else byTeam.set(d, [r]); }
     else if (!byTeam.has(d)) byTeam.set(d, []);
   }
   for (const r of before) {
     const d = r.department || NO_DEPARTMENT;
-    byTeamBefore.set(d, [...(byTeamBefore.get(d) ?? []), r]);
+    const list = byTeamBefore.get(d);
+    if (list) list.push(r); else byTeamBefore.set(d, [r]);
   }
 
   // "No department" is everyone without one yet, not a team: it is left out of the team lists, as on
@@ -346,7 +354,7 @@ export async function getCoachingFigures(vendor: Vendor, nowS = Math.floor(Date.
     return {
       department,
       people: p.people,
-      sessions: rs.length,
+      sessions: sum(rs, r => r.sessions),
       deepShare: deepShare(rs, p.people),
       priorDeepShare: deepShare(priorRows, priorPeople),
       hardlyUsed: p.hardlyUsed,
@@ -364,9 +372,9 @@ export async function getCoachingFigures(vendor: Vendor, nowS = Math.floor(Date.
         const team = acceptanceOf(new Set(rs.map(r => r.user_id)));
         return team === null ? null : { team, org: acceptanceOf(new Set(inWindow.map(r => r.user_id))) };
       })(),
-      costlyOnSimple: costlyOnSimple(rs),
+      costlyOnSimple: costlyOnSimple(modelRows.filter(r => (r.department || NO_DEPARTMENT) === department)),
     };
-  }).sort((a, b) => b.sessions - a.sessions);
+  }).sort((a, b) => b.sessions - a.sessions || a.department.localeCompare(b.department));
 
   const orgPeople = peopleFigures(inWindow);
   const orgBeforePeople = new Set(before.map(r => r.user_id)).size;
@@ -374,7 +382,7 @@ export async function getCoachingFigures(vendor: Vendor, nowS = Math.floor(Date.
     tierNames,
     org: {
       people: orgPeople.people,
-      sessions: inWindow.length,
+      sessions: sum(inWindow, r => r.sessions),
       deepShare: deepShare(inWindow, orgPeople.people),
       priorDeepShare: deepShare(before, orgBeforePeople),
       hardlyUsedShare: orgPeople.people > 0 ? orgPeople.hardlyUsed / orgPeople.people : null,

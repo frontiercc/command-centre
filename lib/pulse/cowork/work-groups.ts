@@ -22,15 +22,15 @@
  * also stops a chart pointing at anyone), and a group with under MIN_MEASURED measured sessions
  * cannot be compared.
  */
-import { PC_MESSAGE } from '@/lib/pulse/classification-message';
-import { sql, type SQL } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
-import { vendorClause } from '@/lib/dashboard/product-sql';
-import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
+import {
+  CHAMPION_SHARE, NO_DEPARTMENT, departmentSql, judgedPrompts, readSessionKinds, type SessionKind,
+} from '@/lib/pulse/cowork/judged-prompts';
 import { readSessionsPerPerson, readWorkSessions, type WorkSession } from '@/lib/pulse/cowork/work-sessions';
 import {
-  CHAMPION_MIN_PROMPTS, CHAMPION_SHARE, HARDLY_USED_SESSIONS, OUTPUT_MIN_SESSIONS,
+  CHAMPION_MIN_PROMPTS, HARDLY_USED_SESSIONS, OUTPUT_MIN_SESSIONS,
 } from '@/lib/pulse/cowork/coaching-figures';
 import type { Vendor } from '@/lib/dashboard/vendor';
 
@@ -42,7 +42,6 @@ export const MIN_GROUP = 3;
 export const MIN_MEASURED = OUTPUT_MIN_SESSIONS;
 /** A difference in produced share smaller than this is no gap. */
 export const GAP_MIN = 0.1;
-export const NO_DEPARTMENT = 'No department';
 
 export type GroupName = 'deep' | 'shallow' | 'light' | 'hardly';
 
@@ -81,28 +80,32 @@ export interface Person {
   produced: number;
 }
 
-/** One judged prompt, as So What reads it. */
+/** A person's judged prompts of one kind of work and tier, counted by the database. */
 export interface PromptRow {
   user_id: string;
   department: string | null;
   tier: number | string;
   task_type: string;
-  session_id: string | null;
-  occurred_at: number | string;
+  prompts: number | string;
 }
 
-export interface WorkData {
+/** The measured time of a team's sessions whose main kind of work this was, meaningful or not. */
+export interface KindTime { department: string; taskType: string; deep: boolean; sessions: number; minutes: number }
+
+/** What So What needs of the window's sessions: small totals, never the sessions themselves. */
+export interface SessionTotals {
+  /** By person: sessions where output was measured, and those that produced something. */
+  outputs: Map<string, { measured: number; produced: number }>;
+  times: KindTime[];
+}
+
+export interface WorkData extends SessionTotals {
   rows: PromptRow[];
-  sessions: WorkSession[];
   sessionsByUser: Map<string, number>;
 }
 
 const n = (v: unknown) => Number(v ?? 0);
 
-/** A person's department: the login account's first, then the monitored record's. */
-export function departmentSql(): SQL {
-  return sql`COALESCE(NULLIF(au.department, ''), NULLIF(u.department, ''))`;
-}
 
 /** Which group a person belongs in, from their prompts and sessions in the window. */
 export function groupFor(prompts: number, deepPrompts: number, sessions: number): GroupName {
@@ -143,19 +146,46 @@ export function groupsFrom(department: string, people: Person[]): WorkGroups {
   };
 }
 
-/** The judged prompts in [since, until), on every platform the vendor covers. */
-export async function readPromptRows(vendor: Vendor, since: number, until = Number.MAX_SAFE_INTEGER): Promise<PromptRow[]> {
+/** Everyone's judged prompts in the window, counted per kind of work and tier. */
+export async function readPromptRows(vendor: Vendor, since: number): Promise<PromptRow[]> {
   const client = await getTypedClient();
   return rawAll<PromptRow>(client, sql`
-    SELECT pc.user_id, ${departmentSql()} AS department, pc.tier, pc.task_type, cm.session_id, cm.occurred_at
-    FROM pulse_classifications pc
-    ${PC_MESSAGE}
-    LEFT JOIN users u ON u.id = pc.user_id
-    LEFT JOIN admin_users au ON au.linked_cowork_user_id = pc.user_id
-    WHERE pc.classifier_status = 'classified'
-      AND ${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(vendor, 'cm.'))}
-      AND cm.occurred_at >= ${since} AND cm.occurred_at < ${until}
+    SELECT pc.user_id, ${departmentSql()} AS department, pc.tier, pc.task_type, COUNT(*) AS prompts
+    ${judgedPrompts(vendor, since)}
+    GROUP BY 1, 2, 3, 4
   `);
+}
+
+/** The window's sessions, added up. */
+export function totalSessions(sessions: WorkSession[], kinds: Map<string, SessionKind>): SessionTotals {
+  const outputs: SessionTotals['outputs'] = new Map();
+  const times = new Map<string, KindTime>();
+  // Someone with two login accounts has a row for each: their session's time counts once.
+  const timed = new Set<string>();
+  for (const s of sessions) {
+    if (s.produced !== null) {
+      const o = outputs.get(s.userId) ?? { measured: 0, produced: 0 };
+      o.measured++;
+      if (s.produced) o.produced++;
+      outputs.set(s.userId, o);
+    }
+    const k = kinds.get(s.sessionId);
+    if (!k || s.activeSecs === null || s.activeSecs <= 0 || timed.has(s.sessionId)) continue;
+    timed.add(s.sessionId);
+    for (const department of k.departments) {
+      const key = `${department}\u0000${k.taskType}\u0000${k.deep}`;
+      const t = times.get(key) ?? { department, taskType: k.taskType, deep: k.deep, sessions: 0, minutes: 0 };
+      t.sessions++;
+      t.minutes += s.activeSecs / 60;
+      times.set(key, t);
+    }
+  }
+  return { outputs, times: [...times.values()] };
+}
+
+/** The sessions of a window, added up, on every platform the vendor covers. */
+export async function readSessionTotals(vendor: Vendor, since: number, until?: number): Promise<SessionTotals> {
+  return totalSessions(await readWorkSessions({ since, until, vendor }), await readSessionKinds(vendor, since, until));
 }
 
 /** Everything So What reads for the window, on every platform the vendor covers. */
@@ -163,7 +193,7 @@ export async function loadWorkData(vendor: Vendor, nowS = Math.floor(Date.now() 
   const since = nowS - WINDOW_DAYS * DAY;
   return {
     rows: await readPromptRows(vendor, since),
-    sessions: await readWorkSessions({ since, vendor }),
+    ...(await readSessionTotals(vendor, since)),
     sessionsByUser: await readSessionsPerPerson({ since, vendor }),
   };
 }
@@ -174,17 +204,11 @@ export function peopleFrom(data: WorkData): Person[] {
   for (const r of data.rows) {
     const p = by.get(r.user_id) ?? {
       userId: r.user_id, department: r.department || NO_DEPARTMENT, prompts: 0, deepPrompts: 0,
-      sessions: data.sessionsByUser.get(r.user_id) ?? 0, measured: 0, produced: 0,
+      sessions: data.sessionsByUser.get(r.user_id) ?? 0, measured: 0, produced: 0, ...data.outputs.get(r.user_id),
     };
-    p.prompts++;
-    if (n(r.tier) >= 2) p.deepPrompts++;
+    p.prompts += n(r.prompts);
+    if (n(r.tier) >= 2) p.deepPrompts += n(r.prompts);
     by.set(r.user_id, p);
-  }
-  for (const s of data.sessions) {
-    const p = by.get(s.userId);
-    if (!p || s.produced === null) continue;
-    p.measured++;
-    if (s.produced) p.produced++;
   }
   return [...by.values()];
 }

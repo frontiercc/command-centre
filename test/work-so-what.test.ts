@@ -6,12 +6,13 @@
  * Pure functions, so no database.
  */
 import { describe, it, expect } from 'vitest';
-import { groupFor, groupsFrom, groupsByTeam, peopleFrom, type Person, type PromptRow, type WorkData } from '@/lib/pulse/cowork/work-groups';
+import { groupFor, groupsFrom, groupsByTeam, peopleFrom, totalSessions, type Person, type WorkData } from '@/lib/pulse/cowork/work-groups';
 import { evenings, keyPeople, outOfHours, rolloutsFrom, standardJobs, timeFreed } from '@/lib/pulse/cowork/so-what-finds';
 import {
   backfillCard, buildSoWhat, EVERYONE, eveningsCard, followUpSentence, hireCard, measureSentence, timeFreedCard,
   refusalFor, standardJobCard, workDecisions, DECISION_PREFIX, MAX_FOUND,
 } from '@/lib/pulse/cowork/so-what';
+import { hoursRows, jobRows, promptRows, sessionKinds, type OnePrompt } from './helpers/work-rows';
 import type { DecisionRecord } from '@/lib/pulse/code/decision-log';
 import type { WorkSession } from '@/lib/pulse/cowork/work-sessions';
 
@@ -78,7 +79,7 @@ describe('the comparison', () => {
 
 describe('reading people from the window', () => {
   it('counts prompts, meaningful prompts and measured sessions per person, by team', () => {
-    const rows: PromptRow[] = [
+    const rows: OnePrompt[] = [
       { user_id: 'a', department: 'Legal', tier: 2, task_type: 'analysis', session_id: 's1', occurred_at: NOW },
       { user_id: 'a', department: 'Legal', tier: 1, task_type: 'analysis', session_id: 's1', occurred_at: NOW },
       { user_id: 'b', department: null, tier: 3, task_type: 'analysis', session_id: 's2', occurred_at: NOW },
@@ -87,7 +88,7 @@ describe('reading people from the window', () => {
       { sessionId: 's1', userId: 'a', department: 'Legal', platform: 'claude_work', activeSecs: 60, humanMinutes: null, produced: true, lastAt: null, outputs: null, product: null },
       { sessionId: 's2', userId: 'b', department: null, platform: 'chatgpt', activeSecs: 60, humanMinutes: null, produced: null, lastAt: null, outputs: null, product: null },
     ];
-    const data: WorkData = { rows, sessions, sessionsByUser: new Map([['a', 3], ['b', 1]]) };
+    const data: WorkData = { rows: promptRows(rows), ...totalSessions(sessions, sessionKinds(rows)), sessionsByUser: new Map([['a', 3], ['b', 1]]) };
     const people = peopleFrom(data);
     const a = people.find(p => p.userId === 'a')!;
     expect(a).toMatchObject({ prompts: 2, deepPrompts: 1, sessions: 3, measured: 1, produced: 1, department: 'Legal' });
@@ -158,50 +159,50 @@ describe('the follow-up', () => {
 });
 
 describe('the finds', () => {
-  const row = (user: string, dept: string, kind: string, tier: number, session: string, at = NOW): PromptRow =>
+  const row = (user: string, dept: string, kind: string, tier: number, session: string, at = NOW): OnePrompt =>
     ({ user_id: user, department: dept, tier, task_type: kind, session_id: session, occurred_at: at });
 
   it('finds work several people repeat with no skill, and times it only with five sessions a side', () => {
-    const rows: PromptRow[] = [];
+    const rows: OnePrompt[] = [];
     const sessions: WorkSession[] = [];
     for (let i = 0; i < 12; i++) {
       const deep = i < 6;
       rows.push(row(`p${i % 4}`, 'Finance', 'research_brief', deep ? 2 : 1, `s${i}`));
       sessions.push({ sessionId: `s${i}`, userId: `p${i % 4}`, department: 'Finance', platform: 'claude_chat', activeSecs: deep ? 600 : 1800, humanMinutes: null, produced: false, lastAt: null, outputs: null, product: null });
     }
-    const [job] = standardJobs(rows, sessions, new Set());
+    const [job] = standardJobs(jobRows(rows), totalSessions(sessions, sessionKinds(rows)).times);
     expect(job).toMatchObject({ department: 'Finance', taskType: 'research_brief', people: 4, prompts: 12, sessions: 12 });
     expect(job.deepMinutes).toBe(10);
     expect(job.otherMinutes).toBe(30);
     expect(job.measuredHours).toBeCloseTo(4);
     // One session with a skill and it is no longer work with no skill behind it.
-    expect(standardJobs(rows, sessions, new Set(['s3']))).toHaveLength(0);
+    expect(standardJobs(jobRows(rows, new Set(['s3'])), totalSessions(sessions, sessionKinds(rows)).times)).toHaveLength(0);
     // ...unless a leader has decided on it, so its follow-up can still be read.
-    expect(standardJobs(rows, sessions, new Set(['s3']), (card, d) => card === 'standard_job:research_brief' && d === 'Finance')[0].skillShare).toBeCloseTo(1 / 12);
+    expect(standardJobs(jobRows(rows, new Set(['s3'])), totalSessions(sessions, sessionKinds(rows)).times, (card, d) => card === 'standard_job:research_brief' && d === 'Finance')[0].skillShare).toBeCloseTo(1 / 12);
     const card = standardJobCard(job, undefined, NOW);
     expect(card.body.join(' ')).toMatch(/a session of it took 10 minutes\. Otherwise it took 30 minutes\./);
   });
 
   it('finds a team where two people hold most of the meaningful work', () => {
-    const rows: PromptRow[] = [];
+    const rows: OnePrompt[] = [];
     // 15 and 12 of 30: neither alone holds 60%, the two together do.
     for (let i = 0; i < 15; i++) rows.push(row('a', 'Legal', 'analysis', 2, `a${i}`));
     for (let i = 0; i < 12; i++) rows.push(row('b', 'Legal', 'analysis', 2, `b${i}`));
     for (const u of ['c', 'd', 'e']) rows.push(row(u, 'Legal', 'analysis', 2, `${u}1`), row(u, 'Legal', 'basic_drafting', 1, `${u}2`));
-    const [k] = keyPeople(rows);
+    const [k] = keyPeople(promptRows(rows));
     expect(k).toMatchObject({ department: 'Legal', people: 5, holders: 2 });
     expect(k.share).toBeCloseTo(27 / 30);
   });
 
   it('finds time freed only when a session of the work is clearly quicker than two months ago', () => {
-    const window = (prefix: string, mins: number) => {
-      const rows: PromptRow[] = [];
+    const window = (prefix: string, mins: number, count = 6) => {
+      const rows: OnePrompt[] = [];
       const sessions: WorkSession[] = [];
       for (let i = 0; i < 6; i++) {
         rows.push(row(`p${i % 3}`, 'HR', 'template_population', 1, `${prefix}${i}`));
         sessions.push({ sessionId: `${prefix}${i}`, userId: `p${i % 3}`, department: 'HR', platform: 'claude_chat', activeSecs: mins * 60, humanMinutes: null, produced: null, lastAt: null, outputs: null, product: null });
       }
-      return { rows, sessions };
+      return { rows: promptRows(rows), times: totalSessions(sessions.slice(0, count), sessionKinds(rows)).times };
     };
     const before = { ...window('b', 40), from: NOW - 90 * DAY };
     const [t] = timeFreed(window('n', 15), before);
@@ -213,7 +214,7 @@ describe('the finds', () => {
     expect(card.body[1]).toBe('At 6 sessions a month, that is about 2.5 hours a month the team has back.');
     // A little quicker is not time freed; too few sessions is not a comparison.
     expect(timeFreed(window('n', 36), before)).toHaveLength(0);
-    expect(timeFreed({ rows: window('n', 15).rows.slice(0, 4), sessions: window('n', 15).sessions.slice(0, 4) }, before)).toHaveLength(0);
+    expect(timeFreed(window('n', 15, 4), before)).toHaveLength(0);
   });
 
   it('never counts No department as a team a way of working could go to', () => {
@@ -224,10 +225,10 @@ describe('the finds', () => {
       row('c', '', 'analysis', 2, 's3'),
       row('d', '', 'analysis', 2, 's4'),
     ];
-    const [r] = rolloutsFrom(confirmed, rows);
+    const [r] = rolloutsFrom(confirmed, promptRows(rows));
     expect(r).toMatchObject({ department: 'Legal', teams: 1, people: 1, teamsWithOne: 1 });
     // Only people with no department doing it: no rollout.
-    expect(rolloutsFrom(confirmed, [rows[0], rows[2], rows[3]])).toHaveLength(0);
+    expect(rolloutsFrom(confirmed, promptRows([rows[0], rows[2], rows[3]]))).toHaveLength(0);
   });
 
   it('reads out of hours in the organisation\'s timezone, weekends included', () => {
@@ -243,11 +244,11 @@ describe('the finds', () => {
 
   it('finds a team doing far more of its work out of hours than the organisation, as a count', () => {
     const tue = Date.UTC(2023, 10, 14) / 1000;
-    const rows: PromptRow[] = [];
+    const rows: OnePrompt[] = [];
     // Sales: 5 people, 60 prompts, 30 of them at 9pm. Finance: 5 people, 100 prompts, all at 11am.
     for (let i = 0; i < 60; i++) rows.push(row(`s${i % 5}`, 'Sales', 'analysis', 2, `s${i}`, tue + (i < 30 ? 21 : 11) * 3600));
     for (let i = 0; i < 100; i++) rows.push(row(`f${i % 5}`, 'Finance', 'analysis', 2, `f${i}`, tue + 11 * 3600));
-    const found = evenings(rows, 'Europe/London');
+    const found = evenings(hoursRows(rows, 'Europe/London'), 'Europe/London');
     expect(found.map(e => e.department)).toEqual(['Sales']);
     expect(found[0]).toMatchObject({ people: 5, peopleOutOfHours: 5, share: 0.5 });
     expect(found[0].orgShare).toBeCloseTo(30 / 160);
@@ -256,7 +257,7 @@ describe('the finds', () => {
     expect(card.body[0]).toBe('50% of the AI work in Sales in the last 30 days was in the evening or at the weekend, against 19% across the organisation.');
     expect(card.caption).toMatch(/never about one person/);
     // Too few people in a team: no card, so nobody can be picked out.
-    expect(evenings(rows.filter(r => r.department !== 'Sales' || ['s0', 's1'].includes(r.user_id)), 'Europe/London')).toHaveLength(0);
+    expect(evenings(hoursRows(rows.filter(r => r.department !== 'Sales' || ['s0', 's1'].includes(r.user_id)), 'Europe/London'), 'Europe/London')).toHaveLength(0);
   });
 });
 

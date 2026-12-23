@@ -24,7 +24,6 @@ import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
-import { codexActionCounts } from '@/lib/pulse/code/aggregator';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import type { Vendor } from '@/lib/dashboard/vendor';
 
@@ -199,22 +198,18 @@ export async function getOutputGroups(vendor: Vendor, nowS = Math.floor(Date.now
   `);
 
   // A Codex session's commits are in its own actions, which Claude Code's telemetry never sees.
-  const codexRows = await rawAll<{ user_id: string; session_id: string }>(client, sql`
-    SELECT csc.user_id, css.session_id
+  const codexRows = await rawAll<{ user_id: string; commits: number | string }>(client, sql`
+    SELECT csc.user_id, SUM(ca.commit_count) AS commits
     FROM code_session_classifications csc
     JOIN code_session_stats css ON css.session_id = csc.session_id
+    JOIN codex_actions ca ON ca.session_id = css.session_id
     WHERE csc.status = 'classified' AND css.last_at >= ${since}
       AND csc.work_type <> ${AUTOMATED_WORK_TYPE}
       AND css.session_id LIKE 'codex:%'
       AND ${codeSessionVendor(sql`css.session_id`, vendor)}
+    GROUP BY csc.user_id
   `);
-  const codexCommits = new Map<string, number>();
-  if (codexRows.length > 0) {
-    const counts = await codexActionCounts(client, codexRows.map(r => r.session_id));
-    for (const r of codexRows) {
-      codexCommits.set(r.user_id, (codexCommits.get(r.user_id) ?? 0) + (counts.get(r.session_id)?.commits ?? 0));
-    }
-  }
+  const codexCommits = new Map(codexRows.map(r => [r.user_id, n(r.commits)]));
 
   // Commits from GitHub, for people whose account is linked: every commit they made, with a tool
   // or without. The product view reads the matching column.
@@ -262,5 +257,5 @@ export async function getOutputGroups(vendor: Vendor, nowS = Math.floor(Date.now
   return [...byTeam.entries()]
     .filter(([department]) => department !== NO_DEPARTMENT)
     .map(([department, ps]) => groupsFrom(department, ps))
-    .sort((a, b) => b.people - a.people);
+    .sort((a, b) => b.people - a.people || a.department.localeCompare(b.department));
 }

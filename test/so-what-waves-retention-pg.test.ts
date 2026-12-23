@@ -55,7 +55,7 @@ async function seed(sql: TestSql, nowS: number, startedDaysAgo = 200) {
 async function waves(nowS: number) {
   const { getWorkFinds } = await import('@/lib/pulse/cowork/so-what-finds');
   const { getFinds } = await import('@/lib/pulse/code/so-what-finds');
-  const empty = { rows: [], sessions: [], sessionsByUser: new Map<string, number>() };
+  const empty = { rows: [], sessionsByUser: new Map<string, number>(), outputs: new Map(), times: [] };
   return {
     work: (await getWorkFinds('all', empty, undefined, nowS)).waves,
     code: (await getFinds('all', undefined, nowS)).waves,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.6 (2026-12-23)
+
+- Faster So What and Team coaching, in Work Pulse and Developer Pulse.
+- The Hub needs far less memory to build them.
+- More accurate time freed: work counts once for someone with two login accounts.
+- Tied results now appear in a steady order.
+- No migrations.
+
 ## 1.8.5 (2026-12-23)
 
 - Fresher figures: slow syncs and briefings now run alongside everything else.

@@ -342,15 +342,15 @@ describe('a decided found card keeps its follow-up', () => {
     const { standardJobs, keyPeople } = await import('@/lib/pulse/code/so-what-finds');
     // Too few sessions on each side to be a find on its own.
     const rows = [
-      { user_id: 'a', department: 'Eng', work_type: 'feature', tier: 3, active_secs: 600, last_at: NOW },
-      { user_id: 'b', department: 'Eng', work_type: 'feature', tier: 1, active_secs: 1800, last_at: NOW },
+      { user_id: 'a', department: 'Eng', work_type: 'feature', tier: 3, sessions: 1, timed: 1, active_secs: 600 },
+      { user_id: 'b', department: 'Eng', work_type: 'feature', tier: 1, sessions: 1, timed: 1, active_secs: 1800 },
     ];
     const deep = new Set(['a']);
     expect(standardJobs(rows, deep, new Map())).toHaveLength(0);
     const kept = standardJobs(rows, deep, new Map(), card => card === 'standard_job:feature');
     expect(kept.map(j => j.workType)).toEqual(['feature']);
     // A team whose top-tier work is spread out is not a key-person find, unless it was decided.
-    const teamRows = ['a', 'b', 'c', 'd', 'e'].map(u => ({ user_id: u, department: 'Eng', work_type: 'feature', tier: 3, active_secs: 60, last_at: NOW }));
+    const teamRows = ['a', 'b', 'c', 'd', 'e'].map(u => ({ user_id: u, department: 'Eng', work_type: 'feature', tier: 3, sessions: 1, timed: 1, active_secs: 60 }));
     expect(keyPeople(teamRows)).toHaveLength(0);
     expect(keyPeople(teamRows, (card, d) => card === 'key_people' && d === 'Eng')[0]).toMatchObject({ department: 'Eng', holders: 2 });
   });
