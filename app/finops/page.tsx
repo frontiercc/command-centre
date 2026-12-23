@@ -21,25 +21,27 @@ import HeadlineFigures from '@/components/finance/overview/HeadlineFigures';
 import MonthStatus from '@/components/finance/overview/MonthStatus';
 import SeatsFold from '@/components/finance/overview/SeatsFold';
 import WhereToSave from '@/components/finance/overview/WhereToSave';
-import { buildDataQualityNotes, buildMonthOptions, hasTokens, surfaceTokensTitle, tokenCounts } from '@/components/finance/overview/helpers';
+import { buildDataQualityNotes, hasTokens, surfaceTokensTitle, tokenCounts } from '@/components/finance/overview/helpers';
 import type { ChargebackReport } from '@/components/finance/overview/types';
 import { PageBody, Toolbar, Panel, B, Notice, Empty, Muted, LOAD_FAILED } from '@/components/precision/ui';
 import { useOpenAiOnly } from '@/components/shared/VendorSwitch';
 import { useAskPageNote } from '@/components/ask/useAskAvailable';
+import { monthOptions as monthOptionsFor, thisMonth } from '@/lib/finance/month-options';
 import { sharedGet } from '@/components/shared/shared-get';
 
 /** Shown when the server refuses the role, which is not a load failure. */
 const FORBIDDEN = 'FinOps is for admins and managers.';
 
 export default function CostChargebackPage() {
-  const [monthOptions] = useState(() => buildMonthOptions());
-  const [period, setPeriod] = useState(() => buildMonthOptions()[0].value);
+  const [period, setPeriod] = useState(thisMonth);
   useAskPageNote('finops', `FinOps shows the calendar month ${period}.`);
-  // monthOptions[0] is always the current calendar month (buildMonthOptions'
-  // i===0 case) — the seats line is a renewal-negotiation number that only
-  // makes sense read against "the last 30 days" as of now, not a past period.
-  const isCurrentMonth = period === monthOptions[0]?.value;
+  // The seats line is a renewal-negotiation number that only makes sense read
+  // against "the last 30 days" as of now, not a past period.
+  const isCurrentMonth = period === thisMonth();
   const [report, setReport] = useState<ChargebackReport | null>(null);
+  const monthOptions = monthOptionsFor(report?.months, period);
+  // An old closed month has its frozen figures only: Spend Review and Model efficiency read rows retention has deleted.
+  const wholeMonth = report?.spendReviewMonths?.includes(period) ?? true;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notEnabled, setNotEnabled] = useState(false);
@@ -281,7 +283,7 @@ export default function CostChargebackPage() {
             ) : !isEmpty ? <Panel title="By cost centre"><Muted>No spend is set against a cost centre this month.</Muted></Panel> : null}
 
             {/* 4. Where to save: Spend Review's count, for the same month */}
-            <WhereToSave peopleWithRoutes={peopleWithRoutes} period={period} />
+            {wholeMonth && <WhereToSave peopleWithRoutes={peopleWithRoutes} period={period} />}
 
             {/* 5. Detail, folded */}
             <FinopsFold title="Spend trend and month-end projection">
@@ -297,9 +299,11 @@ export default function CostChargebackPage() {
             </FinopsFold>
 
             {/* Self-gated on financeModelEfficiencyEnabled (route 404s when off: the section and its row hide). */}
-            <FinopsFold title="Model efficiency and cost drivers" hideWhenEmpty>
-              <ModelEfficiencySection period={period} />
-            </FinopsFold>
+            {wholeMonth && (
+              <FinopsFold title="Model efficiency and cost drivers" hideWhenEmpty>
+                <ModelEfficiencySection period={period} />
+              </FinopsFold>
+            )}
 
             {/* Claude in Office and Google: an estimate, never in the totals */}
             {officeShown ? (
@@ -321,7 +325,7 @@ export default function CostChargebackPage() {
             </FinopsFold>
 
             <FinopsFold title="Top spenders">
-              <Leaderboard leaderboard={report.leaderboard ?? []} period={period} openaiOnly={openaiOnly} />
+              <Leaderboard leaderboard={report.leaderboard ?? []} period={period} openaiOnly={openaiOnly} spendReview={wholeMonth} />
             </FinopsFold>
 
             <SeatsFold report={report} isCurrentMonth={isCurrentMonth} openai={openai} claudeShown={claudeShown} />

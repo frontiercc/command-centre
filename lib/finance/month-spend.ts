@@ -8,7 +8,7 @@
  */
 import { buildChargeback, type ChargebackReport } from '@/lib/finance/chargeback';
 import { currentPeriod } from '@/lib/finance/period';
-import { priorPeriod } from '@/lib/finance/spend-review';
+import { monthToCompare } from '@/lib/finance/months';
 
 export interface MonthSpend {
   products: Array<{ label: string; usd: number }>;
@@ -30,9 +30,11 @@ export async function monthSpend(
   const period = currentPeriod(nowS);
   // Only these people's rows are read; the whole organisation's spend is not needed here.
   const only = { userIds: [...ids] };
-  const [cur, last] = await Promise.all([buildChargeback(period, nowS, {}, only), buildChargeback(priorPeriod(period), nowS, {}, only)]);
-  const sum = (r: ChargebackReport) => {
+  const previous = await monthToCompare(period, nowS);
+  const [cur, last] = await Promise.all([buildChargeback(period, nowS, {}, only), previous ? buildChargeback(previous, nowS, {}, only) : null]);
+  const sum = (r: ChargebackReport | null) => {
     const t = { cowork: 0, code: 0, chatgpt: 0, codex: 0 };
+    if (!r) return t;
     for (const u of [...r.costCentres.flatMap(c => c.users), ...r.unallocated.users]) {
       if (!ids.has(u.userId)) continue;
       t.cowork += u.coworkUsd; t.code += u.codeUsd; t.chatgpt += u.chatgptUsd ?? 0; t.codex += u.codexUsd ?? 0;

@@ -9,7 +9,7 @@ import { useToast } from '@/components/shared/ToastProvider';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
 import { Panel, Tag, Muted, T, B, cx } from '@/components/precision/ui';
 import { sortByLabel, sortLabels } from '@/lib/ui/alphabetical';
-import LinkedPersonSelect from './LinkedPersonSelect';
+import PersonSelect from '@/components/shared/PersonSelect';
 import { CHECKBOX, ROW_LINK, FormField, Modal, RolePill, Switch, relativeTime, type AdminUser, type AgentRow } from './parts';
 
 export default function UsersPanel({ initialUsers, agents, currentUserId, departments }: {
@@ -19,7 +19,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
   /** Departments on monitored users. */
   departments: string[];
 }) {
-  const sortedAgents = useMemo(() => sortByLabel(agents, a => a.display_name ?? a.id), [agents]);
+  const people = useMemo(() => sortByLabel(agents.map(a => ({ id: a.id, label: a.display_name ?? a.id })), p => p.label), [agents]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>(initialUsers);
   const [linkingAgentFor, setLinkingAgentFor] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -500,11 +500,14 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                             : <span className="text-[#B3B3B3]">not applicable</span>}
                         </td>
                         <td className={T.td}>
-                          <LinkedPersonSelect
+                          <PersonSelect
                             value={user.linkedCoworkUserId ?? ''}
-                            people={sortedAgents}
+                            people={people}
+                            empty="Not linked"
                             disabled={linkingAgentFor === user.id}
-                            onChange={id => handleLinkAgent(user.id, id)}
+                            onChange={id => handleLinkAgent(user.id, id || null)}
+                            className="py-1 max-w-[160px] disabled:opacity-50"
+                            title="Link this sign-in to the same person in Claude telemetry"
                           />
                         </td>
                         <td className={T.td}>

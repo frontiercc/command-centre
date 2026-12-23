@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Stores one file's records in a single transaction and collects the alerts to raise.
+import { saveAlertCheck } from '@/lib/alerts/alert-checks';
 import { eq, sql } from 'drizzle-orm';
 import { connectorOf } from '@/lib/compliance/session-turns';
 import { agentActionsOn, agentActionsSince, storeAgentAction } from '@/lib/agent-actions/store';
@@ -15,7 +16,7 @@ import { CONTENT_PREVIEW_CHARS, CONTENT_FULL_CHARS } from '@/lib/otel/content-li
 import { resolveOtelUser } from '@/lib/otel/resolve-user';
 import { openAiAccountOf, noteOpenAiAccount, type NewConflict } from '@/lib/openai/identity';
 import { raiseIdentityConflictAlert } from '@/lib/otel/resolve-user';
-import { OPENAI_USER_SOURCE, type OpenAiSource } from '../sources';
+import { OPENAI_SOURCE_LABELS, OPENAI_USER_SOURCE, type OpenAiSource } from '../sources';
 import { type TypedClient, storeActivity, storeSpend, takeOverReply, storeReply } from './store-rows';
 import type { OpenAiSyncStats } from './stats';
 import { type ReplyRow, interpretRecord, interpretActivity, interpretCodexAction, interpretReply } from './interpret';
@@ -221,6 +222,14 @@ export async function storeRecords(
           via: reply.platform === 'codex' ? 'a Codex reply' : 'a ChatGPT reply',
         });
       }
+    }
+
+    // The security checks, saved with the prompts they are about and made after the commit (lib/alerts/alert-checks.ts).
+    for (const a of pending) {
+      const check = { userId: a.userId, surface: a.surface, messageId: a.messageId, text: a.text };
+      const label = OPENAI_SOURCE_LABELS[a.source];
+      await saveAlertCheck(tx, { ...check, kind: 'pii', matches: a.pii, via: a.via ?? `${label} (OpenAI Compliance API)` });
+      await saveAlertCheck(tx, { ...check, kind: 'intent', matches: a.intent, product: label });
     }
 
     // The prompt's own time, never the sync's (the export runs hours behind),

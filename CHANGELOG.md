@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.4 (2026-12-23)
+
+- Improved erasure: a person's name now also goes from closed months, saved reports and alerts.
+- Improved Admin → Users: see everyone, however many people you have, and search by name or email.
+- Improved spend figures: FinOps and Spend Review only show months with complete data.
+- Improved security alerts: checks in progress now carry on after a restart.
+- Migration 0073.
+
 ## 1.8.3 (2026-12-22)
 
 - Much faster with many people, especially the Users list and Spend Review.

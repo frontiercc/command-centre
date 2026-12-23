@@ -15,3 +15,8 @@ export function currentPeriod(nowS: number): string {
 export function isCurrentMonth(period: string, nowS: number): boolean {
   return period === currentPeriod(nowS);
 }
+/** The month `by` months later (earlier when negative). */
+export function shiftPeriod(period: string, by: number): string {
+  const [y, m] = period.split('-').map(Number);
+  return currentPeriod(Date.UTC(y, m - 1 + by, 1) / 1000);
+}

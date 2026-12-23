@@ -89,6 +89,7 @@ const COVERAGE: Record<string, { status: Status; why: string }> = {
   'pulse_briefings.scope_id':            { status: 'deleted', why: 'user-scope LLM briefing prose (contains display name); org/dept rows survive' },
   'github_user_repo_stats.user_id':      { status: 'deleted', why: 'preOps' },
   'github_identity_map.user_id':         { status: 'deleted', why: 'preOps' },
+  'alert_checks.user_id':                { status: 'deleted', why: 'preOps; also cascades with the prompt (migration 0073)' },
   'cowork_messages.user_id':             { status: 'deleted', why: 'core; also holds Claude Chat prompts (surface chat) since migration 0041 dropped chat_messages' },
   'cowork_sessions.user_id':             { status: 'deleted', why: 'core' },
   'otel_events.user_id':                 { status: 'deleted', why: 'core' },

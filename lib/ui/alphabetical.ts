@@ -3,9 +3,13 @@
 // accents never split the list. Lists with a natural order (months, tiers,
 // severities, products, models by price) and rankings do not use this.
 
+// One collator for every comparison: localeCompare with options builds one each time, which takes
+// seconds over ten thousand people.
+const collator = new Intl.Collator('en-GB', { sensitivity: 'base' });
+
 /** Case- and accent-insensitive comparison of two visible labels. */
 export function compareLabels(a: string, b: string): number {
-  return a.localeCompare(b, 'en-GB', { sensitivity: 'base' });
+  return collator.compare(a, b);
 }
 
 /** A sorted copy of `items`, ordered by the label `label` returns. */

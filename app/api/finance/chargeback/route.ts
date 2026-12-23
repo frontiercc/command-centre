@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { logAccess } from '@/lib/audit/log';
+import { finopsMonths, wholeMonths } from '@/lib/finance/months';
 import { currentPeriod } from '@/lib/finance/period';
 import { keptFigures } from '@/lib/kept-figures';
 import { buildChargebackView } from '@/lib/finance/chargeback-view';
@@ -38,8 +39,14 @@ export async function GET(request: NextRequest) {
   });
   // The same for every viewer allowed in, so kept and refreshed in the background every few
   // minutes (lib/kept-figures.ts). A report with a side panel that failed is shown, never kept.
-  return NextResponse.json(await keptFigures(`chargeback:${period}`, () => buildChargebackView(period), {
-    keep: v => v.failed.length === 0,
-    force: request.nextUrl.searchParams.get('fresh') === '1',
-  }));
+  const nowS = Math.floor(Date.now() / 1000);
+  const [view, months, spendReviewMonths] = await Promise.all([
+    keptFigures(`chargeback:${period}`, () => buildChargebackView(period), {
+      keep: v => v.failed.length === 0,
+      force: request.nextUrl.searchParams.get('fresh') === '1',
+    }),
+    finopsMonths(nowS),
+    wholeMonths(nowS),
+  ]);
+  return NextResponse.json({ ...view, months, spendReviewMonths });
 }

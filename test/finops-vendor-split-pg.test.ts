@@ -63,6 +63,10 @@ beforeAll(async () => {
   const t = await createTestDatabase();
   sql = t.sql;
   cleanup = t.cleanup;
+  // Kept long enough that every month below is whole (lib/finance/months.ts).
+  const { setConfigValue } = await import('@/lib/config');
+  await setConfigValue('retentionCoworkDays', '730');
+  await setConfigValue('retentionCodeDays', '730');
   for (const [i, dept] of DEPTS.entries()) {
     await sql.run(
       `INSERT INTO users (id, email, display_name, source, department, first_seen_at, last_seen_at) VALUES (?, ?, ?, 'otel', ?, ?, ?)`,

@@ -51,6 +51,7 @@ export const JOB_CATALOG: readonly JobCatalogEntry[] = [
   { name: 'pulse_cio_briefing', label: 'Executive briefing', infrequent: true },
   { name: 'weekly_digest', label: 'Weekly digest' },
   { name: 'anomaly_detection', label: 'Anomaly detection', infrequent: true },
+  { name: 'alert_checks', label: 'Security alert checks' },
   { name: 'system_health_alerts', label: 'System health alerts' },
   { name: 'alerts_slack_sweep', label: 'High-priority alerts to Slack and Teams' },
 ];

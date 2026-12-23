@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Postgres coverage for the Users group of
-// lib/db/queries.ts: getUsers, getDeactivatedUsers, deactivateUser,
+// lib/db/queries.ts: getUsers, getUsersPage, deactivateUser,
 // reactivateUser, getUserById, getActiveUsersThisWeek, getActiveUsersLastWeek.
 //
 // getActiveUsersThisWeek is the interesting one — a UNION of two per-surface
@@ -31,7 +31,7 @@ async function runSpec(): Promise<void> {
     const { schema } = await import('@/lib/db/schema');
     const queries = await import('@/lib/db/queries');
     const {
-      getUsers, getDeactivatedUsers, deactivateUser, reactivateUser, getUserById,
+      getUsers, getUsersPage, deactivateUser, reactivateUser, getUserById,
       getActiveUsersThisWeek, getActiveUsersLastWeek,
     } = queries;
 
@@ -82,12 +82,35 @@ async function runSpec(): Promise<void> {
     // ── getUsers: excludes deactivated by default, includes with flag ───
     const activeUsers = await getUsers();
     expect(activeUsers.map((u) => u.id).sort()).toEqual(['user-1', 'user-2', 'user-3']);
-    const allUsers = await getUsers(500, true);
+    const allUsers = await getUsers(true);
     expect(allUsers.length).toBe(4);
 
-    // ── getDeactivatedUsers ───────────────────────────────────────────────
-    const deactivated = await getDeactivatedUsers();
+    // ── getUsersPage ───────────────────────────────────────────────
+    const deactivated = (await getUsersPage({ deactivated: true })).users;
     expect(deactivated.map((u) => u.id)).toEqual(['user-4']);
+
+    // ── getUsersPage: everyone is reachable, once, past any number of people ──
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (client as any).insert(schema.users).values(Array.from({ length: 1234 }, (_, i) => ({
+      id: `bulk-${i}`, email: `bulk${i}@test.local`, display_name: i === 1200 ? 'Zoë 100%_Sure' : `Bulk ${i}`,
+      // Many share a time and some were never active, as after an import.
+      last_seen_at: i % 7 === 0 ? null : NOW - 30 * DAY - (i % 3), first_seen_at: null,
+    })));
+    const first = await getUsersPage({});
+    expect(first).toMatchObject({ total: 1237, page: 1, pageSize: 50 });
+    expect(first.users[0].id).toBe('user-1');
+    const seen: string[] = [];
+    for (let p = 1; p <= 25; p++) seen.push(...(await getUsersPage({ page: p })).users.map(u => u.id));
+    expect(seen).toHaveLength(1237);
+    expect(new Set(seen).size).toBe(1237);
+    // Past the end is the last page, so deleting the last row on it never leaves an empty screen.
+    expect(await getUsersPage({ page: 99 })).toMatchObject({ page: 25, total: 1237 });
+    // Search is by name or email, any case, and takes % and _ as typed.
+    expect((await getUsersPage({ search: ' BULK1199@ ' })).users.map(u => u.id)).toEqual(['bulk-1199']);
+    expect((await getUsersPage({ search: '100%_' })).users.map(u => u.id)).toEqual(['bulk-1200']);
+    expect(await getUsersPage({ search: 'nobody' })).toMatchObject({ total: 0, page: 1, users: [] });
+    expect((await getUsers()).length).toBe(1237);
+    await (client as unknown as { execute: (q: unknown) => Promise<unknown> }).execute("DELETE FROM users WHERE id LIKE 'bulk-%'");
 
     // ── getActiveUsersThisWeek: UNION(last_seen_at, cowork_messages) ────
     // user-1 (last_seen), user-4 (last_seen), user-2 (via cowork) = 3.
@@ -111,13 +134,13 @@ async function runSpec(): Promise<void> {
     expect(deactivatedUser3?.deactivated_at).not.toBeNull();
     expect(typeof deactivatedUser3?.deactivated_at).toBe('number');
     expect(deactivatedUser3?.deactivation_reason).toBe('integration-test');
-    expect((await getDeactivatedUsers()).map((u) => u.id).sort()).toEqual(['user-3', 'user-4']);
+    expect(((await getUsersPage({ deactivated: true })).users).map((u) => u.id).sort()).toEqual(['user-3', 'user-4']);
 
     await reactivateUser('user-3');
     const reactivatedUser3 = await getUserById('user-3');
     expect(reactivatedUser3?.deactivated_at).toBeNull();
     expect(reactivatedUser3?.deactivation_reason).toBeNull();
-    expect((await getDeactivatedUsers()).map((u) => u.id)).toEqual(['user-4']);
+    expect(((await getUsersPage({ deactivated: true })).users).map((u) => u.id)).toEqual(['user-4']);
   } finally {
     await cleanup();
   }

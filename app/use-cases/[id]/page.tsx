@@ -3,7 +3,7 @@
 
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
@@ -136,6 +136,8 @@ export default function UseCaseDetailPage() {
   const [savingCanvas, setSavingCanvas] = useState(false);
 
   const [users, setUsers] = useState<UserOption[]>([]);
+  // Built once per list: typing in the page's other fields must not sort and draw everyone again.
+  const ownerOptions = useMemo(() => sortByLabel(users, userLabel).map(u => <option key={u.id} value={u.id}>{userLabel(u)}</option>), [users]);
   const [savingOwner, setSavingOwner] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [savingStrategic, setSavingStrategic] = useState(false);
@@ -523,9 +525,7 @@ export default function UseCaseDetailPage() {
                     className={inputCls}
                   >
                     <option value="">Unassigned</option>
-                    {sortByLabel(users, userLabel).map(u => (
-                      <option key={u.id} value={u.id}>{userLabel(u)}</option>
-                    ))}
+                    {ownerOptions}
                   </select>
                 </div>
                 <div className="pt-3 border-t border-[#F2F2F2]">

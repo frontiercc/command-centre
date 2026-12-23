@@ -4,6 +4,7 @@
 'use client';
 
 import { B, Notice } from '@/components/precision/ui';
+import { monthOptions } from '@/lib/finance/month-options';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -16,20 +17,10 @@ export function monthName(period: string): string {
   return `${MONTH_NAMES[m - 1]} ${y}`;
 }
 
-/** Last 12 calendar months in UTC, the period Anthropic's monthly limits reset on. */
-export function monthOptions(): { value: string; label: string }[] {
-  const now = new Date();
-  const out: { value: string; label: string }[] = [];
-  for (let i = 0; i < 12; i++) {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
-    const value = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-    const name = `${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-    out.push({ value, label: i === 0 ? `${name} (month to date)` : name });
-  }
-  return out;
-}
-
-export function MonthPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function MonthPicker({ months, value, onChange }: {
+  /** The months the server offers; undefined until it has answered. */
+  months: string[] | undefined; value: string; onChange: (v: string) => void;
+}) {
   return (
     <label className="inline-flex items-center gap-1.5 text-[13px] text-[#666666]">
       Month
@@ -39,7 +30,7 @@ export function MonthPicker({ value, onChange }: { value: string; onChange: (v: 
         className={B.select}
         aria-label="Month"
       >
-        {monthOptions().map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+        {monthOptions(months, value).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     </label>
   );

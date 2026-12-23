@@ -11,6 +11,7 @@ import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { logAccess } from '@/lib/audit/log';
 import { promptTextVisibleFor } from '@/lib/auth/content-access';
 import { errorResponse } from '@/lib/api/errors';
+import { wholeMonths } from '@/lib/finance/months';
 import { currentPeriod, monthBounds } from '@/lib/finance/period';
 import { officeSpendByUser, summariseOfficeSpend } from '@/lib/finance/office-spend';
 import { buildSpendReview, pageColleagues } from '@/lib/finance/spend-review';
@@ -69,6 +70,7 @@ export async function GET(
     const office = officeShown ? await officeSpendByUser(start, end, userId).then(summariseOfficeSpend).catch(() => undefined) : null;
     return NextResponse.json({
       ...review,
+      months: await wholeMonths(nowS),
       office,
       officeShown,
       isCurrentMonth: isCurrent,

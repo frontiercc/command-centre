@@ -103,6 +103,8 @@ export interface SpendReviewIndex {
   unpricedModels: string[];
   summary: {
     totalUsd: number;
+    /** False when retention has started on last month: no change can be worked out, for anyone. */
+    priorKept?: boolean;
     priorTotalUsd: number | null;
     /** Claude / OpenAI split of totalUsd: FinOps's own. Present only with that split (ChatGPT and Codex connected and shown). */
     vendors?: { claudeUsd: number; openaiUsd: number };

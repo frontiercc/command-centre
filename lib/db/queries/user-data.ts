@@ -14,6 +14,7 @@ import type { OtelEvent, ComplianceEvent } from './events';
 import type { AnalyticsSnapshot } from './snapshots';
 import type { Alert } from './alerts';
 import { rowsAffected } from './shared';
+import { ERASURE_ALERT_TITLE, erasureAlertText, eraseFromFinishedRecords } from '@/lib/privacy/erased-records';
 
 // ─── GDPR & Data Governance ──────────────────────────────────────────────
 
@@ -111,11 +112,20 @@ export async function deleteUserData(userId: string): Promise<{
   const client = await getTypedClient();
   const u = schema.users;
 
-  // Check user exists — also resolve a human-readable label now, before
-  // deletion wipes it, so the GDPR alert below doesn't read as a bare UUID.
+  // Check user exists, and note every name and email they are known by before
+  // deletion wipes them: closed months and saved reports are cleared by name.
   const userRows = await client.select({ id: u.id, display_name: u.display_name, email: u.email }).from(u).where(eq(u.id, userId)).limit(1);
   if (userRows.length === 0) return null;
-  const personLabel = userRows[0].display_name || userRows[0].email || userId;
+  const au = schema.adminUsers;
+  const accounts = await client.select({ display_name: au.display_name, email: au.email }).from(au)
+    .where(userRows[0].email ? or(eq(au.linked_cowork_user_id, userId), eq(au.email, userRows[0].email)) : eq(au.linked_cowork_user_id, userId));
+  const known = [userRows[0], ...accounts];
+  const distinct = (values: (string | null)[]) => [...new Set(values.map(v => v?.trim()).filter((v): v is string => !!v))];
+  const person = {
+    userId,
+    names: distinct(known.map(k => k.display_name)).filter(n => !n.includes('@')),
+    emails: distinct(known.flatMap(k => [k.email, k.display_name?.includes('@') ? k.display_name : null])),
+  };
 
   const counts = { cowork_messages: 0, cowork_sessions: 0, otel_events: 0, compliance_events: 0, analytics_snapshots: 0, alerts: 0 };
 
@@ -152,11 +162,16 @@ export async function deleteUserData(userId: string): Promise<{
       user_id: null,
       alert_type: 'policy',
       severity: 'medium',
-      title: 'User data erased (GDPR)',
-      explanation: `All data for ${personLabel} (${userId}) permanently deleted by admin on ${new Date().toISOString()}. Reason: GDPR erasure request.`,
+      title: ERASURE_ALERT_TITLE,
+      // The identifier only: the access audit log holds who was erased, and by whom.
+      explanation: erasureAlertText(userId, new Date().toISOString()),
       status: 'open',
       generated_at: nowS,
     });
+
+    // Closed FinOps months and saved reports are finished text: the person
+    // becomes "Erased person" there and every amount stays as it was.
+    await eraseFromFinishedRecords(tx, person);
 
     // Deletion order matters: child tables must be cleared before their
     // parents. cowork_messages is a parent of pulse_classifications,
@@ -168,6 +183,7 @@ export async function deleteUserData(userId: string): Promise<{
     // the original try/catch's error tolerance per statement.
     type Op = (h: typeof tx) => Promise<void>;
     const preOps: Op[] = [
+      async (h) => { await h.delete(schema.alertChecks).where(eq(schema.alertChecks.user_id, userId)); },
       async (h) => { await h.delete(schema.pulseSkillRuns).where(eq(schema.pulseSkillRuns.user_id, userId)); },
       async (h) => { await h.delete(schema.pulseClassifications).where(eq(schema.pulseClassifications.user_id, userId)); },
       async (h) => { await h.delete(schema.pulseEvents).where(eq(schema.pulseEvents.user_id, userId)); },

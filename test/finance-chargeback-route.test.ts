@@ -49,6 +49,8 @@ vi.mock('@/lib/finance/chargeback', () => ({
   buildChargeback: buildChargebackMock,
 }));
 
+vi.mock('@/lib/finance/months', () => ({ finopsMonths: async () => ['2026-03', '2025-01'], wholeMonths: async () => ['2026-03'] }));
+
 const officeSpendMock = vi.fn(async () => []);
 vi.mock('@/lib/finance/office-spend', async (orig) => {
   const actual = await orig<typeof import('@/lib/finance/office-spend')>();

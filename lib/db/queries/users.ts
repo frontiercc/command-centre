@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // People: list, look up, deactivate and count the active ones.
-import { desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { getTypedClient } from '../client';
 import { schema } from '../schema';
 import { rawAll } from '@/lib/db/raw';
@@ -23,20 +23,45 @@ export interface User {
 
 // ─── Users ────────────────────────────────────────────────────────────────
 
-export async function getUsers(limit: number = 500, includeDeactivated = false): Promise<User[]> {
+/** Everyone, most recently active first. */
+export async function getUsers(includeDeactivated = false): Promise<User[]> {
   const db = await getTypedClient();
   const t = schema.users;
-  const rows = includeDeactivated
-    ? await db.select().from(t).orderBy(desc(t.last_seen_at)).limit(limit)
-    : await db.select().from(t).where(isNull(t.deactivated_at)).orderBy(desc(t.last_seen_at)).limit(limit);
+  const rows = await db.select().from(t)
+    .where(includeDeactivated ? undefined : isNull(t.deactivated_at))
+    .orderBy(desc(t.last_seen_at));
   return rows as User[];
 }
 
-export async function getDeactivatedUsers(): Promise<User[]> {
+export interface UsersPage {
+  users: User[];
+  /** Everyone who matches, across all pages. */
+  total: number;
+  /** The page returned: the last one when a later page was asked for. */
+  page: number;
+  pageSize: number;
+}
+
+export const USERS_PAGE_SIZE = 50;
+
+/** One page of active or deactivated people, optionally those whose name or email contains `search`. */
+export async function getUsersPage({ deactivated = false, search = '', page = 1 }: {
+  deactivated?: boolean; search?: string; page?: number;
+}): Promise<UsersPage> {
   const db = await getTypedClient();
   const t = schema.users;
-  const rows = await db.select().from(t).where(isNotNull(t.deactivated_at)).orderBy(desc(t.deactivated_at));
-  return rows as User[];
+  const term = search.trim().toLowerCase();
+  const where = and(
+    deactivated ? isNotNull(t.deactivated_at) : isNull(t.deactivated_at),
+    term ? sql`position(${term} in lower(COALESCE(${t.display_name}, '') || ' ' || ${t.email})) > 0` : undefined,
+  );
+  const total = Number((await db.select({ n: sql<number | string>`COUNT(*)` }).from(t).where(where))[0]?.n ?? 0);
+  const shown = Math.min(Math.max(1, page), Math.max(1, Math.ceil(total / USERS_PAGE_SIZE)));
+  // The id settles ties, so nobody is on two pages or on none.
+  const rows = await db.select().from(t).where(where)
+    .orderBy(sql`${deactivated ? t.deactivated_at : t.last_seen_at} DESC NULLS LAST`, t.id)
+    .limit(USERS_PAGE_SIZE).offset((shown - 1) * USERS_PAGE_SIZE);
+  return { users: rows as User[], total, page: shown, pageSize: USERS_PAGE_SIZE };
 }
 
 export async function deactivateUser(id: string, reason: string): Promise<void> {

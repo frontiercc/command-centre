@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import {
   getUsers,
-  getDeactivatedUsers,
+  getUsersPage,
   getUserById,
   getUserAdoptionHealth,
   getUserPrimarySurface,
@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
     const includeAll = params.get('all') === 'true';
-    const rows = await getUsers(includeAll ? 100000 : undefined, includeAll);
+    const rows = await getUsers(includeAll);
     if (canAccessCorePlatform(session.role)) {
       return NextResponse.json(rows.map(u => ({
         id: u.id, display_name: u.display_name, email: u.email, department: u.department ?? null,
@@ -64,10 +64,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(departments.map(department => ({ department })));
   }
 
-  // Return deactivated users list
+  // Admin → Users, Deactivated tab: one page of them.
+  const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
+  const search = (params.get('q') ?? '').slice(0, 200);
   if (params.get('deactivated') === 'true') {
-    const deactivated = await getDeactivatedUsers();
-    return NextResponse.json(deactivated);
+    return NextResponse.json(await getUsersPage({ deactivated: true, search, page }));
   }
 
   const id = params.get('id');
@@ -108,14 +109,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(detail);
   }
 
-  // `all=true` — every user (incl. deactivated), no 500 cap. Used by filter
-  // dropdowns (e.g. the Audit Log) that must offer every user regardless of
-  // recency/deactivation, as opposed to the default recent-active-500 list
-  // other callers (admin/users, reports, library, etc.) rely on.
+  // `page=N` (and `q=`): one page of active people, for Admin → Users. Without
+  // it, everyone active; `all=true` adds deactivated people, for filters such
+  // as the Audit Log's that must offer them too.
   const includeAll = params.get('all') === 'true';
 
+  const paged = params.has('page') ? await getUsersPage({ search, page }) : null;
+
   const [users0, alertMap, adoptionMap, surfaceMap, messageMap] = await Promise.all([
-    getUsers(includeAll ? 100000 : undefined, includeAll),
+    paged ? paged.users : getUsers(includeAll),
     getAllUserOpenAlertCounts(),
     getAllUserAdoptionHealth(),
     getAllUserPrimarySurfaces(),
@@ -130,7 +132,7 @@ export async function GET(request: NextRequest) {
     open_alerts: alertMap.get(user.id) ?? 0,
   }));
 
-  return NextResponse.json(users);
+  return NextResponse.json(paged ? { ...paged, users } : users);
 }
 
 export async function PUT(request: NextRequest) {

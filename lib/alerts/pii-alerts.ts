@@ -65,6 +65,12 @@ export const TITLES: Record<string, string> = {
   br_phone: 'Brazilian phone number detected',
 };
 
+/** The first `max` characters, never half of one: PostgreSQL refuses JSON holding half an emoji. */
+export function cutWhole(text: string, max: number): string {
+  // A stray half anywhere in the text (an upstream cut) is dropped too.
+  return text.slice(0, max).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+}
+
 // ── Public API ───────────────────────────────────────────────────────────
 
 /**
@@ -151,7 +157,7 @@ export async function createPiiAlertsWithDedup(
           message_id: messageId,
           pii_type: piiType,
           masked_value: masked,
-          evidence: evidence.slice(0, 200),
+          evidence: cutWhole(evidence, 200),
         }),
       });
     }

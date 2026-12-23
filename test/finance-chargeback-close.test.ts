@@ -14,7 +14,8 @@ const SEED_NOW = Math.floor(Date.now() / 1000);
 const cfg = { chargebackEnabled: true };
 vi.mock('@/lib/config', () => ({
   getAllConfig: () => cfg,
-  getConfigValue: () => undefined,
+  // April 2026 stays inside retention; older months than ten years do not.
+  getConfigValue: (key: string) => (key.startsWith('retention') ? '3650' : undefined),
 }));
 
 let sessionResult: { authenticated: boolean; role?: string; userId?: string; email?: string };

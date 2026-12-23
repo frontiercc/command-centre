@@ -10,10 +10,11 @@ import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useOpenAiOnly } from '@/components/shared/VendorSwitch';
 import { CostDrivers } from '@/components/finance/ModelEfficiencySection';
-import { MonthPicker, monthOptions, monthName, money, UpdatedLine } from '@/components/spend-review/shared';
+import { MonthPicker, monthName, money, UpdatedLine } from '@/components/spend-review/shared';
 import { PageBody, Toolbar, Panel, PanelFoot, Strip, Figure, B, Tag, Notice, Muted } from '@/components/precision/ui';
 import { formatModelLabel } from '@/lib/pulse/code/model-label';
 import OfficeSpendPanel from '@/components/finance/OfficeSpendPanel';
+import { monthFromLink, monthOption } from '@/lib/finance/month-options';
 import { useAskPageNote } from '@/components/ask/useAskAvailable';
 import type { Surface, Review } from '@/components/finance/spend-review/types';
 import { OpenAiContext, TierNamesContext } from '@/components/finance/spend-review/names';
@@ -30,7 +31,7 @@ function SpendReviewContent() {
   const params = useParams<{ userId: string }>();
   const search = useSearchParams();
   const userId = decodeURIComponent(params.userId);
-  const [period, setPeriod] = useState(() => search.get('period') || monthOptions()[0].value);
+  const [period, setPeriod] = useState(() => monthFromLink(search.get('period')));
   useAskPageNote('spend-review-person', `This person's Spend Review shows the calendar month ${period}.`);
   const [data, setData] = useState<Review | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,7 +49,11 @@ function SpendReviewContent() {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Couldn't load this page. Try again.");
         return r.json();
       })
-      .then(setData)
+      .then(d => {
+        // A link to a month no longer offered opens this month instead.
+        if (d.months && !d.months.includes(period)) { setPeriod(d.months[0]); return; }
+        setData(d);
+      })
       .catch(e => setError(e.message))
       .finally(() => { setLoading(false); setRefreshing(false); });
   }, [userId, period, refreshKey]);
@@ -87,7 +92,7 @@ function SpendReviewContent() {
           }
         >
           <UpdatedLine at={data?.updatedAt} refreshing={refreshing} onRefresh={() => { setRefreshing(true); setRefreshKey(k => k + 1); }} />
-          <MonthPicker value={period} onChange={p => { setRefreshKey(0); setPeriod(p); }} />
+          <MonthPicker months={data?.months} value={period} onChange={p => { setRefreshKey(0); setPeriod(p); }} />
         </Toolbar>
 
         {loading && <LoadingSpinner />}
@@ -133,11 +138,11 @@ function SpendReviewContent() {
             {data.isCurrentMonth && data.totals.sessions < EARLY_MONTH_SESSIONS && (
               <Notice
                 tone="info"
-                action={
-                  <button type="button" onClick={() => setPeriod(monthOptions()[1].value)} className={B.link}>
-                    See {monthOptions()[1].label}
+                action={data.months?.[1] && (
+                  <button type="button" onClick={() => setPeriod(data.months![1])} className={B.link}>
+                    See {monthOption(data.months[1]).label}
                   </button>
-                }
+                )}
               >
                 {data.totals.sessions === 0 ? 'Nothing yet this month.' : `Only ${data.totals.sessions} session${data.totals.sessions === 1 ? '' : 's'} so far this month.`}
               </Notice>

@@ -11,6 +11,7 @@
 // immutable snapshot against it. Reports run over an arbitrary start/end. We
 // therefore resolve the month containing the report's END date and say so in
 // the output rather than silently implying the figures match the report window.
+import { partMonthNote } from '@/lib/finance/months';
 import { buildChargeback, type ChargebackReport, type SurfaceSpend } from '@/lib/finance/chargeback';
 import { splitTokens, tokensText } from '@/lib/ui/tokens';
 import { buildModelEfficiency, type ModelEfficiencyReport } from '@/lib/finance/model-efficiency';
@@ -248,7 +249,8 @@ export async function buildFinopsSection(periodStart: string, periodEnd: string)
   const openaiEff = report.vendors
     ? { chatgpt: await buildModelEfficiency('chatgpt', period), codex: await buildModelEfficiency('codex', period) }
     : null;
-  return renderFinopsSection(report, codeEff, coworkEff, periodStart, periodEnd, openaiEff, await reportOfficeSpend(period));
+  return renderFinopsSection(report, codeEff, coworkEff, periodStart, periodEnd, openaiEff, await reportOfficeSpend(period))
+    + await partMonthNote(period, Math.floor(Date.now() / 1000));
 }
 
 /** The month's Office estimate for a report, or null when hidden (Admin → Work Pulse) or failing. */

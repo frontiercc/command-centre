@@ -18,12 +18,10 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
 import { textToJsonValue } from '@/lib/db/json';
-import { detectPiiWithMatches, type PiiMatch } from '@/lib/pii/detect';
+import { detectPiiWithMatches } from '@/lib/pii/detect';
 import { detectIntent } from '@/lib/intent/detect';
 import { getCustomCategories } from '@/lib/intent/custom';
-import { createIntentAlerts } from '@/lib/alerts/intent-alerts';
-import { createPiiAlertsWithDedup } from '@/lib/alerts/pii-alerts';
-import { recordPiiAlertFailure } from '@/lib/alerts/pii-alert-failure';
+import { type AlertCheck, saveAlertCheck, startAlertChecks } from '@/lib/alerts/alert-checks';
 import { extractUploadedFilenames, createFileUploadAlerts } from '@/lib/alerts/file-upload-alerts';
 import { isKnownAnthropicSkill, anthropicSkillDescription } from '@/lib/library/known-anthropic-skills';
 import { resolveCodifiedSkillName } from '@/lib/library/codified-skill-name';
@@ -152,43 +150,6 @@ function getNumericAttr(attributes: OtlpAttr[], key: string): number | null {
   }
   return null;
 }
-
-type PendingPiiAlert = { piiMatches: PiiMatch[]; prompt: string; messageId: string; via?: string } | null;
-
-/**
- * Fires a deferred PII alert captured during the sync db.transaction()
- * callback (see the `pendingPiiAlert` comment at its declaration site
- * below). Deliberately a standalone function rather than an inline
- * `if (pendingPiiAlert) { ... pendingPiiAlert.piiMatches ... }` block: a `let`
- * variable that's ONLY ever assigned inside a nested closure has its
- * assignment invisible to TypeScript's control-flow analysis at the outer
- * call site, so the compiler narrows `if (pendingPiiAlert)` to `never`
- * rather than the object type — `never.piiMatches` is then a hard type error.
- * Passing the same value as a plain function ARGUMENT doesn't hit this
- * (`never` is assignable to anything), which is why `pendingFileUploadFilenames`
- * two lines below never needed this treatment — but this call needs to
- * access two named fields, so it gets its own narrowing scope via the
- * parameter binding instead.
- */
-async function firePendingPiiAlert(
-  userId: string,
-  pending: PendingPiiAlert,
-): Promise<void> {
-  if (!pending) return;
-  await createPiiAlertsWithDedup(userId, pending.piiMatches, pending.prompt, pending.messageId, 'cowork', pending.via);
-}
-
-type PendingIntentAlert = { matches: ReturnType<typeof detectIntent>; prompt: string; messageId: string } | null;
-
-/** Fires a deferred intent alert after the record commits; a standalone function for the same narrowing reason as firePendingPiiAlert. */
-async function firePendingIntentAlert(
-  userId: string,
-  pending: PendingIntentAlert,
-): Promise<void> {
-  if (!pending) return;
-  await createIntentAlerts(userId, 'cowork', pending.messageId, pending.prompt, pending.matches);
-}
-
 
 /**
  * Process an OTLP Logs payload (resourceLogs), routing each claude_code.* event
@@ -362,25 +323,13 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
           result.sessionsCreated++;
         }
 
-        // createPiiAlertsWithDedup and createFileUploadAlerts are both async
-        // (Phase 3 — they call the converted insertAlert). Their inputs are
-        // captured here during the transaction and the real calls happen
-        // AFTER processRecord() commits, so neither can write an alert for a
-        // record that never became durable.
-        // They differ from each other past that point:
-        //   - createFileUploadAlerts is still AWAITED, so its failures land
-        //     in result.errors and its count merges into result.alertsFired.
-        //     It is pure pattern matching with no model call.
-        //   - createPiiAlertsWithDedup is FIRE-AND-FORGET with .catch(),
-        //     matching the createIntentAlerts idiom, because it now makes a
-        //     Claude call (the shape-only confirmation check) and a model
-        //     call must never sit inside ingest request handling. Its
-        //     failures are logged, not returned, and result.alertsFired no
-        //     longer counts PII alerts at all.
-        let pendingPiiAlert: PendingPiiAlert = null;
-        // Intent alerts are deferred the same way, so none is written for a
-        // record whose transaction rolls back.
-        let pendingIntentAlert: PendingIntentAlert = null;
+        // Security checks for this record: saved in its transaction, made after
+        // the commit (lib/alerts/alert-checks.ts). They ask Claude, which must
+        // never happen inside ingest request handling; a failed one is recorded
+        // in error_events and tried again.
+        const checks: AlertCheck[] = [];
+        // File upload alerts are pattern matching with no model call, so they are
+        // awaited after the commit and their failures land in result.errors.
         let pendingFileUploadFilenames: string[] | null = null;
 
         try {
@@ -428,12 +377,7 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
                   if (piiMatches.length > 0) {
                     flagged = 1;
                     flagReason = `PII detected: ${piiMatches.map((m) => m.type).join(', ')}`;
-                    // Deferred to after the withTx commits — see comment above
-                    // the `try` block for this record. result.alertsFired is
-                    // incremented after the deferred call succeeds (not
-                    // here), so a write failure lands in result.errors
-                    // instead of an optimistic count.
-                    pendingPiiAlert = { piiMatches, prompt, messageId };
+                    checks.push({ kind: 'pii', surface: 'cowork', userId: resolvedUserId, messageId, text: prompt, matches: piiMatches });
                   }
                 }
 
@@ -499,7 +443,7 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
                 // Intent alerts — async AI assessment enriches flag_reason with (severity).
                 // Deferred to after the withTx commits, like the PII alert above.
                 if (!isRedacted && intentMatches.length > 0) {
-                  pendingIntentAlert = { matches: intentMatches, prompt, messageId };
+                  checks.push({ kind: 'intent', surface: 'cowork', userId: resolvedUserId, messageId, text: prompt, matches: intentMatches });
                 }
                 break;
               }
@@ -726,7 +670,7 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
                 if (!stored) { result.skipped++; break; }
                 result.logsInserted++;
                 const replyPii = detectPiiWithMatches(stored.reply.opening);
-                if (replyPii.length > 0) pendingPiiAlert = { piiMatches: replyPii, prompt: stored.reply.opening, messageId: stored.messageId, via: 'a Claude reply' };
+                if (replyPii.length > 0) checks.push({ kind: 'pii', surface: 'cowork', userId: resolvedUserId, messageId: stored.messageId, text: stored.reply.opening, matches: replyPii, via: 'a Claude reply' });
                 break;
               }
 
@@ -735,27 +679,9 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
                 result.skipped++;
                 break;
             }
+            for (const check of checks) await saveAlertCheck(tx, check);
           });
-          // Fire-and-forget: the confirmation check inside makes a Claude call,
-          // and a model call must never sit inside OTel request handling (the
-          // per-insert Slack design was scrapped in an earlier release for exactly
-          // this). Mirrors the createIntentAlerts idiom above.
-          // NOTE: result.alertsFired no longer counts PII alerts. It still
-          // counts file-upload alerts below, which are pure pattern matching.
-          // A failure here must not vanish. The call is fire-and-forget (it
-          // makes a Claude call and must not block ingest), so it can no
-          // longer report into result.errors the way it did when it was
-          // awaited — but a PII alert that silently fails to write is a
-          // security signal lost, which is exactly what the awaited version
-          // was introduced to prevent. It is recorded in error_events instead,
-          // which is durable, admin-visible and on its own retention window.
-          firePendingPiiAlert(resolvedUserId, pendingPiiAlert).catch((e: Error) => {
-            console.error('[otel-receiver] pii alert error:', e.message);
-            void recordPiiAlertFailure('cowork', pendingPiiAlert?.messageId, e);
-          });
-          firePendingIntentAlert(resolvedUserId, pendingIntentAlert).catch((e: Error) => {
-            console.error('[otel-receiver] intent alert error:', e.message);
-          });
+          if (checks.length > 0) startAlertChecks();
           if (pendingFileUploadFilenames) {
             const alertsFired = await createFileUploadAlerts(resolvedUserId, sessionId, pendingFileUploadFilenames);
             result.alertsFired += alertsFired;

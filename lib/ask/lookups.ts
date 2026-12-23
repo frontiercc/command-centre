@@ -8,6 +8,7 @@
  * The model never reads the database. Two lookups do arithmetic in code (calculate) or end the
  * question (cannot_answer); everything else is a page's data.
  */
+import { finopsMonths, wholeMonths } from '@/lib/finance/months';
 import { NextRequest } from 'next/server';
 import type Anthropic from '@anthropic-ai/sdk';
 import { inArray } from 'drizzle-orm';
@@ -62,6 +63,14 @@ function vendorOf(input: Record<string, unknown>): Vendor {
 function periodOf(input: Record<string, unknown>): string | undefined {
   const p = str(input, 'period');
   return p && /^\d{4}-\d{2}$/.test(p) ? p : undefined;
+}
+
+/** The month asked for, or why it can't be answered: past retention, its figures would be too low. */
+async function monthAsked(input: Record<string, unknown>, months: (nowS: number) => Promise<string[]>): Promise<{ period?: string } | { result: LookupResult }> {
+  const period = periodOf(input);
+  if (!period) return {};
+  const offered = await months(Math.floor(Date.now() / 1000));
+  return offered.includes(period) ? { period } : { result: { data: { error: `${period} has no complete figures: it is past retention or in the future. Months available: ${offered.join(', ')}.` }, page: null } };
 }
 
 const VENDOR_PROP = { type: 'string', enum: ['all', 'claude', 'openai'], description: 'all = Claude and OpenAI together (the default); claude = Claude products only; openai = ChatGPT and Codex only.' } as const;
@@ -254,8 +263,10 @@ const LOOKUPS: Lookup[] = [
       input_schema: { type: 'object', properties: { period: PERIOD_PROP }, additionalProperties: false },
     },
     run: async (input, ctx) => {
+      const asked = await monthAsked(input, finopsMonths);
+      if ('result' in asked) return asked.result;
       const { GET } = await import('@/app/api/finance/chargeback/route');
-      const r = await callRoute(ctx, '/api/finance/chargeback', { period: periodOf(input) }, GET as Handler);
+      const r = await callRoute(ctx, '/api/finance/chargeback', { period: asked.period }, GET as Handler);
       if (!r.ok) return unavailable(r.status, 'FinOps');
       const b = r.body as Record<string, unknown>;
       // Cost centres without their per-person lists: the people are in top spenders.
@@ -285,8 +296,10 @@ const LOOKUPS: Lookup[] = [
       input_schema: { type: 'object', properties: { period: PERIOD_PROP }, additionalProperties: false },
     },
     run: async (input, ctx) => {
+      const asked = await monthAsked(input, wholeMonths);
+      if ('result' in asked) return asked.result;
       const { GET } = await import('@/app/api/finance/spend-review/route');
-      const r = await callRoute(ctx, '/api/finance/spend-review', { period: periodOf(input) }, GET as Handler);
+      const r = await callRoute(ctx, '/api/finance/spend-review', { period: asked.period }, GET as Handler);
       if (!r.ok) return unavailable(r.status, 'Spend Review');
       return { data: pickCompact(r.body, ['period', 'isCurrentMonth', 'summary', 'people'], { maxItems: 100 }), page: { label: 'Spend Review', href: '/finops/spend-review' } };
     },
@@ -302,8 +315,10 @@ const LOOKUPS: Lookup[] = [
       if (!q) return { data: { error: 'Name a person.' }, page: null };
       const found = await resolvePerson(ctx, q);
       if ('result' in found) return found.result;
+      const asked = await monthAsked(input, wholeMonths);
+      if ('result' in asked) return asked.result;
       const { GET } = await import('@/app/api/finance/spend-review/[userId]/route');
-      const r = await callRoute(ctx, `/api/finance/spend-review/${encodeURIComponent(found.person.id)}`, { period: periodOf(input) }, GET as Handler, { params: Promise.resolve({ userId: found.person.id }) });
+      const r = await callRoute(ctx, `/api/finance/spend-review/${encodeURIComponent(found.person.id)}`, { period: asked.period }, GET as Handler, { params: Promise.resolve({ userId: found.person.id }) });
       if (!r.ok) return unavailable(r.status, `${found.person.name}'s Spend Review`);
       return { data: { person: found.person.name, department: found.person.department, ...(pickCompact(r.body, ['period', 'totals', 'work'], { maxItems: 20 }) as object) }, page: { label: `${found.person.name} in Spend Review`, href: `/finops/spend-review/${encodeURIComponent(found.person.id)}` } };
     },

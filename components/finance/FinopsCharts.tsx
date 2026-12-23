@@ -128,7 +128,7 @@ export function SpendTrendCard({ trend, openaiOnly }: { trend: SpendTrend | null
   if (!trend || !trend.render) {
     return (
       <Panel title="Spend trend">
-        <Muted>Not enough history yet. The trend appears once 3 or more months have recorded spend.</Muted>
+        <Muted>Not enough history yet. The trend appears once 2 or more months have recorded spend.</Muted>
       </Panel>
     );
   }

@@ -949,6 +949,23 @@ export const githubPrStats = pgTable('github_pr_stats', {
     index('idx_github_pr_stats_closed').on(t.closed_at),
 ]);
 
+/** Security alert checks still to be made (lib/alerts/alert-checks.ts, migration 0073). */
+export const alertChecks = pgTable('alert_checks', {
+    id: text().primaryKey(),
+    message_id: text().notNull(),
+    user_id: text(),
+    kind: text().notNull(),
+    surface: text().notNull(),
+    payload: text().notNull(),
+    attempts: integer().notNull().default(0),
+    claimed_at: bigint({ mode: 'number' }),
+    created_at: bigint({ mode: 'number' }).notNull(),
+}, (t) => [
+    foreignKey({ columns: [t.message_id], foreignColumns: [coworkMessages.id], name: 'alert_checks_message_id_fkey' }).onDelete('cascade'),
+    index('idx_alert_checks_created').on(t.created_at),
+    index('idx_alert_checks_message').on(t.message_id),
+]);
+
 /** One row per tool call an AI agent made, while recording is on (migration 0070, lib/agent-actions/). Masked before storage. */
 export const agentActions = pgTable('agent_actions', {
     id: text().primaryKey(),
@@ -1704,6 +1721,7 @@ export const pgSchema = {
   replyOutcomeSessions,
   githubPrStats,
   agentActions,
+  alertChecks,
   coworkSessionDescriptions,
   useCaseSessionJudgements,
   coworkSessionStats,

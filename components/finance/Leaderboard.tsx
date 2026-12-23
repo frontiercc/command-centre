@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { Panel, T, Muted } from '@/components/precision/ui';
 import { SURFACE_COLOR, PRODUCT_COLOR } from '@/lib/ui/chart-colours';
 import { usdWhole } from '@/lib/finance/spend-review-format';
+import { isErasedId } from '@/lib/privacy/erased-label';
 
 export interface LeaderboardEntry {
   userId: string;
@@ -54,12 +55,16 @@ function productParts(u: LeaderboardEntry, openaiOnly: boolean) {
   return { openai, parts };
 }
 
-export default function Leaderboard({ leaderboard, period, openaiOnly = false }: { leaderboard: LeaderboardEntry[]; period?: string; openaiOnly?: boolean }) {
+export default function Leaderboard({ leaderboard, period, openaiOnly = false, spendReview = true }: {
+  leaderboard: LeaderboardEntry[]; period?: string; openaiOnly?: boolean;
+  /** False for a closed month Spend Review can no longer open: names are plain text. */
+  spendReview?: boolean;
+}) {
   const openai = leaderboard.some(u => u.chatgptUsd !== undefined);
   return (
     <Panel
       title="Top spenders"
-      right={<Link href={`/finops/spend-review${period ? `?period=${encodeURIComponent(period)}` : ''}`} className="text-[13px] font-medium text-[#1F6F8B] hover:underline">Spend Review</Link>}
+      right={spendReview && <Link href={`/finops/spend-review${period ? `?period=${encodeURIComponent(period)}` : ''}`} className="text-[13px] font-medium text-[#1F6F8B] hover:underline">Spend Review</Link>}
       flush
     >
       {leaderboard.length === 0 ? (
@@ -83,12 +88,12 @@ export default function Leaderboard({ leaderboard, period, openaiOnly = false }:
                 <tr key={u.userId} className={T.row}>
                   <td className={`${T.td} w-8 text-[12px] text-[#B3B3B3] tabular-nums`}>{i + 1}</td>
                   <td className={T.td}>
-                    <Link
+                    {!spendReview || isErasedId(u.userId) ? <span className="font-medium text-[#0A0A0A]">{u.displayName}</span> : <Link
                       href={`/finops/spend-review/${encodeURIComponent(u.userId)}${period ? `?period=${encodeURIComponent(period)}` : ''}`}
                       className="font-medium text-[#0A0A0A] hover:text-[#1F6F8B] hover:underline"
                     >
                       {u.displayName}
-                    </Link>
+                    </Link>}
                   </td>
                   <td className={`${T.td} hidden sm:table-cell`} title={parts.map(p => `${p.label} ${fmtUsd(p.usd)}`).join(' · ')}>
                     <SplitBar parts={parts} />

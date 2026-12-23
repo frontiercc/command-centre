@@ -30,12 +30,10 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
 import { textToJsonValue } from '@/lib/db/json';
-import { detectPiiWithMatches, redactPii, type PiiMatch } from '@/lib/pii/detect';
+import { detectPiiWithMatches, redactPii } from '@/lib/pii/detect';
 import { detectIntent } from '@/lib/intent/detect';
 import { getCustomCategories } from '@/lib/intent/custom';
-import { createIntentAlerts } from '@/lib/alerts/intent-alerts';
-import { createPiiAlertsWithDedup } from '@/lib/alerts/pii-alerts';
-import { recordPiiAlertFailure } from '@/lib/alerts/pii-alert-failure';
+import { type AlertCheck, saveAlertCheck, startAlertChecks } from '@/lib/alerts/alert-checks';
 import { CONTENT_PREVIEW_CHARS, CONTENT_FULL_CHARS } from '@/lib/otel/content-limits';
 import { resolveOtelUser } from '@/lib/otel/resolve-user';
 import { recordIngestFailure } from '@/lib/otel/ingest-failure';
@@ -164,12 +162,6 @@ function durationMs(span: OtlpSpan): number | null {
   return Number.isFinite(ms) && ms >= 0 ? ms : null;
 }
 
-type Pending = {
-  pii: { matches: PiiMatch[]; prompt: string; messageId: string } | null;
-  /** Raised after the span's transaction commits, like PII, so a rolled-back record never leaves an alert. */
-  intent: { matches: Parameters<typeof createIntentAlerts>[4]; prompt: string; messageId: string; label: string } | null;
-};
-
 /**
  * Process an OTLP traces payload whose resources are all `office-agent`
  * (the ingest route splits by service.name before calling this).
@@ -270,7 +262,8 @@ export async function processOfficeSpans(payload: unknown): Promise<ProcessResul
     const promptId = span.traceId ?? null;
     const product = officeProduct(getAttr(attrs, 'agent.surface'), getAttr(attrs, 'agent.vendor'));
     const occurredAt = toSeconds(span.startTimeUnixNano);
-    const pending: Pending = { pii: null, intent: null };
+    // Security checks for this prompt: saved with it, made after the commit (lib/alerts/alert-checks.ts).
+    const checks: AlertCheck[] = [];
 
     try {
       await withTx(client, async (tx) => {
@@ -306,7 +299,7 @@ export async function processOfficeSpans(payload: unknown): Promise<ProcessResul
           if (piiMatches.length) {
             flagged = 1;
             flagReason = `PII detected: ${piiMatches.map(m => m.type).join(', ')}`;
-            pending.pii = { matches: piiMatches, prompt, messageId };
+            checks.push({ kind: 'pii', surface: 'cowork', userId, messageId, text: prompt, matches: piiMatches });
           }
           const intentMatches = prompt ? detectIntent(prompt, customCategories) : [];
           if (intentMatches.length) {
@@ -350,8 +343,9 @@ export async function processOfficeSpans(payload: unknown): Promise<ProcessResul
           }
 
           if (intentMatches.length) {
-            pending.intent = { matches: intentMatches, prompt, messageId, label: officeProductLabel(product) };
+            checks.push({ kind: 'intent', surface: 'cowork', userId, messageId, text: prompt, matches: intentMatches, product: officeProductLabel(product) });
           }
+          for (const check of checks) await saveAlertCheck(tx, check);
           return;
         }
 
@@ -407,19 +401,7 @@ export async function processOfficeSpans(payload: unknown): Promise<ProcessResul
         result.logsInserted++;
       });
 
-      if (pending.pii) {
-        const pii = pending.pii;
-        createPiiAlertsWithDedup(userId, pii.matches, pii.prompt, pii.messageId, 'cowork').catch((e: Error) => {
-          console.error('[office-receiver] pii alert error:', e.message);
-          void recordPiiAlertFailure('cowork', pii.messageId, e);
-        });
-      }
-      if (pending.intent) {
-        const it = pending.intent;
-        createIntentAlerts(userId, 'cowork', it.messageId, it.prompt, it.matches, it.label).catch((e: Error) => {
-          console.error('[office-receiver] intent alert error:', e.message);
-        });
-      }
+      if (checks.length > 0) startAlertChecks();
     } catch (e) {
       result.errors.push(`Span ${name}: ${e instanceof Error ? e.message : String(e)}`);
     }

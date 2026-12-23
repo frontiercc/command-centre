@@ -290,7 +290,7 @@ An administrator can export a monitored person's data as JSON, and erase that pe
 - the actions their AI agents took, where Agent actions recorded them;
 - telemetry events, Compliance activity, analytics snapshots and alerts.
 
-Erasure deletes the person's monitoring record and every record keyed to them in one transaction; if any step fails, nothing is deleted and the failure is recorded. A build-pipeline test fails when a new table carrying a person identifier is not covered. The access audit log keeps a record of the erasure (who, when, and the erased person's identifier and email) as evidence.
+Erasure deletes the person's monitoring record and every record keyed to them in one transaction; if any step fails, nothing is deleted and the failure is recorded. In closed FinOps months, saved reports and alerts about no one person, their name becomes "Erased person"; the amounts stay as they were. A build-pipeline test fails when a new table carrying a person identifier is not covered. The access audit log keeps a record of the erasure (who, when, and the erased person's identifier and email) as evidence.
 
 Erasure removes stored data; a person's Claude client continues to send telemetry until it is stopped at the client or in Claude's administrative settings. The OpenAI sync also carries on: it imports the person's new ChatGPT and Codex activity, and if the OpenAI key is removed and added again it starts again from up to 30 days back and imports their earlier activity too. To prevent both, add the person's email to the exclusion list on **Admin → Ingestion** before you erase them. A person's sign-in account is removed separately, by deleting the account in user administration.
 

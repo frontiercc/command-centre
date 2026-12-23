@@ -19,7 +19,7 @@ import { detectPii } from '@/lib/pii/detect';
 import { replyOutputNames } from '@/lib/otel/output-name';
 import { createPiiAlerts } from '@/lib/alerts/pii-alerts';
 import { detectIntent } from '@/lib/intent/detect';
-import { createIntentAlerts } from '@/lib/alerts/intent-alerts';
+import { saveAlertCheck, startAlertChecks } from '@/lib/alerts/alert-checks';
 import { getCustomCategories } from '@/lib/intent/custom';
 import { aliasUserId } from '@/lib/otel/resolve-user';
 import { badRecordReason, syncErrorText } from '@/lib/db/bad-record';
@@ -177,7 +177,7 @@ export async function syncChat(
   let assistantMeta = 0;
   let connectors = 0;
   const pendingPiiAlerts: Array<{ flagReason: string; messageId: string; text: string }> = [];
-  const pendingIntentAlerts: Array<{ messageId: string; text: string; matches: import('@/lib/intent/types').IntentMatch[] }> = [];
+  let checksSaved = false;
 
   let afterId: string | undefined;
   let hasMore = true;
@@ -268,7 +268,11 @@ export async function syncChat(
         }
 
         if (piiHits.length > 0) pendingPiiAlerts.push({ flagReason: flagReason!, messageId: msg.id, text: promptText });
-        if (intentMatches.length > 0) pendingIntentAlerts.push({ messageId: msg.id, text: promptText, matches: intentMatches });
+        // Saved with the prompt, made after the commit (lib/alerts/alert-checks.ts).
+        if (intentMatches.length > 0) {
+          await saveAlertCheck(tx, { kind: 'intent', userId, surface: 'chat', messageId: msg.id, text: promptText, matches: intentMatches });
+          checksSaved = true;
+        }
       }
     });
 
@@ -280,11 +284,9 @@ export async function syncChat(
     for (const p of pendingPiiAlerts) {
       await createPiiAlerts(userId, p.flagReason, 'chat', p.messageId, p.text);
     }
-    for (const p of pendingIntentAlerts) {
-      createIntentAlerts(userId, 'chat', p.messageId, p.text, p.matches).catch(() => { /* must not break sync */ });
-    }
+    if (checksSaved) startAlertChecks();
     pendingPiiAlerts.length = 0;
-    pendingIntentAlerts.length = 0;
+    checksSaved = false;
 
     hasMore = page.has_more && !!page.last_id;
     afterId = page.last_id ?? undefined;

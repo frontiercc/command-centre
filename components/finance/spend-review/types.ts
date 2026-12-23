@@ -96,6 +96,8 @@ export interface Review {
   displayName: string;
   email: string | null;
   department: string | null;
+  /** The months the picker offers, newest first. */
+  months?: string[];
   period: string;
   isCurrentMonth: boolean;
   updatedAt?: number;
