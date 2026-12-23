@@ -4,7 +4,7 @@
 // lib/kept-figures.ts: the heavy pages' figures are built once, served from memory, refreshed in
 // the background (on a visit once five minutes old, and by the scheduler's refresh run), and
 // prepared from start-up for the organisation-wide pages. A failure is never kept.
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { keptFigures, clearKeptFigures, keepWarm, refreshKeptFigures, forgetKeptFigures, KEPT_FRESH_MS, REFRESH_EVERY_MS, ASKED_WITHIN_MS } from '@/lib/kept-figures';
 
 let clock = 1_000_000;
@@ -133,11 +133,12 @@ describe('refreshKeptFigures', () => {
   });
 
   it('does not keep a build that was running when its results were forgotten', async () => {
-    let finish = (_: string) => {};
+    let finish: ((_: string) => void) | undefined;
     const running = keptFigures('users:all', () => new Promise<string>(r => { finish = r; }), { now });
-    forgetKeptFigures('');
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    await forgetKeptFigures('');
     const fresh = keptFigures('users:all', async () => 'without the erased person', { now });
-    finish('with the erased person');
+    finish!('with the erased person');
     await running;
     await fresh;
     expect(await keptFigures('users:all', async () => 'unused', { now })).toBe('without the erased person');
@@ -148,7 +149,7 @@ describe('refreshKeptFigures', () => {
     const fn = async () => ++builds;
     await keptFigures('chargeback:2026-11', fn, { now });
     await keptFigures('dashboard:all', fn, { now });
-    forgetKeptFigures('chargeback:');
+    await forgetKeptFigures('chargeback:');
     expect(await keptFigures('chargeback:2026-11', fn, { now })).toBe(3);
     expect(await keptFigures('dashboard:all', fn, { now })).toBe(2);
   });

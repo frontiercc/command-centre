@@ -14,6 +14,7 @@ import type { OtelEvent, ComplianceEvent } from './events';
 import type { AnalyticsSnapshot } from './snapshots';
 import type { Alert } from './alerts';
 import { rowsAffected } from './shared';
+import { clearSharedFigures } from '@/lib/shared-figures';
 import { ERASURE_ALERT_TITLE, erasureAlertText, eraseFromFinishedRecords } from '@/lib/privacy/erased-records';
 
 // ─── GDPR & Data Governance ──────────────────────────────────────────────
@@ -286,6 +287,9 @@ export async function deleteUserData(userId: string): Promise<{
     // 5. Delete user row — CASCADE handles pulse_user_prefs,
     //    cowork_mcp_invocations, cowork_skill_invocations automatically.
     await tx.delete(schema.users).where(eq(schema.users.id, userId));
+
+    // 6. Kept page figures name people: cleared on every copy of the Hub, with the erasure itself.
+    await clearSharedFigures(tx, '');
   });
 
   return counts;

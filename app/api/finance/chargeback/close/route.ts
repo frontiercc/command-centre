@@ -61,6 +61,6 @@ export async function POST(request: NextRequest) {
   await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'finance/chargeback', action: 'WRITE', outcome: 'success', detail: `close ${period}` });
 
   // The kept FinOps figures for the month now come from the frozen snapshot.
-  forgetKeptFigures('chargeback:');
+  await forgetKeptFigures('chargeback:');
   return NextResponse.json({ ok: true, period, status: 'closed', closedAt: now, estimated: report.estimated });
 }

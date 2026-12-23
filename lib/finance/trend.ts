@@ -46,7 +46,7 @@ export function reportProductParts(report: Pick<ChargebackReport, 'grandTotalUsd
 /**
  * With `keepFinishedMonths`, a finished month's report is kept for an hour (Spend Review's rule for
  * past months, through the same cache), so a visit works out only the current month; a late row for
- * a past month shows within the hour. Without it every month is built fresh.
+ * a past month shows in about an hour. Without it every month is built fresh.
  */
 export async function buildSpendTrend(
   nowS: number,

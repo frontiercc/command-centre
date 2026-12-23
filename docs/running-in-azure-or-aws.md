@@ -25,7 +25,7 @@ Generate the secrets as long random values. Never change `CCC_ENCRYPTION_KEY` on
 
 The Hub encrypts its connection to any database other than the bundled one and verifies the certificate, so a managed database needs no extra setting, but the Hub must trust the database's certificate authority (see "If your database is Amazon RDS" below).
 
-For an evaluation, two Hub copies of 1 vCPU and 2 GB and two collector copies of 0.5 vCPU and 1 GB are a reasonable start. Size production for your telemetry volume, the number of people signing in and how long you keep data.
+For an evaluation, two Hub copies of 1 vCPU and 2 GB and two collector copies of 0.5 vCPU and 1 GB are a reasonable start. Size production for your telemetry volume, the number of people signing in and how long you keep data. Hub copies share the finished figures for the heavy organisation-wide pages through the database, so they do not each work them out.
 
 **The collector's queue.** Each running copy of the collector locks a queue slot of its own on the shared storage, so copies never write to the same queue, and a replacement takes over the slot its predecessor released and sends what was left in it. Set `OTEL_QUEUE_SLOTS` to at least the number of copies that can run at once, including during a deployment. With too few, a new copy waits up to five minutes for a slot and then fails to start.
 

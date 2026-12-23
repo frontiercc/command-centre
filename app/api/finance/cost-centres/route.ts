@@ -86,7 +86,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const res = await changeCostCentres(request);
   // A change moves spend between cost centres, so the kept FinOps figures are rebuilt.
-  if (res.ok) forgetKeptFigures('chargeback:');
+  if (res.ok) await forgetKeptFigures('chargeback:');
   return res;
 }
 

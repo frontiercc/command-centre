@@ -31,8 +31,7 @@ import { requireAdmin, getAdminSession, canAccessCorePlatform } from '@/lib/auth
 import { logAccess } from '@/lib/audit/log';
 import { recordManualDepartment } from '@/lib/directory/department-sync';
 import { tidyDepartment } from '@/lib/directory/department-rules';
-import { forgetKeptFigures } from '@/lib/kept-figures';
-import { clearSpendReviewCache } from '@/lib/finance/spend-review-cache';
+import { dropKept } from '@/lib/kept-figures';
 
 // Disable Next.js route caching — all API routes read live data from the database
 export const dynamic = 'force-dynamic';
@@ -221,9 +220,9 @@ export async function DELETE(request: NextRequest) {
     await logAccess({ ...actor, resource: 'users', action: 'DELETE', outcome: 'error', detail: `erasure requested for unknown user ${userId}` });
     return NextResponse.json({ error: 'User not found' }, { status: 404 });
   }
-  // Kept figures name people: an erased person leaves this instance's at once, not at the next refresh.
-  forgetKeptFigures('');
-  clearSpendReviewCache();
+
+  // The erasure cleared the kept figures, which name people, on every copy of the Hub; this one drops them now.
+  dropKept('');
 
   await logAccess({ ...actor, resource: 'users', action: 'DELETE', outcome: 'success', detail: `GDPR/LGPD erasure of user ${userId} (${targetEmail ?? 'no email'})` });
   return NextResponse.json({ ok: true, deleted: result });

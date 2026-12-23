@@ -92,7 +92,8 @@ describe.each([
 
   it('raises the intent alert for the stored message once the record commits', async () => {
     const result = await receiver()(payload(service, `p_commit_${service}`));
-    await settle();
+    // The alert follows the commit, a moment later on a busy machine.
+    await vi.waitFor(() => expect(intentCalls).toHaveLength(1), { timeout: 5_000 });
     expect(result.errors).toEqual([]);
     const row = await sql.get<{ id: string; surface: string }>(`SELECT id, surface FROM cowork_messages WHERE prompt_id = ?`, [`p_commit_${service}`]);
     expect(intentCalls).toEqual([{ surface: row!.surface, messageId: row!.id }]);
