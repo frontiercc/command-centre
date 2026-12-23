@@ -9,9 +9,10 @@ const CHUNK = 20_000;
 
 export type Client = Awaited<ReturnType<typeof getTypedClient>>;
 
-function chunks<T>(arr: T[]): T[][] {
+/** `arr` in parts of at most `size`. */
+export function chunks<T>(arr: T[], size = CHUNK): T[][] {
   const out: T[][] = [];
-  for (let i = 0; i < arr.length; i += CHUNK) out.push(arr.slice(i, i + CHUNK));
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
   return out;
 }
 

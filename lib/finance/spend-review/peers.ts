@@ -8,14 +8,14 @@ import { openaiShown } from '@/lib/sources/openai-visibility';
 import type { ModelRates, TokenUsage } from '@/lib/pulse/code/rates';
 import { buildSessionTaskTypeMap } from '@/lib/finance/model-efficiency';
 import type { ReviewSurface } from '@/lib/finance/spend-review/types';
-import type { Client } from '@/lib/finance/spend-review/batches';
-import { addUsage, addNum, type ModelTally, type TallyLike, newTally, tallySession, mainModel } from '@/lib/finance/spend-review/tally';
+import { chunks, type Client } from '@/lib/finance/spend-review/batches';
+import { addUsage, addNum, type ModelTally, type TallyLike, type SpendsWithout, spendsWithout, newTally, tallySession, mainModel } from '@/lib/finance/spend-review/tally';
 import {
-  codeSpendBySession, coworkSpendBySession, chatgptSpendBySession, codexSpendBySession,
+  type SessionAcc, codeSpendBySession, coworkSpendBySession, chatgptSpendInGroups, codexSpendBySession,
 } from '@/lib/finance/spend-review/session-spend';
 import { coworkTiers, producedOutput, sessionTools } from '@/lib/finance/spend-review/session-facts';
 
-function toolKey(type: 'skill' | 'connector', name: string): string {
+export function toolKey(type: 'skill' | 'connector', name: string): string {
   return `${type}\u0000${name}`;
 }
 export function splitToolKey(key: string): ['skill' | 'connector', string] {
@@ -26,7 +26,7 @@ export function splitToolKey(key: string): ['skill' | 'connector', string] {
 export interface PeerKind {
   users: { readonly size: number };
   sessionCount: number;
-  sessionSpends: number[];
+  sessionSpends: SpendsWithout;
   spendByModel: Map<string, number>;
   toolUsers: Map<string, { readonly size: number }>;
   toolSessions: Map<string, number>;
@@ -99,29 +99,11 @@ export async function buildPopulation(client: Client, rates: ModelRates, start: 
     }
   }
 
-  const idsOf = (surface: ReviewSurface) => [...sessionKind.entries()].filter(([, k]) => k.startsWith(`${surface}:`)).map(([sid]) => sid);
-  const codeIds = idsOf('code');
-  const coworkIds = idsOf('cowork');
-  const chatgptIds = idsOf('chatgpt');
-  const codexIds = idsOf('codex');
-  // None of these needs another's answer, so they are asked together.
-  const [code, cowork, chatgpt, codex, tools, tiers, produced] = await Promise.all([
-    codeSpendBySession(client, rates, start, end, { sessionIds: codeIds }, new Set()),
-    coworkSpendBySession(client, rates, start, end, { sessionIds: coworkIds }),
-    chatgptIds.length ? chatgptSpendBySession(client, rates, start, end, { sessionIds: chatgptIds }).then(r => r.accs) : null,
-    codexIds.length ? codexSpendBySession(client, rates, start, end, { sessionIds: codexIds }) : null,
-    sessionTools(client, [...codeIds, ...coworkIds, ...chatgptIds, ...codexIds]),
-    coworkTiers(client, [...coworkIds, ...chatgptIds]),
-    producedOutput(client, coworkIds),
-  ]);
-  const accs = [...code.values(), ...cowork.values(), ...(chatgpt?.values() ?? []), ...(codex?.values() ?? [])];
-  for (const [sid, tier] of tiers) sessionTier.set(sid, tier);
-
   const byKind = new Map<string, Map<string, UserKindShare>>();
   const toolNames = new Set<string>();
-  for (const acc of accs) {
-    const kind = sessionKind.get(acc.sessionId);
-    if (!kind) continue;
+  /** One session into its person's share of its kind of work. */
+  const add = (acc: SessionAcc, tier: number | null, produced: boolean | null, t: { skills: Set<string>; connectors: Set<string> } | undefined) => {
+    const kind = sessionKind.get(acc.sessionId)!;
     const users = byKind.get(kind) ?? new Map<string, UserKindShare>();
     byKind.set(kind, users);
     const u: UserKindShare = users.get(acc.userId) ?? { sessions: 0, sessionSpends: [], spendByModel: new Map(), toolSessions: new Map(), byModel: new Map(), usageByModel: new Map() };
@@ -132,19 +114,54 @@ export async function buildPopulation(client: Client, rates: ModelRates, start: 
     for (const [m, us] of acc.usageByModel) addUsage(u.usageByModel, m, us);
     const main = mainModel(acc.spendByModel);
     if (main) {
-      const t = u.byModel.get(main) ?? newTally();
-      u.byModel.set(main, t);
-      tallySession(t, { userId: acc.userId, spend: acc.priced ? acc.spend : null, produced: produced.get(acc.sessionId) ?? null, tier: sessionTier.get(acc.sessionId) ?? null });
+      const tally = u.byModel.get(main) ?? newTally();
+      u.byModel.set(main, tally);
+      tallySession(tally, { userId: acc.userId, spend: acc.priced ? acc.spend : null, produced, tier });
     }
-    const t = tools.get(acc.sessionId);
-    if (!t) continue;
+    if (!t) return;
     for (const [type, names] of [['skill', t.skills], ['connector', t.connectors]] as const) {
       for (const name of names) {
         addNum(u.toolSessions, toolKey(type, name), 1);
         toolNames.add(name);
       }
     }
-  }
+  };
+
+  // Sessions are read a batch at a time and added up before the next, so a big hub never holds
+  // them all at once.
+  const idsOf = (surface: ReviewSurface) => [...sessionKind.entries()].filter(([, k]) => k.startsWith(`${surface}:`)).map(([sid]) => sid);
+  const codeLike = async (surface: 'code' | 'codex') => {
+    for (const sessionIds of chunks(idsOf(surface))) {
+      const [spend, tools] = await Promise.all([
+        surface === 'code'
+          ? codeSpendBySession(client, rates, start, end, { sessionIds }, new Set())
+          : codexSpendBySession(client, rates, start, end, { sessionIds }),
+        sessionTools(client, sessionIds),
+      ]);
+      for (const acc of spend.values()) add(acc, sessionTier.get(acc.sessionId) ?? null, null, tools.get(acc.sessionId));
+    }
+  };
+  const cowork = async () => {
+    for (const sessionIds of chunks(idsOf('cowork'))) {
+      const [spend, tools, tiers, produced] = await Promise.all([
+        coworkSpendBySession(client, rates, start, end, { sessionIds }),
+        sessionTools(client, sessionIds), coworkTiers(client, sessionIds), producedOutput(client, sessionIds),
+      ]);
+      for (const acc of spend.values()) add(acc, tiers.get(acc.sessionId) ?? null, produced.get(acc.sessionId) ?? null, tools.get(acc.sessionId));
+    }
+  };
+  const chatgpt = async () => {
+    if (idsOf('chatgpt').length === 0) return;
+    for await (const accs of chatgptSpendInGroups(client, rates, start, end)) {
+      const wanted = accs.filter(a => sessionKind.has(a.sessionId));
+      const ids = wanted.map(a => a.sessionId);
+      const [tools, tiers] = await Promise.all([sessionTools(client, ids), coworkTiers(client, ids)]);
+      for (const acc of wanted) add(acc, tiers.get(acc.sessionId) ?? null, null, tools.get(acc.sessionId));
+    }
+  };
+  // Claude's two together, then OpenAI's: neither pair needs the other's answer.
+  await Promise.all([codeLike('code'), cowork()]);
+  await Promise.all([codeLike('codex'), chatgpt()]);
   return { byKind, toolNames: [...toolNames] };
 }
 
@@ -193,6 +210,7 @@ interface PeerTotals {
 
 const peerTotalsCache = new WeakMap<Map<string, UserKindShare>, PeerTotals>();
 const ascending = (a: number, b: number) => a - b;
+const inOrder = (spends: number[] | undefined): number[] => spends ? [...spends].sort(ascending) : [];
 
 function peerTotals(pop: Map<string, UserKindShare>): PeerTotals {
   const cached = peerTotalsCache.get(pop);
@@ -225,19 +243,6 @@ function peerTotals(pop: Map<string, UserKindShare>): PeerTotals {
   return t;
 }
 
-/** `all` (ascending) without one occurrence of each value in `remove`. */
-function withoutValues(all: number[], remove: number[]): number[] {
-  if (remove.length === 0) return all;
-  const r = [...remove].sort(ascending);
-  const out: number[] = [];
-  let j = 0;
-  for (const v of all) {
-    if (j < r.length && v === r[j]) { j += 1; continue; }
-    out.push(v);
-  }
-  return out;
-}
-
 /** Colleagues for one kind of work: everyone in it but `userId`. Exactly what adding up everyone else gives. */
 export function peersExcluding(pop: Map<string, UserKindShare>, userId: string): PeerKind {
   const t = peerTotals(pop);
@@ -267,7 +272,7 @@ export function peersExcluding(pop: Map<string, UserKindShare>, userId: string):
     byModel.set(m, {
       people: size(people),
       sessions: e.sessions - (mine?.sessions ?? 0),
-      spends: mine ? withoutValues(e.spends, mine.spends) : e.spends,
+      spends: spendsWithout(e.spends, inOrder(mine?.spends)),
       measured: e.measured - (mine?.measured ?? 0), produced: e.produced - (mine?.produced ?? 0),
       tiered: e.tiered - (mine?.tiered ?? 0), deep: e.deep - (mine?.deep ?? 0),
     });
@@ -284,7 +289,7 @@ export function peersExcluding(pop: Map<string, UserKindShare>, userId: string):
   return {
     users: size(t.users - (u ? 1 : 0)),
     sessionCount: t.sessionCount - (u?.sessions ?? 0),
-    sessionSpends: u ? withoutValues(t.sessionSpends, u.sessionSpends) : t.sessionSpends,
+    sessionSpends: spendsWithout(t.sessionSpends, inOrder(u?.sessionSpends)),
     spendByModel, toolUsers, toolSessions, byModel, usageByModel,
   };
 }

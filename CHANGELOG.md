@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.7 (2026-12-23)
+
+- Faster Spend Review, most of all in big organisations.
+- The Hub needs far less memory to build it.
+- Steadier suggestions: ties are now always settled the same way.
+- No migrations.
+
 ## 1.8.6 (2026-12-23)
 
 - Faster So What and Team coaching, in Work Pulse and Developer Pulse.

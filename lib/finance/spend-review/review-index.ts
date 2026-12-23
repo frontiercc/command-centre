@@ -6,19 +6,20 @@ import { monthToCompare } from '@/lib/finance/months';
 import { openaiShown } from '@/lib/sources/openai-visibility';
 import { getTypedClient } from '@/lib/db/client';
 import { monthBounds } from '@/lib/finance/period';
-import { getCodeModelRates, type TokenUsage } from '@/lib/pulse/code/rates';
+import { getCodeModelRates, type OpenAiProduct, type TokenUsage } from '@/lib/pulse/code/rates';
 import { buildSessionTaskTypeMap } from '@/lib/finance/model-efficiency';
 import { buildChargeback, mergeUsersById } from '@/lib/finance/chargeback';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import { PEER_WINDOW_DAYS, MIN_PEER_USERS, MIN_PEER_SESSIONS, MIN_WORK_SHARE_FOR_ROUTES } from '@/lib/finance/spend-review/limits';
 import type { ReviewSurface } from '@/lib/finance/spend-review/types';
 import type { SpendReviewPerson, SpendReviewTopRoute, SpendReviewIndex } from '@/lib/finance/spend-review/index-types';
+import { chunks } from '@/lib/finance/spend-review/batches';
 import { peopleById } from '@/lib/finance/spend-review/people';
 import { loadCodeDefs, workLabel } from '@/lib/finance/spend-review/work-labels';
-import { median, addUsage, addNum, type ModelTally, newTally, tallySession, mainModel } from '@/lib/finance/spend-review/tally';
+import { median, bySpend, addUsage, addNum, type ModelTally, newTally, tallySession, mainModel } from '@/lib/finance/spend-review/tally';
 import { rereadShare, contextAdvice } from '@/lib/finance/spend-review/model-advice';
 import {
-  type SessionAcc, productsOf, codeSpendBySession, coworkSpendBySession, chatgptSpendBySession, codexSpendBySession,
+  type SessionAcc, sessionsWithSpend, codeSpendBySession, coworkSpendBySession, chatgptSpendInGroups, codexSpendBySession,
 } from '@/lib/finance/spend-review/session-spend';
 import { codeWorkTypes, coworkTiers, producedOutput } from '@/lib/finance/spend-review/session-facts';
 import { scheduledTaskNames, scheduledTasksFrom } from '@/lib/finance/spend-review/scheduled-tasks';
@@ -55,8 +56,8 @@ interface PersonKind {
   spend: number;
   usageByModel: Map<string, TokenUsage>;
   byModel: Map<string, ModelTally>;
-  /** The ChatGPT sessions, to tell where they ran (the Chat tab or ChatGPT Work). */
-  accs: SessionAcc[];
+  /** ChatGPT only: by main model, where its sessions ran (the Chat tab, ChatGPT Work or both). */
+  products: Map<string, OpenAiProduct[]>;
 }
 
 /**
@@ -87,20 +88,6 @@ export async function buildSpendReviewIndex(
     .filter(u => u.userId !== '__null_user__' && (u.totalUsd > 0 || tokenSum(u.tokens) > 0));
 
   // Every session this month, grouped per person by kind of work.
-  const [codeAcc, coworkAcc, { accs: chatgptAcc }, codexAcc] = await Promise.all([
-    codeSpendBySession(client, rates, start, end, { all: true }, new Set()),
-    coworkSpendBySession(client, rates, start, end, { all: true }),
-    chatgptSpendBySession(client, rates, start, end, { all: true }),
-    codexSpendBySession(client, rates, start, end, { all: true }),
-  ]);
-  const coworkIds = [...coworkAcc.keys()];
-  const [codeWork, coworkWork, coworkTier, produced] = await Promise.all([
-    codeWorkTypes(client, [...codeAcc.keys(), ...codexAcc.keys()]),
-    buildSessionTaskTypeMap(client, [...coworkIds, ...chatgptAcc.keys()]),
-    coworkTiers(client, [...coworkIds, ...chatgptAcc.keys()]),
-    producedOutput(client, coworkIds),
-  ]);
-
   const kindsByUser = new Map<string, Map<string, PersonKind>>();
   const orgUsage = new Map<string, TokenUsage>();
   const orgKindSpend = new Map<string, number>();
@@ -109,28 +96,65 @@ export async function buildSpendReviewIndex(
     const key = `${acc.surface}:${workKey ?? 'unclassified'}`;
     const kinds = kindsByUser.get(acc.userId) ?? new Map<string, PersonKind>();
     kindsByUser.set(acc.userId, kinds);
-    const k: PersonKind = kinds.get(key) ?? { surface: acc.surface, workKey, spend: 0, usageByModel: new Map(), byModel: new Map(), accs: [] };
+    const k: PersonKind = kinds.get(key) ?? { surface: acc.surface, workKey, spend: 0, usageByModel: new Map(), byModel: new Map(), products: new Map() };
     kinds.set(key, k);
     k.spend += acc.spend;
-    if (acc.openaiProducts?.length) k.accs.push(acc);
     for (const [m, u] of acc.usageByModel) { addUsage(k.usageByModel, m, u); if (!(acc.surface === 'chatgpt' || acc.surface === 'codex')) addUsage(orgUsage, m, u); }
     const main = mainModel(acc.spendByModel);
     if (main) {
       const t = k.byModel.get(main) ?? newTally();
       k.byModel.set(main, t);
       tallySession(t, { userId: acc.userId, spend: acc.priced ? acc.spend : null, produced: prod, tier });
+      if (acc.openaiProducts?.length) k.products.set(main, [...new Set([...(k.products.get(main) ?? []), ...acc.openaiProducts])]);
     }
     if (workKey) addNum(orgKindSpend, key, acc.spend);
     orgSessionSpend += acc.spend;
   };
   const automatedByUser = new Map<string, number>();
-  for (const acc of [...codeAcc.values(), ...codexAcc.values()]) {
-    const w = codeWork.get(acc.sessionId);
-    if (w?.workType === AUTOMATED_WORK_TYPE) automatedByUser.set(acc.userId, (automatedByUser.get(acc.userId) ?? 0) + 1);
-    addSession(acc, w?.workType ?? null, w?.tier ?? null, null);
+  // Each person's sessions that belong to a scheduled task: the only ones needed again below.
+  const accsByUser = new Map<string, SessionAcc[]>();
+  const allTaskNames = new Map<string, string>();
+  const keepScheduled = (accs: Iterable<SessionAcc>, names: Map<string, string>) => {
+    for (const [sid, name] of names) allTaskNames.set(sid, name);
+    for (const a of accs) {
+      if (!names.has(a.sessionId)) continue;
+      const list = accsByUser.get(a.userId) ?? [];
+      list.push(a);
+      accsByUser.set(a.userId, list);
+    }
+  };
+  // Read a batch of sessions at a time and added up before the next, so a big hub never holds
+  // the whole month at once.
+  for (const surface of ['code', 'codex'] as const) {
+    for (const sessionIds of chunks(await sessionsWithSpend(client, surface, start, end))) {
+      const [accs, work, names] = await Promise.all([
+        surface === 'code'
+          ? codeSpendBySession(client, rates, start, end, { sessionIds }, new Set())
+          : codexSpendBySession(client, rates, start, end, { sessionIds }),
+        codeWorkTypes(client, sessionIds),
+        surface === 'code' ? scheduledTaskNames(client, sessionIds) : new Map<string, string>(),
+      ]);
+      for (const acc of accs.values()) {
+        const w = work.get(acc.sessionId);
+        if (w?.workType === AUTOMATED_WORK_TYPE) automatedByUser.set(acc.userId, (automatedByUser.get(acc.userId) ?? 0) + 1);
+        addSession(acc, w?.workType ?? null, w?.tier ?? null, null);
+      }
+      keepScheduled(accs.values(), names);
+    }
   }
-  for (const acc of coworkAcc.values()) addSession(acc, coworkWork.get(acc.sessionId) ?? null, coworkTier.get(acc.sessionId) ?? null, produced.get(acc.sessionId) ?? null);
-  for (const acc of chatgptAcc.values()) addSession(acc, coworkWork.get(acc.sessionId) ?? null, coworkTier.get(acc.sessionId) ?? null, null);
+  for (const sessionIds of chunks(await sessionsWithSpend(client, 'cowork', start, end))) {
+    const [accs, work, tiers, produced, names] = await Promise.all([
+      coworkSpendBySession(client, rates, start, end, { sessionIds }),
+      buildSessionTaskTypeMap(client, sessionIds), coworkTiers(client, sessionIds), producedOutput(client, sessionIds), scheduledTaskNames(client, sessionIds),
+    ]);
+    for (const acc of accs.values()) addSession(acc, work.get(acc.sessionId) ?? null, tiers.get(acc.sessionId) ?? null, produced.get(acc.sessionId) ?? null);
+    keepScheduled(accs.values(), names);
+  }
+  for await (const accs of chatgptSpendInGroups(client, rates, start, end)) {
+    const ids = accs.map(a => a.sessionId);
+    const [work, tiers] = await Promise.all([buildSessionTaskTypeMap(client, ids), coworkTiers(client, ids)]);
+    for (const acc of accs) addSession(acc, work.get(acc.sessionId) ?? null, tiers.get(acc.sessionId) ?? null, null);
+  }
 
   // Colleagues, once for everyone.
   const peerEnd = Math.min(end, nowS);
@@ -140,14 +164,6 @@ export async function buildSpendReviewIndex(
   const toolsByUser = await toolsUsedByUser(client, peerStart, peerEnd, null);
   const library = await libraryEntries(client, population.toolNames);
   const peopleInfo = await peopleById(client, users.map(u => u.userId));
-  const allTaskNames = await scheduledTaskNames(client, [...codeAcc.keys(), ...coworkAcc.keys()]);
-  const accsByUser = new Map<string, SessionAcc[]>();
-  for (const a of [...codeAcc.values(), ...coworkAcc.values()]) {
-    if (!allTaskNames.has(a.sessionId)) continue;
-    const list = accsByUser.get(a.userId) ?? [];
-    list.push(a);
-    accsByUser.set(a.userId, list);
-  }
 
   const reach = { claude: newReach(), openai: newReach() };
   const reviewed = (u: typeof users[number]): SpendReviewPerson => {
@@ -161,10 +177,11 @@ export async function buildSpendReviewIndex(
     const candidates: SpendReviewTopRoute[] = [];
     // Each vendor's work is scored on its own: a Claude score never borrows OpenAI sessions, or the reverse.
     const comp = { claude: newComparison(), openai: newComparison() };
-    for (const [key, k] of kinds) {
+    // Biggest first, then by name, so equal kinds of work always lead in the same order.
+    for (const [key, k] of [...kinds].sort((a, b) => bySpend(a[1].spend, b[1].spend) || (a[0] < b[0] ? -1 : 1))) {
       if (!k.workKey) continue;
       const share = personTotal > 0 ? k.spend / personTotal : 0;
-      if (k.spend > 0 && (!mainWork || share > mainWork.share)) mainWork = { label: workLabel(k.surface, k.workKey, codeDefs), surface: k.surface, share };
+      if (k.spend > 0 && !mainWork) mainWork = { label: workLabel(k.surface, k.workKey, codeDefs), surface: k.surface, share };
       const pop = population.byKind.get(key);
       if (!pop) continue;
       const p = peersExcluding(pop, u.userId);
@@ -184,7 +201,7 @@ export async function buildSpendReviewIndex(
       const work = { workLabel: workLabel(k.surface, k.workKey, codeDefs), surface: k.surface, workShare: share };
       const context = share >= MIN_WORK_SHARE_FOR_ROUTES ? contextAdvice(k.usageByModel, p.usageByModel, rates) : null;
       if (context) { suggestions.add('context'); candidates.push(indexRoute(context, work)); }
-      for (const r of routesFor({ share, spendUsd: k.spend, surface: k.surface, byModel: k.byModel, usageByModel: k.usageByModel, products: productsOf(k.accs) }, p, toolsByUser.get(u.userId) ?? emptyTools(), library, department, rates).routes) {
+      for (const r of routesFor({ share, spendUsd: k.spend, surface: k.surface, byModel: k.byModel, usageByModel: k.usageByModel, products: k.products }, p, toolsByUser.get(u.userId) ?? emptyTools(), library, department, rates).routes) {
         suggestions.add(suggestionKey(r));
         candidates.push(indexRoute(r, work));
       }
@@ -225,7 +242,7 @@ export async function buildSpendReviewIndex(
     // On a big hub this is seconds of arithmetic: let other people's requests in between.
     if (i % 25 === 24) await new Promise(resolve => setImmediate(resolve));
   }
-  people.sort((a, b) => b.totalUsd - a.totalUsd);
+  people.sort((a, b) => bySpend(a.totalUsd, b.totalUsd) || (a.userId < b.userId ? -1 : 1));
   const efficiency = rankEfficiency(people, 'claude');
   // ChatGPT and Codex hidden (the OpenAI panel): no OpenAI board, as every other OpenAI figure.
   const openaiOn = await openaiShown();
@@ -234,7 +251,7 @@ export async function buildSpendReviewIndex(
 
   const topWork = [...orgKindSpend.entries()]
     .filter(([, v]) => v > 0)
-    .sort((a, b) => b[1] - a[1])
+    .sort((a, b) => bySpend(a[1], b[1]) || (a[0] < b[0] ? -1 : 1))
     .slice(0, 3)
     .map(([key, v]) => {
       const [surface, ...rest] = key.split(':');

@@ -533,7 +533,8 @@ export async function buildChargeback(
         if (usd === null) { openaiUnpriced.add(row.model ?? '(no model)'); continue; }
         add(u, usd, segOfUser(u, row.seg));
         // Cached input is billed at OpenAI's discounted rate: the saving joins the caching estimate.
-        const r = rates[row.model!] ?? rates[normalizeModelId(row.model!)];
+        // A record valued at OpenAI's own figure can arrive with no model.
+        const r = row.model === null ? undefined : rates[row.model] ?? rates[normalizeModelId(row.model)];
         if (r && typeof r.in === 'number' && typeof r.cacheRead === 'number') {
           cacheSavingsUsd += (cached / 1_000_000) * (r.in - r.cacheRead);
         } else if (cached > 0) {
