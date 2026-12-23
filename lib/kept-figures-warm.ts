@@ -24,6 +24,7 @@ import { buildModelEfficiency } from '@/lib/finance/model-efficiency';
 import { loadWorkData } from '@/lib/pulse/cowork/work-groups';
 import { getCoworkCoachingFigures } from '@/lib/pulse/cowork/coaching-figures';
 import { getCoachingFigures } from '@/lib/pulse/code/coaching-figures';
+import { governanceView } from '@/lib/usecases/governance';
 import { buildSpendReviewIndex, pageColleagues } from '@/lib/finance/spend-review';
 import { SPEND_REVIEW_KEYS } from '@/lib/finance/spend-review-cache';
 
@@ -54,6 +55,7 @@ export async function warmViews(): Promise<WarmView[]> {
   );
 
   const config = await getAllConfig();
+  if (config.useCasesEnabled === true) views.push(await governanceView(config));
   if (config.chargebackEnabled === true) {
     const period = currentPeriod(Math.floor(Date.now() / 1000));
     views.push(

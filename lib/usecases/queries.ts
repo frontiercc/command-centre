@@ -14,6 +14,10 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { forgetKeptFigures } from '@/lib/kept-figures';
+
+/** The Governance page's kept figures (lib/usecases/governance.ts): any change to a use case can change them. */
+const GOVERNANCE_KEYS = 'governance:';
 
 export type UseCaseOrigin = 'planned' | 'emergent' | 'ideated';
 export type UseCaseStatus = 'candidate' | 'confirmed' | 'archived';
@@ -169,6 +173,7 @@ export async function createUseCase(input: Partial<UseCase> & { title: string; c
     baseline_note: input.baselineNote ?? null,
     kpi_note: input.kpiNote ?? null,
   });
+  await forgetKeptFigures(GOVERNANCE_KEYS);
 
   return (await getUseCase(id))!;
 }
@@ -258,6 +263,7 @@ export async function updateUseCase(id: string, patch: Partial<UseCase>): Promis
   set.updated_at = nowS;
 
   await client.update(t).set(set as never).where(eq(t.id, id));
+  await forgetKeptFigures(GOVERNANCE_KEYS);
 
   return getUseCase(id);
 }
@@ -266,5 +272,6 @@ export async function deleteUseCase(id: string): Promise<boolean> {
   const client = await getTypedClient();
   const t = schema.useCases;
   const result = await client.delete(t).where(eq(t.id, id));
+  await forgetKeptFigures(GOVERNANCE_KEYS);
   return rowsAffected(result) > 0;
 }

@@ -20,6 +20,7 @@ import {
   type CodeMetricGranularity, type CodeVendor, type TypedClient,
 } from '@/lib/pulse/code/aggregator/shared';
 import { writeCodeMetric } from '@/lib/pulse/code/aggregator/write-metric';
+import { pruneOldPersonMetrics } from '@/lib/pulse/code/aggregator/prune';
 
 export async function runCodeHourlyAggregation(): Promise<void> {
   const client = await getTypedClient();
@@ -365,6 +366,9 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
 
   // Deterministic alert evaluation — runs after rollups so it sees fresh stats
   await runCodePulseAlerts();
+
+  // What this run replaced, once it is two days old.
+  await pruneOldPersonMetrics();
 
   console.log('[CodePulse] Hourly aggregation complete.');
 }

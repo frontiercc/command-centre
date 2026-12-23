@@ -4,7 +4,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessOrgOverview } from '@/lib/auth/admin-auth';
-import { buildGovernanceRollup } from '@/lib/usecases/governance';
+import { governanceView } from '@/lib/usecases/governance';
+import { keptFigures } from '@/lib/kept-figures';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,10 +25,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const nowS = Math.floor(Date.now() / 1000);
-  const cal = {
-    minutesPerSession: parseInt(config.useCasesMinutesSavedPerSession || '30', 10) || 30,
-    loadedCompAnnual: parseInt(config.useCasesLoadedCompAnnual || '90000', 10) || 90000,
-  };
-  return NextResponse.json(await buildGovernanceRollup(nowS, cal));
+  // Counted over a quarter of matched sessions, so kept a few minutes; an edited use case shows at once.
+  const { key, build } = await governanceView(config);
+  return NextResponse.json(await keptFigures(key, build));
 }

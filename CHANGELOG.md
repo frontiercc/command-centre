@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.9 (2026-12-23)
+
+- Faster Use Case Governance page.
+- The database grows more slowly: out-of-date hourly copies of Developer Pulse figures are now cleared after two days.
+- No migrations.
+
 ## 1.8.8 (2026-12-23)
 
 - Copies of the Hub now share finished page figures, so they no longer each work out the same pages.
