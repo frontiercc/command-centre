@@ -26,7 +26,7 @@ vi.mock('@/lib/auth/admin-auth', async (orig) => {
 
 // Stateful: first call reports work, every subsequent call reports nothing —
 // lets the route's bounded drain (POST run-now) terminate deterministically
-// after exactly one pass instead of looping to MAX_DRAIN_PASSES.
+// after exactly one pass instead of running until its time is spent.
 let runNowCallCount = 0;
 vi.mock('@/lib/pulse/code/classifier', async (orig) => {
   const actual = await orig<typeof import('@/lib/pulse/code/classifier')>();

@@ -613,9 +613,9 @@ describe('runClassifierJob — failure counter', () => {
     vi.clearAllMocks();
   });
 
-  it('increments attempt count when the API call throws', async () => {
+  it('increments attempt count when Claude refuses the call', async () => {
     const mockCreate = await getMockCreate();
-    mockCreate.mockRejectedValue(new Error('Network error'));
+    mockCreate.mockRejectedValue(Object.assign(new Error('prompt is too long'), { status: 400 }));
 
     await sql.run(`
       INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, content_preview, occurred_at)
@@ -635,7 +635,7 @@ describe('runClassifierJob — failure counter', () => {
 
   it('marks classifier_status failed once attempts reach MAX_ATTEMPTS (5)', async () => {
     const mockCreate = await getMockCreate();
-    mockCreate.mockRejectedValue(new Error('Network error'));
+    mockCreate.mockRejectedValue(Object.assign(new Error('prompt is too long'), { status: 400 }));
 
     await sql.run(`
       INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, content_preview, occurred_at)
@@ -654,6 +654,17 @@ describe('runClassifierJob — failure counter', () => {
     const row = (await sql.get(`SELECT classifier_attempts, classifier_status FROM pulse_classifications WHERE cowork_message_id = 'msg-2'`)) as { classifier_attempts: number; classifier_status: string };
     expect(row.classifier_attempts).toBe(5);
     expect(row.classifier_status).toBe('failed');
+  });
+
+  it.each([['an outage', undefined], ['a rejected key', 401], ['a rate limit', 429], ['an overloaded service', 529]])('%s uses up none of a prompt\u2019s tries', async (_what, status) => {
+    const mockCreate = await getMockCreate();
+    mockCreate.mockRejectedValue(Object.assign(new Error('no answer'), { status }));
+    await sql.run(`
+      INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, content_preview, occurred_at)
+      VALUES ('msg-o', 'sess-o', 'u-1', 'cowork_user_message', 'cowork', 'Test content', 1740000000)
+    `);
+    expect(await runClassifierJob()).toMatchObject({ selected: 1, classified: 0, apiError: 'no answer' });
+    expect(await sql.get(`SELECT 1 FROM pulse_classifications WHERE cowork_message_id = 'msg-o'`)).toBeUndefined();
   });
 
   it('does not query rows that have already failed max attempts (SQL uses >= 5)', async () => {

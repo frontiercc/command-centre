@@ -172,7 +172,7 @@ function claudeUnavailable(err: unknown): boolean {
   if (!(err instanceof Error) || !('status' in err)) return false;
   const status = err.status as number | undefined;
   return status === undefined || [401, 402, 403, 404, 408, 409, 429].includes(status) || status >= 500
-    || (status === 400 && /credit balance/i.test(err.message));
+    || (status === 400 && /credit balance|usage limit/i.test(err.message));
 }
 
 /**

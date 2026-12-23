@@ -16,7 +16,7 @@ vi.mock('@/lib/anthropic/grounded-json', async (orig) => ({
     const who = /Person \d+/.exec(userMessage)?.[0] ?? '?';
     model.asked.push(who);
     model.most = Math.max(model.most, ++model.now);
-    await new Promise(r => setTimeout(r, 80));
+    await new Promise(r => setTimeout(r, 200));
     model.now--;
     model.after?.();
     if (model.down || model.never === who) throw new Anthropic.APIConnectionError({ message: 'no answer' });

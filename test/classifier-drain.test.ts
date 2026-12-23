@@ -6,17 +6,11 @@
 // against a real (temp) migrated DB via createTestDatabase() — never mock the job
 // itself. One shared file-scope db/mock/hook setup serves every describe
 // block below (including the pure-mechanics tests, which don't need it but
-// aren't harmed by it) — resolveClassifierDrainMaxPasses's config-table
-// tests and the classifier integration tests both need to read/write
-// through the SAME real database connection that getConfigValue()'s
-// getTypedClient() singleton binds to, and that binding happens once, here,
-// before any test in this file runs. The file covers:
-// drainJob's pure mechanics and the config-resolution helper; the DB-backed
-// resolveClassifierDrainMaxPasses cases and the Cowork-classifier
-// integration block; and a Code-classifier retry block reusing
-// these same shared fixtures.
+// aren't harmed by it): the integration tests read and write through the SAME
+// real database connection that getTypedClient()'s singleton binds to, and
+// that binding happens once, here, before any test in this file runs.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
-import { drainJob, resolveClassifierDrainMaxPasses, type DrainPassResult } from '@/lib/pulse/drain';
+import { drainJob, type DrainPassResult } from '@/lib/pulse/drain';
 import { createTestDatabase } from './helpers/db';
 import { seedUserSql } from './helpers/seed';
 import type { TestSql } from './helpers/sql';
@@ -68,7 +62,7 @@ beforeEach(async () => {
     DELETE FROM pulse_classifications;
     DELETE FROM cowork_messages;
     DELETE FROM users;
-    DELETE FROM config WHERE key IN ('anthropic_ai_api_key', 'classifier_drain_max_passes');
+    DELETE FROM config WHERE key = 'anthropic_ai_api_key';
   `);
   await sql.run(`INSERT INTO config (key, value) VALUES ('anthropic_ai_api_key', 'sk-test-key')`);
   await seedUserSql(sql, 'user-1');
@@ -91,7 +85,7 @@ describe('drainJob — pure mechanics', () => {
       return { selected: take, classified: take, failed: 0 };
     });
 
-    const result = await drainJob(runOnce, { maxPasses: 5 });
+    const result = await drainJob(runOnce, { budgetMs: 60_000 });
 
     expect(remaining).toBe(0);
     // Pass 1: selected 25 (classified 25, remaining 22) — nonzero, keeps going.
@@ -99,21 +93,6 @@ describe('drainJob — pure mechanics', () => {
     // Pass 3: selected 0 (nothing left) — the empty-queue check stops it here.
     expect(result.passes).toBe(3);
     expect(result.classified).toBe(47);
-  });
-
-  it('the pass cap bounds a larger queue and leaves the remainder', async () => {
-    let remaining = 200;
-    const runOnce = vi.fn(async (): Promise<DrainPassResult> => {
-      const take = Math.min(25, remaining);
-      remaining -= take;
-      return { selected: take, classified: take, failed: 0 };
-    });
-
-    const result = await drainJob(runOnce, { maxPasses: 3 });
-
-    expect(result.passes).toBe(3);
-    expect(remaining).toBe(125); // 200 - 3*25 — the cap stopped it, queue not empty
-    expect(runOnce).toHaveBeenCalledTimes(3);
   });
 
   it('a routine one-row failure inside a batch does not stop the drain', async () => {
@@ -124,7 +103,7 @@ describe('drainJob — pure mechanics', () => {
       return { selected: 0, classified: 0, failed: 0 };
     });
 
-    const result = await drainJob(runOnce, { maxPasses: 5 });
+    const result = await drainJob(runOnce, { budgetMs: 60_000 });
 
     expect(result.passes).toBe(2);
     expect(result.classified).toBe(24);
@@ -139,7 +118,7 @@ describe('drainJob — pure mechanics', () => {
     });
 
     const result = await drainJob(runOnce, {
-      maxPasses: 10,
+      budgetMs: 60_000,
       shouldContinue: () => calls < 2,
     });
 
@@ -155,7 +134,6 @@ describe('drainJob — pure mechanics', () => {
     });
 
     const result = await drainJob(runOnce, {
-      maxPasses: 10,
       budgetMs: 60_000,
       now: () => clock,
     });
@@ -167,48 +145,31 @@ describe('drainJob — pure mechanics', () => {
   });
 });
 
-describe('resolveClassifierDrainMaxPasses', () => {
-  it('runs five passes when the config key has never been set', async () => {
-    await expect(resolveClassifierDrainMaxPasses()).resolves.toBe(5);
-  });
-
-  it('honours an explicit value read from config', async () => {
-    await sql.run(`INSERT INTO config (key, value) VALUES ('classifier_drain_max_passes', '1')`);
-    await expect(resolveClassifierDrainMaxPasses()).resolves.toBe(1);
-  });
-
-  it('falls back to five on a non-numeric value rather than running zero passes', async () => {
-    await sql.run(`INSERT INTO config (key, value) VALUES ('classifier_drain_max_passes', 'not-a-number')`);
-    await expect(resolveClassifierDrainMaxPasses()).resolves.toBe(5);
-  });
-});
-
 describe('drainJob — Cowork classifier integration', () => {
   it('an empty queue makes no Anthropic call', async () => {
     const mockCreate = await getMockCreate();
 
-    const result = await drainJob(runClassifierJob, { maxPasses: 5 });
+    const result = await drainJob(runClassifierJob, { budgetMs: 60_000 });
 
     expect(result.passes).toBe(1); // one pass ran, found nothing, selected:0 stopped it
     expect(result.classified).toBe(0);
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
-  it('a wholly failed pass stops the drain and charges exactly one attempt', async () => {
+  it('a wholly failed pass stops the drain and charges no attempt when Claude cannot be reached', async () => {
     await seedCoworkMessage('cw-1', NOW - 100);
     const mockCreate = await getMockCreate();
     mockCreate.mockRejectedValue(new Error('Network error'));
 
-    const result = await drainJob(runClassifierJob, { maxPasses: 5 });
+    const result = await drainJob(runClassifierJob, { budgetMs: 60_000 });
 
     expect(result.passes).toBe(1);
     expect(result.classified).toBe(0);
     expect(result.failed).toBe(1);
     expect(mockCreate).toHaveBeenCalledTimes(1);
 
-    const row = (await sql.get(`SELECT classifier_attempts, classifier_status FROM pulse_classifications WHERE cowork_message_id = 'cw-1'`)) as { classifier_attempts: number; classifier_status: string };
-    expect(row.classifier_attempts).toBe(1);
-    expect(row.classifier_status).toBe('failed');
+    expect(result.apiError).toBe('Network error');
+    expect(await sql.get(`SELECT 1 FROM pulse_classifications WHERE cowork_message_id = 'cw-1'`)).toBeUndefined();
   });
 
   it('a multi-batch queue drains to zero in one run', async () => {
@@ -220,14 +181,10 @@ describe('drainJob — Cowork classifier integration', () => {
       .mockResolvedValueOnce(classifiedResponseFor(ids.slice(0, 25))) // BATCH_SIZE=25, ordered occurred_at ASC
       .mockResolvedValueOnce(classifiedResponseFor(ids.slice(25, 30)));
 
-    const result = await drainJob(runClassifierJob, { maxPasses: 5 });
+    const result = await drainJob(runClassifierJob, { budgetMs: 60_000 });
 
-    // Pass 1: 25 selected/classified. Pass 2: 5 selected/classified, queue
-    // now empty. Pass 3: selected 0 (the real job's own empty-queue check
-    // returns early, before ever calling the Anthropic SDK) — drainJob
-    // still counts it as a pass, so passes is 3, but mockCreate is only
-    // called twice.
-    expect(result.passes).toBe(3);
+    // Pass 1 takes all 30, in two calls. Pass 2 finds nothing and makes none.
+    expect(result.passes).toBe(2);
     expect(result.classified).toBe(30);
     expect(result.failed).toBe(0);
     expect(mockCreate).toHaveBeenCalledTimes(2);
@@ -237,6 +194,64 @@ describe('drainJob — Cowork classifier integration', () => {
       WHERE cm.id NOT IN (SELECT cowork_message_id FROM pulse_classifications WHERE classifier_status = 'classified')
     `)) as { c: number };
     expect(remaining.c).toBe(0);
+  });
+});
+
+describe('a large backlog', () => {
+  const answerAll = (seen: string[], pick: RegExp, item: (id: string) => object) => {
+    let inFlight = 0;
+    const peak = { most: 0 };
+    return { peak, create: async (args: { messages: Array<{ content: string }> }) => {
+      peak.most = Math.max(peak.most, ++inFlight);
+      const ids = [...new Set([...args.messages[0].content.matchAll(pick)].map(m => m[1]))];
+      seen.push(...ids);
+      await new Promise(r => setTimeout(r, 60)); // longer than preparing the next batch, as a real call is
+      inFlight--;
+      return apiResponse(JSON.stringify(ids.map(item)));
+    } };
+  };
+
+  it('grades 700 prompts once each, six calls at a time, and never two batches of one person at once', async () => {
+    await sql.run(`INSERT INTO users (id, email) SELECT 'many-' || n, 'many-' || n || '@t.local' FROM generate_series(0, 39) n`);
+    await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, content_preview, occurred_at)
+      SELECT 'big-' || n, 'sess-' || n, 'many-' || (n % 40), 'cowork_user_message', 'cowork', 'test content', ? - n FROM generate_series(1, 700) n`, [NOW - 100]);
+    const seen: string[] = [];
+    const { peak, create } = answerAll(seen, /\b(big-\d+)\b/g, id => ({ event_id: id, tier: 2, task_type: 'analysis', frontier_push_candidate: false, capability_creation_candidate: false, confidence: 0.9 }));
+    const being = new Set<number>(); // people whose prompts are being graded now
+    let together = 0;
+    (await getMockCreate()).mockImplementation(async (args: { messages: Array<{ content: string }> }) => {
+      const people = [...new Set([...args.messages[0].content.matchAll(/\bbig-(\d+)\b/g)].map(m => Number(m[1]) % 40))];
+      for (const p of people) { if (being.has(p)) together++; being.add(p); }
+      const answer = await create(args);
+      for (const p of people) being.delete(p);
+      return answer;
+    });
+    const r = await drainJob(runClassifierJob, { budgetMs: 60_000 });
+    expect(r).toMatchObject({ classified: 700, failed: 0, more: false });
+    expect(together).toBe(0);
+    expect(seen.length).toBe(700);
+    expect(peak.most).toBeGreaterThan(2); // how many overlap depends on the machine; never more than six does not
+    expect(peak.most).toBeLessThanOrEqual(6);
+  });
+
+  it('grades 700 coding sessions once each, and writes nothing for a session erased meanwhile', async () => {
+    await sql.exec(`DELETE FROM code_session_classifications; DELETE FROM code_session_stats;`);
+    await sql.run(`INSERT INTO code_session_stats (session_id, user_id, repo, git_branch, first_at, last_at, user_msg_count, assistant_turns, computed_at)
+      SELECT 'big-' || n, 'user-1', 'my-app', 'main', ? - n, ? - n, 3, 5, ? FROM generate_series(1, 700) n`, [NOW - 7200, NOW - 3600, NOW]);
+    const seen: string[] = [];
+    const { peak, create } = answerAll(seen, /\b(big-\d+)\b/g, id => ({ session_id: id, tier: 2, work_type: 'feature', confidence: 0.9 }));
+    let first = true;
+    (await getMockCreate()).mockImplementation(async (args: { messages: Array<{ content: string }> }) => {
+      if (first) { first = false; await sql.run(`DELETE FROM code_session_stats WHERE session_id = 'big-1'`); }
+      return create(args);
+    });
+    const { runCodeClassifierJob: run } = await import('@/lib/pulse/code/classifier');
+    const r = await drainJob(run, { budgetMs: 60_000 });
+    expect(r).toMatchObject({ classified: 699, failed: 0 });
+    expect(seen.length).toBe(700);
+    expect(peak.most).toBeGreaterThan(2); // how many overlap depends on the machine; never more than six does not
+    expect(peak.most).toBeLessThanOrEqual(6);
+    expect(await sql.get(`SELECT 1 FROM code_session_classifications WHERE session_id = 'big-1'`)).toBeUndefined();
   });
 });
 

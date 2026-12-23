@@ -4,7 +4,8 @@
 import { withThinkingOff } from '@/lib/anthropic/thinking';
 import Anthropic from '@anthropic-ai/sdk';
 import { createAnthropicClient } from '@/lib/anthropic/client';
-import type { DrainPassResult } from '@/lib/pulse/drain';
+import { BULK_CALL_OPTIONS, countsAsTry, errorText, GRADERS, inOwnerQueues, runBulkCalls, runError } from '@/lib/anthropic/bulk-calls';
+import type { DrainPassResult, PassLimits } from '@/lib/pulse/drain';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
@@ -165,7 +166,8 @@ export function readJudgedFlags(item: { frontier_push_candidate?: unknown; capab
 
 export async function classifyBatch(
   rows: CoworkMessageRow[],
-  model: string
+  model: string,
+  signal?: AbortSignal,
 ): Promise<ClassificationResult[]> {
   const now = Math.floor(Date.now() / 1000);
 
@@ -290,7 +292,7 @@ export async function classifyBatch(
       { role: 'user', content: userMessage },
     ],
     system: buildClassifierSystemMessage(tierConfig),
-  }));
+  }), { ...BULK_CALL_OPTIONS, signal });
 
   // Extract text content from the response
   const textBlock = response.content.find(b => b.type === 'text');
@@ -407,16 +409,19 @@ export async function classifyBatch(
 
 // ─── Scheduled job ───────────────────────────────────────────────────────────
 
+/** Prompts per model call. */
 const BATCH_SIZE = 25;
+/** Prompts one pass takes from the queue. */
+const PASS_SIZE = BATCH_SIZE * 24;
 
 /**
- * Run one classification cycle:
- * 1. Fetch up to BATCH_SIZE unclassified cowork_messages rows (Work Pulse surfaces: 'cowork' and Claude Chat's 'chat').
- * 2. Call the Anthropic API in one batch.
- * 3. Write results to pulse_classifications.
- * 4. After MAX_CLASSIFIER_ATTEMPTS failures on the same row, mark it as 'failed'.
+ * Run one classification pass:
+ * 1. Fetch up to PASS_SIZE unclassified cowork_messages rows (Work Pulse surfaces: 'cowork' and Claude Chat's 'chat'), oldest first.
+ * 2. Call the Anthropic API for each batch of BATCH_SIZE, several calls at once (lib/anthropic/bulk-calls.ts).
+ * 3. Write each batch's results to pulse_classifications as its answer arrives.
+ * 4. After MAX_CLASSIFIER_ATTEMPTS failures on the same row, mark it as 'failed'. An outage, a rejected key or a rate limit is not a failure of the row.
  */
-export async function runClassifierJob(): Promise<DrainPassResult> {
+export async function runClassifierJob(limits?: PassLimits): Promise<DrainPassResult> {
   const client = await getTypedClient();
   const model = (await getConfigValue('pulseClassifierModel')) || 'claude-haiku-5-5';
   const classifyChatgpt = await classifyChatgptOn();
@@ -448,7 +453,7 @@ export async function runClassifierJob(): Promise<DrainPassResult> {
        AND COALESCE(cm.content_full, cm.content_preview, '') <> ${STRIPPED_MARKER}
        AND ${awaitsGrade(sql`cm.id`)}
      ORDER BY cm.occurred_at ASC
-     LIMIT ${BATCH_SIZE}
+     LIMIT ${PASS_SIZE}
   `);
   const rows: CoworkMessageRow[] = rawRows.map(r => ({ ...r, occurred_at: Number(r.occurred_at) }));
 
@@ -456,17 +461,33 @@ export async function runClassifierJob(): Promise<DrainPassResult> {
 
   console.log(`[PulseClassifier] Classifying ${rows.length} rows with model ${model}`);
 
-  let results: ClassificationResult[];
-  try {
-    results = await classifyBatch(rows, model);
-  } catch (err) {
-    const apiError = err instanceof Error ? err.message : String(err);
-    console.error('[PulseClassifier] API call failed:', apiError);
-    // Increment attempt counts for all rows in this batch
-    await incrementAttemptCounts(client, rows.map(r => r.id));
-    return { selected: rows.length, classified: 0, failed: rows.length, apiError };
+  let classified = 0;
+  let failed = 0;
+  const run = await runBulkCalls(
+    GRADERS,
+    // A person's prompts are graded in order, never two batches of them at once: each call is told what they had done before.
+    inOwnerQueues(rows, BATCH_SIZE, r => r.user_id),
+    (batch, signal) => classifyBatch(batch, model, signal),
+    async (_batch, results) => {
+      await saveClassifications(client, results);
+      classified += results.filter(r => r.classifier_status === 'classified').length;
+      failed += results.filter(r => r.classifier_status === 'failed').length;
+    },
+    limits,
+  );
+
+  const apiError = runError(run);
+  for (const f of run.failures) {
+    console.error('[PulseClassifier] API call failed:', errorText(f.error));
+    failed += f.batch.length;
+    if (countsAsTry(run, f.error)) await incrementAttemptCounts(client, f.batch.map(r => r.id));
   }
 
+  console.log(`[PulseClassifier] Done. classified=${classified} failed=${failed}`);
+  return apiError ? { selected: rows.length, classified, failed, apiError } : { selected: rows.length, classified, failed };
+}
+
+async function saveClassifications(client: TypedClient, results: ClassificationResult[]): Promise<void> {
   // Persist results — an all-or-nothing batch upsert (matches the original
   // db.transaction(...) semantics exactly: one failure aborts the whole
   // batch). withTx (not savepointEach) is the correct primitive here per the
@@ -474,7 +495,11 @@ export async function runClassifierJob(): Promise<DrainPassResult> {
   // for.
   const pc = schema.pulseClassifications;
   await withTx(client, async (tx) => {
+    // Only prompts still there: someone may have been erased while Claude was reading.
+    const cm = schema.coworkMessages;
+    const still = new Set((await tx.select({ id: cm.id }).from(cm).where(inArray(cm.id, results.map(r => r.cowork_message_id)))).map(r => r.id));
     for (const r of results) {
+      if (!still.has(r.cowork_message_id)) continue;
       await tx
         .insert(pc)
         .values({
@@ -505,14 +530,11 @@ export async function runClassifierJob(): Promise<DrainPassResult> {
             classifier_error: r.classifier_error,
             classified_at: r.classified_at,
           },
+          // A failed reading never replaces a grade another run has just made.
+          setWhere: sql`${pc.classifier_status} <> 'classified' OR excluded.classifier_status = 'classified'`,
         });
     }
   });
-
-  const classified = results.filter(r => r.classifier_status === 'classified').length;
-  const failed = results.filter(r => r.classifier_status === 'failed').length;
-  console.log(`[PulseClassifier] Done. classified=${classified} failed=${failed}`);
-  return { selected: rows.length, classified, failed };
 }
 
 /**

@@ -402,8 +402,6 @@ export interface AppConfig {
   // admin routes' getConfigValue() calls type-check.
   highlightsEnabled: string;
   highlightsIncludeNames: string;
-  // Classifier drain helper (lib/pulse/drain.ts) — max passes per scheduled run.
-  classifierDrainMaxPasses: number;
 }
 
 export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
@@ -666,7 +664,6 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   highlightsModel: 'highlights_model',
   highlightsEnabled: 'highlights_enabled',
   highlightsIncludeNames: 'highlights_include_names',
-  classifierDrainMaxPasses: 'classifier_drain_max_passes',
 };
 
 /**
@@ -1117,7 +1114,6 @@ export async function getAllConfig(): Promise<AppConfig> {
     highlightsModel: resolve('highlightsModel'),
     highlightsEnabled: resolve('highlightsEnabled', 'false'),
     highlightsIncludeNames: resolve('highlightsIncludeNames', 'false'),
-    classifierDrainMaxPasses: parseInt(resolve('classifierDrainMaxPasses', '5'), 10),
   } as AppConfig;
 }
 

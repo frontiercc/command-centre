@@ -151,7 +151,7 @@ async function runSpec(): Promise<void> {
     await config.setConfigValue('anthropicAiApiKey', 'sk-test-key');
     await config.setConfigValue('pulseClassifierModel', 'claude-haiku-4-5-20251001');
     const mockCreate = await getMockCreate();
-    mockCreate.mockRejectedValue(new Error('Network error'));
+    mockCreate.mockRejectedValue(Object.assign(new Error('prompt is too long'), { status: 400 }));
 
     await db.insert(schema.coworkMessages).values({
       id: 'cm-1', session_id: 'sess-2', user_id: 'user-1', message_type: 'cowork_user_message',

@@ -13,14 +13,11 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { runCodeClassifierJob, getClassifierQueueDepth } from '@/lib/pulse/code/classifier';
-import { drainJob } from '@/lib/pulse/drain';
+import { drainJob, RUN_NOW_BUDGET_MS } from '@/lib/pulse/drain';
 import { getClassifierHealth, getTierDistribution, getConfidenceHistogram, getCurrentFailures, getClassifierByProduct } from '@/lib/pulse/code/classifier-health';
 import { readCodeClassifierConfig, buildCodeClassifierSystemMessage, DEFAULT_CODE_CLASSIFIER_CONFIG, type CodeClassifierConfig } from '@/lib/pulse/code/tier-config';
 
 export const dynamic = 'force-dynamic';
-
-/** Bounded drain cap for POST run-now — see the loop below. */
-const MAX_DRAIN_PASSES = 20;
 
 /** Affected-row count from node-postgres's `.rowCount`. */
 function rowsAffected(result: unknown): number {
@@ -130,10 +127,9 @@ export async function POST(request: NextRequest) {
   }
 
   if (body.action === 'run-now') {
-    // Bounded drain — runs the job repeatedly until the queue is empty,
-    // nothing progresses, or MAX_DRAIN_PASSES is hit, so "Run now" clears
-    // the visible backlog in one click instead of requiring N manual clicks.
-    const result = await drainJob(runCodeClassifierJob, { maxPasses: MAX_DRAIN_PASSES });
+    // Grades until the queue is empty, nothing progresses or the time is up,
+    // so "Run now" clears as much of the backlog as it can in one click.
+    const result = await drainJob(runCodeClassifierJob, { budgetMs: RUN_NOW_BUDGET_MS });
     const remaining = (await getClassifierQueueDepth()).total;
     return NextResponse.json({ ok: true, classified: result.classified, failed: result.failed, remaining });
   }

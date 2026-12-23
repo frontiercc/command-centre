@@ -21,8 +21,10 @@
  */
 import { withThinkingOff } from '@/lib/anthropic/thinking';
 import { createAnthropicClient } from '@/lib/anthropic/client';
+import { BULK_CALL_OPTIONS, countsAsTry, errorText, GRADERS, inBatches, inTurn, runBulkCalls, runError } from '@/lib/anthropic/bulk-calls';
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import type { DrainPassResult, PassLimits } from '@/lib/pulse/drain';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
 import { getCodeClassifierConfig, buildCodeClassifierSystemMessage } from '@/lib/pulse/code/tier-config';
@@ -40,7 +42,11 @@ export const WORK_TYPES = [
 ] as const;
 export type WorkType = typeof WORK_TYPES[number];
 
+/** Sessions per model call. */
 const BATCH_SIZE = 20;
+/** Finished sessions one pass takes from the queue, and the most it takes of each other kind (still running, or finished since an early read). */
+const PASS_FINISHED = BATCH_SIZE * 24;
+const PASS_OTHER = BATCH_SIZE * 6;
 const SESSION_QUIET_SECONDS = 30 * 60; // classify final only sessions idle ≥ 30 min
 const PROVISIONAL_MIN_AGE_SECONDS = 2 * 60 * 60; // only provisionally classify sessions running ≥ 2h
 const MAX_ATTEMPTS = 5; // mirrors lib/pulse/classifier.ts's Cowork MAX_ATTEMPTS
@@ -291,7 +297,7 @@ export function normaliseWorkType(value: string, accepted: readonly string[]): s
 
 // ─── Job ─────────────────────────────────────────────────────────────────────
 
-export async function runCodeClassifierJob(): Promise<{ selected: number; classified: number; failed: number; apiError?: string }> {
+export async function runCodeClassifierJob(limits?: PassLimits): Promise<DrainPassResult> {
   if ((await getConfigValue('codePulseEnabled')) === 'false') return { selected: 0, classified: 0, failed: 0 };
   if ((await getConfigValue('codeClassifierEnabled')) === 'false') return { selected: 0, classified: 0, failed: 0 };
 
@@ -342,7 +348,7 @@ export async function runCodeClassifierJob(): Promise<{ selected: number; classi
     .leftJoin(csc, eq(csc.session_id, css.session_id))
     .where(candidateWhere.final)
     .orderBy(desc(css.last_at))
-    .limit(BATCH_SIZE)) as SessionDigestRow[];
+    .limit(PASS_FINISHED)) as SessionDigestRow[];
 
   // Pass 2 — provisional: still active (last_at within the idle window) but
   // long-running (started ≥ 2h ago) and never classified. Gives long sessions
@@ -353,7 +359,7 @@ export async function runCodeClassifierJob(): Promise<{ selected: number; classi
     .leftJoin(csc, eq(csc.session_id, css.session_id))
     .where(candidateWhere.provisional)
     .orderBy(asc(css.first_at))
-    .limit(BATCH_SIZE)) as SessionDigestRow[];
+    .limit(PASS_OTHER)) as SessionDigestRow[];
 
   // Pass 3 — finalise: sessions that only have a provisional classification
   // and have since gone idle. Only re-classify if new activity happened AFTER
@@ -365,7 +371,7 @@ export async function runCodeClassifierJob(): Promise<{ selected: number; classi
     .innerJoin(csc, eq(csc.session_id, css.session_id))
     .where(candidateWhere.finalise)
     .orderBy(desc(css.last_at))
-    .limit(BATCH_SIZE)) as SessionDigestRow[];
+    .limit(PASS_OTHER)) as SessionDigestRow[];
 
   // Tag each row with which pass produced it — determines the `provisional`
   // flag written on upsert. finalRows and finaliseRows both resolve to
@@ -399,19 +405,16 @@ export async function runCodeClassifierJob(): Promise<{ selected: number; classi
       )
     `);
 
-  // De-duplicate by session_id, keeping the first occurrence (finalRows
-  // wins over finaliseRows). A session can satisfy BOTH final's
-  // retry-admission (a provisional classification that failed, is retried
-  // via the failed-attempts branch below MAX_ATTEMPTS) AND finalise's own
-  // condition (provisional=1, idle, new activity since the failed attempt)
-  // in the same run — without this, it would be selected, classified, and
-  // have its `attempts` incremented TWICE in one pass. Keeping the
-  // finalRows copy is correct either way: provisionalSessionIds (below) is
-  // built only from provisionalRows, so this session's write still
-  // resolves provisional=0 — the right outcome once a session has gone
-  // idle, whichever pass "claims" it here.
+  // The two smaller kinds go first, so a long queue of finished sessions
+  // cannot keep them waiting. De-duplicated by session_id: a session can
+  // satisfy BOTH final's retry-admission (a provisional classification that
+  // failed, retried below MAX_ATTEMPTS) AND finalise's own condition
+  // (provisional=1, idle, new activity since the failed attempt) in the same
+  // run, and must not be classified, and its `attempts` incremented, twice.
+  // Either copy is right: provisionalSessionIds (below) is built only from
+  // provisionalRows, so this session's write resolves provisional=0.
   const seenSessionIds = new Set<string>();
-  const rows: SessionDigestRow[] = await withCodexCounts(client, [...finalRows, ...provisionalRows, ...finaliseRows].filter(r => {
+  const rows: SessionDigestRow[] = await withCodexCounts(client, [...provisionalRows, ...finaliseRows, ...finalRows].filter(r => {
     if (seenSessionIds.has(r.session_id)) return false;
     seenSessionIds.add(r.session_id);
     return true;
@@ -421,100 +424,107 @@ export async function runCodeClassifierJob(): Promise<{ selected: number; classi
   if (rows.length === 0) return { selected: 0, classified: 0, failed: 0 };
 
   // First prompt per session (intent context) — only when configured
-  const cm = schema.coworkMessages;
-  const firstPrompts = new Map<string, string>();
-  if (includePrompt) {
-    for (const r of rows) {
-      const promptRows = await client
-        .select({ content_preview: cm.content_preview })
-        .from(cm)
-        .where(and(eq(cm.session_id, r.session_id), eq(cm.surface, 'code'), eq(cm.message_type, 'code_user_message')))
-        .orderBy(asc(cm.occurred_at))
-        .limit(1);
-      const p = promptRows[0];
-      if (p?.content_preview) firstPrompts.set(r.session_id, p.content_preview);
-    }
-  }
+  const firstPrompts = includePrompt ? await firstPromptOf(client, rows.map(r => r.session_id)) : new Map<string, string>();
 
   const evidence = humanTime ? await gatherHumanTimeEvidence(client, rows.map(r => r.session_id), includePrompt) : null;
-  const digests = rows.map(r => buildSessionDigest(r, firstPrompts.get(r.session_id) ?? null, evidence?.get(r.session_id)));
+  const digest = (r: SessionDigestRow) => buildSessionDigest(r, firstPrompts.get(r.session_id) ?? null, evidence?.get(r.session_id));
 
   const anthropicClient = createAnthropicClient(apiKey);
   const classifierConfig = await getCodeClassifierConfig();
-  let items: ApiSessionClassification[] = [];
-  let batchError: string | null = null;
-  let apiError: string | undefined;
-  try {
-    const response = await anthropicClient.messages.create(withThinkingOff({
-      model,
-      max_tokens: 4096,
-      system: buildCodeClassifierSystemMessage(classifierConfig, { humanTime }),
-      messages: [{ role: 'user', content: `Classify these ${rows.length} sessions:\n\n${digests.join('\n\n---\n\n')}` }],
-    }));
-    const textBlock = response.content.find(b => b.type === 'text');
-    items = parseClassifierResponse(textBlock?.type === 'text' ? textBlock.text : '');
-    if (items.length === 0) batchError = 'Empty or unparseable classifier response';
-  } catch (err) {
-    batchError = err instanceof Error ? err.message : String(err);
-    apiError = batchError;
-  }
-
-  const byId = new Map(items.map(i => [String(i.session_id), i]));
+  const system = buildCodeClassifierSystemMessage(classifierConfig, { humanTime });
   const acceptedWorkTypes = classifierConfig.workTypes.map(w => w.name).filter(Boolean);
   const acceptedSet = acceptedWorkTypes.length ? acceptedWorkTypes : (WORK_TYPES as readonly string[]);
 
+  const ask = async (batch: SessionDigestRow[], signal?: AbortSignal): Promise<ApiSessionClassification[]> => {
+    const response = await anthropicClient.messages.create(withThinkingOff({
+      model,
+      max_tokens: 4096,
+      system,
+      messages: [{ role: 'user', content: `Classify these ${batch.length} sessions:\n\n${batch.map(digest).join('\n\n---\n\n')}` }],
+    }), { ...BULK_CALL_OPTIONS, signal });
+    const textBlock = response.content.find(b => b.type === 'text');
+    return parseClassifierResponse(textBlock?.type === 'text' ? textBlock.text : '');
+  };
+
   let classified = 0;
   let failed = 0;
-  for (const r of rows) {
-    const item = byId.get(r.session_id);
-    const provisional = provisionalSessionIds.has(r.session_id) ? 1 : 0;
-    if (item && !batchError) {
-      const tier = [1, 2, 3].includes(item.tier) ? item.tier : 1;
-      const workType = normaliseWorkType(String(item.work_type), acceptedSet);
-      const confidence = Math.max(0, Math.min(1, Number(item.confidence) || 0));
-      // Flag off: the estimate columns are not written at all, so nothing changes.
-      const est: HumanMinutes | null = humanTime && tierGetsEstimate(tier) ? parseHumanMinutes(item.human_minutes) : null;
-      const values = {
-        user_id: r.user_id, work_type: workType, tier, confidence,
-        classifier_model: model, status: 'classified', error: null,
-        classified_at: now, provisional,
-        ...(humanTime ? {
-          human_minutes_low: est?.low ?? null,
-          human_minutes_likely: est?.likely ?? null,
-          human_minutes_high: est?.high ?? null,
-        } : {}),
-      };
-      // ON CONFLICT upsert — pass 3 (finalise) targets a session_id that
-      // already has a provisional row; this replaces it in place with
-      // provisional=0 rather than requiring a delete-then-insert.
-      await client
-        .insert(csc)
-        .values({ session_id: r.session_id, ...values })
-        .onConflictDoUpdate({ target: csc.session_id, set: values });
-      classified++;
-    } else {
-      const values = {
-        user_id: r.user_id, work_type: 'other' as const, tier: 1, confidence: 0,
-        classifier_model: model, status: 'failed',
-        error: batchError ?? 'Session missing from classifier response',
-        classified_at: now, provisional,
-      };
-      // A fresh insert relies on the column's DEFAULT 1 for the first
-      // attempt; the conflict path increments the existing row's count —
-      // mirrors lib/pulse/classifier.ts's Cowork classifier_attempts + 1.
-      await client
-        .insert(csc)
-        .values({ session_id: r.session_id, ...values })
-        .onConflictDoUpdate({
-          target: csc.session_id,
-          set: { ...values, attempts: sql`${csc.attempts} + 1` },
-        });
-      failed++;
+  /** Writes one batch: each session's grade, or a failed try for one the reply left out (all of them when the call itself failed). */
+  const save = async (batch: SessionDigestRow[], items: ApiSessionClassification[], callError?: string) => {
+    const batchError = callError ?? (items.length === 0 ? 'Empty or unparseable classifier response' : null);
+    const byId = new Map(items.map(i => [String(i.session_id), i]));
+    // A person erased while Claude was reading: their sessions are gone, so nothing is written for them.
+    const still = new Set((await client.select({ id: css.session_id }).from(css).where(inArray(css.session_id, batch.map(r => r.session_id)))).map(r => r.id));
+    for (const r of batch) {
+      if (!still.has(r.session_id)) continue;
+      const item = byId.get(r.session_id);
+      const provisional = provisionalSessionIds.has(r.session_id) ? 1 : 0;
+      if (item && !batchError) {
+        const tier = [1, 2, 3].includes(item.tier) ? item.tier : 1;
+        const workType = normaliseWorkType(String(item.work_type), acceptedSet);
+        const confidence = Math.max(0, Math.min(1, Number(item.confidence) || 0));
+        // Flag off: the estimate columns are not written at all, so nothing changes.
+        const est: HumanMinutes | null = humanTime && tierGetsEstimate(tier) ? parseHumanMinutes(item.human_minutes) : null;
+        const values = {
+          user_id: r.user_id, work_type: workType, tier, confidence,
+          classifier_model: model, status: 'classified', error: null,
+          classified_at: now, provisional,
+          ...(humanTime ? {
+            human_minutes_low: est?.low ?? null,
+            human_minutes_likely: est?.likely ?? null,
+            human_minutes_high: est?.high ?? null,
+          } : {}),
+        };
+        // ON CONFLICT upsert — pass 3 (finalise) targets a session_id that
+        // already has a provisional row; this replaces it in place with
+        // provisional=0 rather than requiring a delete-then-insert.
+        await client
+          .insert(csc)
+          .values({ session_id: r.session_id, ...values })
+          .onConflictDoUpdate({ target: csc.session_id, set: values });
+        classified++;
+      } else {
+        const values = {
+          user_id: r.user_id, work_type: 'other' as const, tier: 1, confidence: 0,
+          classifier_model: model, status: 'failed',
+          error: batchError ?? 'Session missing from classifier response',
+          classified_at: now, provisional,
+        };
+        // A fresh insert relies on the column's DEFAULT 1 for the first
+        // attempt; the conflict path increments the existing row's count —
+        // mirrors lib/pulse/classifier.ts's Cowork classifier_attempts + 1.
+        await client
+          .insert(csc)
+          .values({ session_id: r.session_id, ...values })
+          .onConflictDoUpdate({
+            target: csc.session_id,
+            set: { ...values, attempts: sql`${csc.attempts} + 1` },
+          });
+        failed++;
+      }
     }
+  };
+
+  const run = await runBulkCalls(GRADERS, inTurn(inBatches(rows, BATCH_SIZE)), ask, (batch, items) => save(batch, items), limits);
+  const apiError = runError(run);
+  for (const f of run.failures) {
+    if (countsAsTry(run, f.error)) await save(f.batch, [], errorText(f.error));
+    else failed += f.batch.length;
   }
 
-  console.log(`[CodeClassifier] ${classified} classified, ${failed} failed (batch of ${rows.length})`);
+  console.log(`[CodeClassifier] ${classified} classified, ${failed} failed (of ${rows.length} taken)`);
   return apiError ? { selected: rows.length, classified, failed, apiError } : { selected: rows.length, classified, failed };
+}
+
+/** Each session's first prompt, where one is stored. */
+async function firstPromptOf(client: Awaited<ReturnType<typeof getTypedClient>>, sessionIds: string[]): Promise<Map<string, string>> {
+  if (sessionIds.length === 0) return new Map();
+  const cm = schema.coworkMessages;
+  const rows = await client
+    .selectDistinctOn([cm.session_id], { session_id: cm.session_id, preview: cm.content_preview })
+    .from(cm)
+    .where(and(inArray(cm.session_id, sessionIds), eq(cm.surface, 'code'), eq(cm.message_type, 'code_user_message')))
+    .orderBy(cm.session_id, asc(cm.occurred_at));
+  return new Map(rows.flatMap(r => (r.session_id && r.preview ? [[r.session_id, r.preview] as const] : [])));
 }
 
 /**
@@ -598,16 +608,7 @@ export async function estimateClassifiedCodeSessions(
   if (rows.length === 0) return { attempted: [], written: 0 };
 
   const includePrompt = (await getConfigValue('codeClassifierIncludePrompt')) !== 'false';
-  const cm = schema.coworkMessages;
-  const firstPrompts = new Map<string, string>();
-  if (includePrompt) {
-    for (const r of rows) {
-      const p = await client.select({ content_preview: cm.content_preview }).from(cm)
-        .where(and(eq(cm.session_id, r.session_id), eq(cm.surface, 'code'), eq(cm.message_type, 'code_user_message')))
-        .orderBy(asc(cm.occurred_at)).limit(1);
-      if (p[0]?.content_preview) firstPrompts.set(r.session_id, p[0].content_preview);
-    }
-  }
+  const firstPrompts = includePrompt ? await firstPromptOf(client, rows.map(r => r.session_id)) : new Map<string, string>();
   const evidence = await gatherHumanTimeEvidence(client, rows.map(r => r.session_id), includePrompt);
   const digests = rows.map(r => buildSessionDigest(r, firstPrompts.get(r.session_id) ?? null, evidence.get(r.session_id)));
   const user = `Size these ${rows.length} sessions:\n\n${digests.join('\n\n---\n\n')}`;

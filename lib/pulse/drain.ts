@@ -3,19 +3,13 @@
 
 // Shared drain helper for the two scheduled AI classifiers (Cowork's
 // runClassifierJob, Code's runCodeClassifierJob) and their two admin
-// "run now" buttons. Both jobs used to process exactly one batch per
-// scheduled run — a cap sized for a customer with under 100 people. This
-// lets a run keep pulling batches until the backlog empties, nothing
-// progresses, a pass cap is hit, or a time budget is spent — one piece of
-// logic instead of four different hand-rolled termination loops.
+// "run now" buttons: keep running passes until the backlog is empty, nothing
+// progresses, Claude cannot be reached, or the time is spent.
 //
 // Deliberately imports NOTHING from lib/ingestion/scheduler.ts, which
 // imports ~25 job modules that touch the database at load time
 // (test/scheduler-restart-generation.test.ts:10-13). Both admin routes
-// import this file directly today without pulling in the scheduler — if
-// drain.ts imported it, they would transitively load every job module just
-// to run one classifier drain.
-import { getConfigValue } from '@/lib/config';
+// import this file directly.
 
 export interface DrainPassResult {
   /** Rows/sessions this pass selected as candidates, before classifying them. */
@@ -31,24 +25,21 @@ export interface DrainPassResult {
   apiError?: string;
 }
 
+/** How long the admin "Run now" buttons grade before answering. With GRACE_MS, under the minute after which load balancers drop a request. */
+export const RUN_NOW_BUDGET_MS = 35_000;
+
+/** How long calls already sent may take to come back once the time is spent. After it they are given up, and their work left for the next run. */
+const GRACE_MS = 20_000;
+
 export interface DrainOptions {
-  /** Hard ceiling on passes this call will run. */
-  maxPasses: number;
-  /**
-   * Wall-clock budget in ms. Checked before a pass STARTS, never mid-pass —
-   * so the worst case is budgetMs plus one more pass. Omit for no budget
-   * (used by the admin "run now" routes, where a human is waiting and the
-   * scheduler cycle is not at risk).
-   */
-  budgetMs?: number;
+  /** How long this run may keep starting work, in ms. */
+  budgetMs: number;
   /** Injectable clock for tests. Defaults to Date.now. */
   now?: () => number;
   /**
-   * Re-checked before every pass, including the first. Returning false
-   * stops the drain immediately, before that pass's runOnce() is called.
-   * The scheduler passes a closure over its generation counter here, so a
-   * demoted leader stops draining rather than running up to maxPasses more
-   * passes beside the newly-elected leader against the same queue head.
+   * Re-checked before every pass and every model call. The scheduler passes
+   * a closure over its generation counter here, so a demoted leader stops
+   * rather than grading beside the newly elected one.
    */
   shouldContinue?: () => boolean;
 }
@@ -58,67 +49,48 @@ export interface DrainResult {
   passes: number;
   classified: number;
   failed: number;
+  /** Probably more to do, and Claude was answering: worth running again soon. */
+  more: boolean;
   /** The last pass's apiError, if any pass's model call failed. */
   apiError?: string;
 }
 
+/** What a pass is given to keep to the run's time: ask mayContinue before each model call, and give calls up when signal fires. */
+export interface PassLimits { mayContinue: () => boolean; signal: AbortSignal }
+
+export type DrainPass = (limits: PassLimits) => Promise<DrainPassResult>;
+
 /**
  * Run `runOnce` repeatedly until the queue is empty (selected === 0),
- * nothing progressed (classified === 0 — covers an API outage, a
- * whole-batch parse failure, and a batch of attempt-exhausted rows), the
- * pass cap is reached, or the time budget is spent.
- *
- * There is deliberately no failure budget and no early-stop-on-short-batch
- * — both were tried in earlier revisions of this design and neither could
- * be justified without measurement. A head batch that fails in full returns
- * classified=0 and stops the drain at pass 1; on a surface with retries
- * this resolves itself once that batch's attempts exhaust.
+ * nothing progressed (classified === 0: a whole pass unreadable or out of
+ * tries), Claude could not be used, or the time is spent. A run ends within
+ * GRACE_MS of its budget, whatever its calls are doing.
  */
-export async function drainJob(
-  runOnce: () => Promise<DrainPassResult>,
-  opts: DrainOptions,
-): Promise<DrainResult> {
+export async function drainJob(runOnce: DrainPass, opts: DrainOptions): Promise<DrainResult> {
   const now = opts.now ?? Date.now;
   const start = now();
+  const inTime = () => now() - start < opts.budgetMs;
+  const wanted = () => !opts.shouldContinue || opts.shouldContinue();
+  const limits: PassLimits = { mayContinue: () => inTime() && wanted(), signal: AbortSignal.timeout(opts.budgetMs + GRACE_MS) };
 
-  let passes = 0;
-  let classified = 0;
-  let failed = 0;
-  let apiError: string | undefined;
-
-  for (let i = 0; i < opts.maxPasses; i++) {
-    if (opts.shouldContinue && !opts.shouldContinue()) break;
-    if (opts.budgetMs !== undefined && now() - start >= opts.budgetMs) break;
-
-    const result = await runOnce();
-    passes++;
-    classified += result.classified;
-    failed += result.failed;
-    if (result.apiError) apiError = result.apiError;
-
+  const total: DrainResult = { passes: 0, classified: 0, failed: 0, more: false };
+  while (wanted()) {
+    if (!inTime()) { total.more = true; break; }
+    const result = await runOnce(limits);
+    total.passes++;
+    total.classified += result.classified;
+    total.failed += result.failed;
+    if (result.apiError) {
+      total.apiError = result.apiError;
+      total.more = total.classified > 0;
+      break;
+    }
     if (result.selected === 0) break;
-    if (result.classified === 0) break;
+    if (result.classified === 0) {
+      // A pass whose time ran out before an answer came has not failed.
+      total.more = result.failed === 0 && !inTime();
+      break;
+    }
   }
-
-  return apiError ? { passes, classified, failed, apiError } : { passes, classified, failed };
-}
-
-/**
- * How many passes a SCHEDULED drain may run. Never read by the admin "run
- * now" routes, which pass an explicit maxPasses instead (today: 20,
- * preserving their existing button behaviour).
- *
- * getConfigValue returns '' for an unset key (lib/config.ts:530 — it never
- * falls back to getAllConfig's default). parseInt('', 10) is NaN, and a
- * loop bounded by `i < NaN` runs ZERO passes on every comparison — both
- * classifiers would silently stop on every instance that has never set this
- * key, with no symptom but a growing queue. The `|| '5'` and the
- * Number.isFinite check below are each independently sufficient to prevent
- * that; both are kept as belt-and-braces, because three prior revisions of
- * this design got exactly this arithmetic wrong.
- */
-export async function resolveClassifierDrainMaxPasses(): Promise<number> {
-  const raw = await getConfigValue('classifierDrainMaxPasses');
-  const n = parseInt(raw || '5', 10);
-  return Number.isFinite(n) && n >= 1 ? n : 5;
+  return total;
 }
