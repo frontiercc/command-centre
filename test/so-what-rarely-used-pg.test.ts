@@ -71,7 +71,7 @@ beforeAll(async () => {
 afterAll(async () => cleanup());
 
 describe('So What: used it once and hardly since', () => {
-  const empty = { rows: [], sessions: [], sessionsByUser: new Map<string, number>() };
+  const empty = { rows: [], sessionsByUser: new Map<string, number>(), outputs: new Map(), times: [] };
 
   for (const vendor of ['all', 'claude', 'openai'] as const) {
     it(`counts the same as reading every prompt ever, in the ${vendor} view`, async () => {

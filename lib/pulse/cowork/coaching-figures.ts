@@ -19,7 +19,7 @@
  * lib/pulse/cowork/work-sessions.ts, so a platform is never counted two ways.
  */
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
-import { sql, type SQL } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
 import { getTierNames } from '@/lib/pulse/tier-config';
@@ -30,6 +30,9 @@ import { vendorClause } from '@/lib/dashboard/product-sql';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
 import { skillVendor } from '@/lib/pulse/vendor-filter';
 import { readSessionsPerPerson, readWorkSessions, type WorkPlatform } from '@/lib/pulse/cowork/work-sessions';
+import {
+  CHAMPION_SHARE, NO_DEPARTMENT, departmentSql, judgedPrompts, readSessionKinds, type SessionKind,
+} from '@/lib/pulse/cowork/judged-prompts';
 import type { Vendor } from '@/lib/dashboard/vendor';
 import type { TierNames } from '@/lib/pulse/tier-names';
 
@@ -38,9 +41,7 @@ const DAY = 86400;
 export const MIN_TEAM_PEOPLE = 3;
 /** Someone with fewer sessions than this in the window has hardly used it. */
 export const HARDLY_USED_SESSIONS = 2;
-/** Someone whose meaningful share is above this is one to learn from. */
-export const CHAMPION_SHARE = 0.5;
-/** ...on at least this much work. The unit here is the prompt, so a handful proves nothing. */
+/** Someone whose meaningful share is above CHAMPION_SHARE is one to learn from, on at least this much work. The unit here is the prompt, so a handful proves nothing. */
 export const CHAMPION_MIN_PROMPTS = 10;
 /** Someone with at least this many prompts is using it properly, whatever they get back. */
 export const STUCK_MIN_PROMPTS = 15;
@@ -120,15 +121,19 @@ export interface CoworkCoachingFigures {
   depthFloor: number;
 }
 
+/** A person's judged prompts of one kind of work and tier, in one of the two windows, counted by the database. */
 interface Row {
   user_id: string;
   name: string | null;
   department: string | null;
   tier: number | string;
   task_type: string;
-  capability: number | string;
-  occurred_at: number | string;
-  session_id: string | null;
+  /** Whether this counts the last 30 days, or the 30 before. */
+  in_window: boolean;
+  prompts: number | string;
+  /** Of those, flagged as a new way of working, and in a session that used a skill. */
+  capabilities: number | string;
+  with_skill: number | string;
 }
 
 interface SessionRow {
@@ -144,13 +149,8 @@ interface SessionRow {
   product: string | null;
 }
 
-const NO_DEPARTMENT = 'No department';
 const n = (v: unknown) => Number(v ?? 0);
-
-/** A person's department: the login account's first, then the monitored record's. */
-function departmentSql(): SQL {
-  return sql`COALESCE(NULLIF(au.department, ''), NULLIF(u.department, ''))`;
-}
+const promptsIn = (rows: Row[]) => rows.reduce((a, r) => a + n(r.prompts), 0);
 
 /** The depth floor an admin set on Admin → System, as a percentage. Zero means no floor. */
 export function parseDepthFloor(raw: string | null | undefined): number {
@@ -164,11 +164,11 @@ export function parseDepthFloor(raw: string | null | undefined): number {
 function kinds(rows: Row[]): KindShare[] {
   const work = rows.filter(r => !MECHANISM_TASK_TYPES.has(r.task_type));
   const by = new Map<string, number>();
-  for (const r of work) by.set(r.task_type, (by.get(r.task_type) ?? 0) + 1);
-  const total = work.length;
+  for (const r of work) by.set(r.task_type, (by.get(r.task_type) ?? 0) + n(r.prompts));
+  const total = promptsIn(work);
   return [...by.entries()]
     .map(([taskType, prompts]) => ({ taskType, label: kindLabel(taskType), prompts, share: total > 0 ? prompts / total : 0 }))
-    .sort((a, b) => b.prompts - a.prompts);
+    .sort((a, b) => b.prompts - a.prompts || a.taskType.localeCompare(b.taskType));
 }
 
 function peopleFigures(rows: Row[], sessionsByUser: Map<string, number>): {
@@ -179,18 +179,18 @@ function peopleFigures(rows: Row[], sessionsByUser: Map<string, number>): {
   const by = new Map<string, { name: string; prompts: number; deep: number }>();
   for (const r of rows) {
     const e = by.get(r.user_id) ?? { name: r.name ?? r.user_id, prompts: 0, deep: 0 };
-    e.prompts++;
-    if (n(r.tier) >= 2) e.deep++;
+    e.prompts += n(r.prompts);
+    if (n(r.tier) >= 2) e.deep += n(r.prompts);
     by.set(r.user_id, e);
   }
   const champions = [...by.entries()]
     .filter(([, v]) => v.prompts >= CHAMPION_MIN_PROMPTS && v.deep / v.prompts > CHAMPION_SHARE)
-    .sort((a, b) => b[1].deep / b[1].prompts - a[1].deep / a[1].prompts || b[1].prompts - a[1].prompts)
+    .sort((a, b) => b[1].deep / b[1].prompts - a[1].deep / a[1].prompts || b[1].prompts - a[1].prompts || a[0].localeCompare(b[0]))
     .slice(0, CHAMPIONS_PER_TEAM)
     .map(([userId, v]) => ({ userId, name: v.name, prompts: v.prompts, deepShare: v.deep / v.prompts }));
   const stuck = [...by.entries()]
     .filter(([, v]) => v.prompts >= STUCK_MIN_PROMPTS && v.deep / v.prompts < STUCK_SHARE)
-    .sort((a, b) => b[1].prompts - a[1].prompts)
+    .sort((a, b) => b[1].prompts - a[1].prompts || a[0].localeCompare(b[0]))
     .slice(0, CHAMPIONS_PER_TEAM)
     .map(([userId, v]) => ({ userId, name: v.name, prompts: v.prompts, deepShare: v.deep / v.prompts }));
   return {
@@ -222,48 +222,48 @@ function producedNothing(sessions: SessionRow[]): CoworkTeamFigures['producedNot
   return { sessions: nothing, measured: measured.length, share: nothing / measured.length };
 }
 
-/** The sessions that produced something, newest first, with who and the session's main kind of work. */
-function producedSessions(sessions: SessionRow[], rows: Row[]): ProducedSession[] {
-  const names = new Map<string, string>();
-  const kinds = new Map<string, Map<string, number>>();
-  for (const r of rows) {
-    if (r.name) names.set(r.user_id, r.name);
-    if (!r.session_id || MECHANISM_TASK_TYPES.has(r.task_type)) continue;
-    const k = kinds.get(r.session_id) ?? new Map<string, number>();
-    k.set(r.task_type, (k.get(r.task_type) ?? 0) + 1);
-    kinds.set(r.session_id, k);
-  }
+/** A team's sessions that produced something, newest first: the ones the page lists. */
+function latestProduced(sessions: SessionRow[]): SessionRow[] {
   return sessions
     .filter(s => n(s.produced_output) === 1)
+    .sort((a, b) => (b.last_at ?? 0) - (a.last_at ?? 0) || a.session_id.localeCompare(b.session_id))
+    .slice(0, PRODUCED_LIST_MAX);
+}
+
+/** Those sessions as listed, with who and the session's main kind of work. */
+function producedSessions(sessions: SessionRow[], rows: Row[], kinds: Map<string, SessionKind>): ProducedSession[] {
+  const names = new Map<string, string>();
+  for (const r of rows) {
+    if (r.name) names.set(r.user_id, r.name);
+  }
+  return sessions
     .map(s => {
-      const top = [...(kinds.get(s.session_id)?.entries() ?? [])].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+      const kind = kinds.get(s.session_id);
       return {
         at: s.last_at,
         name: names.get(s.user_id) ?? 'Someone in the team',
         platform: s.platform,
         product: s.product,
-        kind: top ? kindLabel(top[0]) : null,
+        kind: kind ? kindLabel(kind.taskType) : null,
         outputs: s.outputs,
       };
-    })
-    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
-    .slice(0, PRODUCED_LIST_MAX);
+    });
 }
 
 /** Kinds of work several people repeat with no skill used in any of those sessions. */
-function repeatedWithoutSkill(rows: Row[], sessionsWithSkill: Set<string>): CoworkTeamFigures['repeated'] {
+function repeatedWithoutSkill(rows: Row[]): CoworkTeamFigures['repeated'] {
   const by = new Map<string, { prompts: number; people: Set<string>; withSkill: number }>();
   for (const r of rows) {
     if (MECHANISM_TASK_TYPES.has(r.task_type)) continue;
     const e = by.get(r.task_type) ?? { prompts: 0, people: new Set<string>(), withSkill: 0 };
-    e.prompts++;
+    e.prompts += n(r.prompts);
     e.people.add(r.user_id);
-    if (r.session_id && sessionsWithSkill.has(r.session_id)) e.withSkill++;
+    e.withSkill += n(r.with_skill);
     by.set(r.task_type, e);
   }
   return [...by.entries()]
     .filter(([, v]) => v.prompts >= REPEAT_MIN_PROMPTS && v.people.size >= REPEAT_MIN_PEOPLE && v.withSkill === 0)
-    .sort((a, b) => b[1].prompts - a[1].prompts)
+    .sort((a, b) => b[1].prompts - a[1].prompts || a[0].localeCompare(b[0]))
     .slice(0, 3)
     .map(([taskType, v]) => ({ taskType, label: kindLabel(taskType), prompts: v.prompts, people: v.people.size }));
 }
@@ -275,13 +275,13 @@ function newStarters(rows: Row[], firstEver: Map<string, number>, nowS: number):
     const first = firstEver.get(r.user_id);
     if (first === undefined || first < nowS - NEW_STARTER_DAYS * DAY) continue;
     const e = by.get(r.user_id) ?? { name: r.name ?? r.user_id, prompts: 0, deep: 0 };
-    e.prompts++;
-    if (n(r.tier) >= 2) e.deep++;
+    e.prompts += n(r.prompts);
+    if (n(r.tier) >= 2) e.deep += n(r.prompts);
     by.set(r.user_id, e);
   }
   return [...by.entries()]
     .map(([userId, v]) => ({ userId, name: v.name, firstAt: firstEver.get(userId)!, prompts: v.prompts, deepShare: v.prompts > 0 ? v.deep / v.prompts : 0 }))
-    .sort((a, b) => b.firstAt - a.firstAt)
+    .sort((a, b) => b.firstAt - a.firstAt || a.userId.localeCompare(b.userId))
     .slice(0, 5);
 }
 
@@ -292,7 +292,7 @@ function soloWork(rows: Row[]): CoworkTeamFigures['soloWork'] {
     if (MECHANISM_TASK_TYPES.has(r.task_type)) continue;
     const e = by.get(r.task_type) ?? { people: new Map() };
     const p = e.people.get(r.user_id) ?? { name: r.name ?? r.user_id, prompts: 0 };
-    p.prompts++;
+    p.prompts += n(r.prompts);
     e.people.set(r.user_id, p);
     by.set(r.task_type, e);
   }
@@ -303,7 +303,7 @@ function soloWork(rows: Row[]): CoworkTeamFigures['soloWork'] {
       return { taskType, label: kindLabel(taskType), name: only.name, prompts: only.prompts };
     })
     .filter(x => x.prompts >= REPEAT_MIN_PROMPTS)
-    .sort((a, b) => b.prompts - a.prompts)
+    .sort((a, b) => b.prompts - a.prompts || a.taskType.localeCompare(b.taskType))
     .slice(0, 3);
 }
 
@@ -319,21 +319,26 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
   const onWorkPulse = sql`${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(vendor, 'cm.'))}`;
 
   const rows = await rawAll<Row>(client, sql`
-    SELECT pc.user_id,
-           COALESCE(NULLIF(au.display_name, ''), u.display_name, u.email) AS name,
-           ${departmentSql()} AS department,
-           pc.tier, pc.task_type,
-           pc.capability_creation_candidate AS capability,
-           cm.occurred_at, cm.session_id
-    FROM pulse_classifications pc
-    ${PC_MESSAGE}
-    LEFT JOIN users u ON u.id = pc.user_id
-    LEFT JOIN admin_users au ON au.linked_cowork_user_id = pc.user_id
-    WHERE pc.classifier_status = 'classified'
-      AND ${onWorkPulse}
-      AND cm.occurred_at >= ${priorSince}
+    SELECT p.user_id, p.name, p.department, p.tier, p.task_type, p.in_window, COUNT(*) AS prompts,
+           COUNT(*) FILTER (WHERE p.capability = 1) AS capabilities, COUNT(s.session_id) AS with_skill
+    FROM (
+      SELECT pc.user_id, COALESCE(NULLIF(au.display_name, ''), u.display_name, u.email) AS name,
+             ${departmentSql()} AS department, pc.tier, pc.task_type, pc.capability_creation_candidate AS capability,
+             cm.occurred_at >= ${since} AS in_window, NULLIF(cm.session_id, '') AS session_id
+      ${judgedPrompts(vendor, priorSince)}
+    ) p
+    LEFT JOIN (
+      SELECT DISTINCT session_id FROM cowork_skill_invocations WHERE occurred_at >= ${since} AND ${skillVendor(vendor)}
+    ) s ON s.session_id = p.session_id
+    GROUP BY p.user_id, p.name, p.department, p.tier, p.task_type, p.in_window
   `);
-
+  // How many conversations each team's prompts came from.
+  const teamSessionRows = await rawAll<{ department: string; sessions: number | string }>(client, sql`
+    SELECT COALESCE(${departmentSql()}, ${NO_DEPARTMENT}) AS department, COUNT(DISTINCT NULLIF(cm.session_id, '')) AS sessions
+    ${judgedPrompts(vendor, since)}
+    GROUP BY 1
+  `);
+  const sessionCount = new Map(teamSessionRows.map(r => [r.department, n(r.sessions)]));
   // Sessions are read on their own, so a long session counts once rather than once per prompt.
   const sessionRows: SessionRow[] = (await readWorkSessions({ since, vendor })).map(s => ({
     session_id: s.sessionId,
@@ -360,20 +365,14 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
   `);
   const firstEver = new Map(firstRows.map(r => [r.user_id, n(r.first_at)]));
 
-  // Which sessions used a skill at all, for the work worth codifying.
-  const skillRows = await rawAll<{ session_id: string }>(client, sql`
-    SELECT DISTINCT session_id FROM cowork_skill_invocations WHERE occurred_at >= ${since} AND ${skillVendor(vendor)}
-  `);
-  const sessionsWithSkill = new Set(skillRows.map(r => r.session_id));
-
   const tierNames = await getTierNames();
   const depthFloor = parseDepthFloor(await getConfigValue('targetDeptRealWorkPct'));
 
-  const inWindow = rows.filter(r => n(r.occurred_at) >= since);
-  const before = rows.filter(r => n(r.occurred_at) < since);
+  const inWindow = rows.filter(r => r.in_window);
+  const before = rows.filter(r => !r.in_window);
 
   const deepShare = (rs: Row[], people: number) =>
-    rs.length === 0 || people < MIN_TEAM_PEOPLE ? null : rs.filter(r => n(r.tier) >= 2).length / rs.length;
+    rs.length === 0 || people < MIN_TEAM_PEOPLE ? null : promptsIn(rs.filter(r => n(r.tier) >= 2)) / promptsIn(rs);
 
   const group = <T extends { department: string | null }>(xs: T[]) => {
     const by = new Map<string, T[]>();
@@ -387,6 +386,9 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
   const byTeam = group(inWindow);
   const byTeamBefore = group(before);
   const sessionsByTeam = group(sessionRows);
+  const listed = new Map([...sessionsByTeam].map(([department, ss]) => [department, latestProduced(ss)]));
+  // The listed sessions' kinds of work, theirs alone.
+  const kindOf = await readSessionKinds(vendor, priorSince, undefined, [...listed.values()].flatMap(ss => ss.map(s => s.session_id)));
 
   // "No department" is everyone without one yet, not a team: it is left out of the team lists, as on
   // Departments, while those people still count in the organisation's figures.
@@ -398,8 +400,8 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
     return {
       department,
       people: p.people,
-      prompts: rs.length,
-      sessions: new Set(rs.map(r => r.session_id).filter(Boolean)).size,
+      prompts: promptsIn(rs),
+      sessions: sessionCount.get(department) ?? 0,
       deepShare: deepShare(rs, p.people),
       priorDeepShare: deepShare(priorRows, priorPeople),
       hardlyUsed: p.hardlyUsed,
@@ -409,13 +411,13 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
       stuck: p.stuck,
       freed: freedFrom(teamSessions),
       producedNothing: producedNothing(teamSessions),
-      produced: producedSessions(teamSessions, rows.filter(r => (r.department || NO_DEPARTMENT) === department)),
-      repeated: repeatedWithoutSkill(rs, sessionsWithSkill),
+      produced: producedSessions(listed.get(department) ?? [], rows.filter(r => (r.department || NO_DEPARTMENT) === department), kindOf),
+      repeated: repeatedWithoutSkill(rs),
       newStarters: newStarters(rs, firstEver, nowS),
       soloWork: soloWork(rs),
-      capabilities: rs.filter(r => n(r.capability) === 1).length,
+      capabilities: rs.reduce((a, r) => a + n(r.capabilities), 0),
     };
-  }).sort((a, b) => b.prompts - a.prompts);
+  }).sort((a, b) => b.prompts - a.prompts || a.department.localeCompare(b.department));
 
   const orgPeople = peopleFigures(inWindow, sessionsByUser);
   const orgBeforePeople = new Set(before.map(r => r.user_id)).size;
@@ -423,7 +425,7 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
     tierNames,
     org: {
       people: orgPeople.people,
-      prompts: inWindow.length,
+      prompts: promptsIn(inWindow),
       deepShare: deepShare(inWindow, orgPeople.people),
       priorDeepShare: deepShare(before, orgBeforePeople),
       hardlyUsedShare: orgPeople.people > 0 ? orgPeople.hardlyUsed / orgPeople.people : null,

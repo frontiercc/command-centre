@@ -30,12 +30,10 @@ import { keptFirstDates, firstDatesCompleteFrom, measurableWaves } from '@/lib/p
 import { MECHANISM_TASK_TYPES } from '@/lib/finance/model-efficiency';
 import { kindLabel } from '@/lib/pulse/cowork/coaching-words';
 import {
-  CHAMPION_SHARE, HARDLY_USED_SESSIONS, REPEAT_MIN_PEOPLE, REPEAT_MIN_PROMPTS,
+  HARDLY_USED_SESSIONS, REPEAT_MIN_PEOPLE, REPEAT_MIN_PROMPTS,
 } from '@/lib/pulse/cowork/coaching-figures';
-import {
-  MIN_GROUP, NO_DEPARTMENT, WINDOW_DAYS, departmentSql, readPromptRows, type PromptRow, type WorkData,
-} from '@/lib/pulse/cowork/work-groups';
-import { readWorkSessions, type WorkSession } from '@/lib/pulse/cowork/work-sessions';
+import { NO_DEPARTMENT, departmentSql, judgedPrompts, notMechanism } from '@/lib/pulse/cowork/judged-prompts';
+import { MIN_GROUP, WINDOW_DAYS, readSessionTotals, type KindTime, type PromptRow, type WorkData } from '@/lib/pulse/cowork/work-groups';
 import type { Vendor } from '@/lib/dashboard/vendor';
 
 const DAY = 86400;
@@ -164,73 +162,68 @@ const dept = (r: { department: string | null }) => r.department || NO_DEPARTMENT
  */
 export type Kept = (cardId: string, department: string) => boolean;
 const keepNone: Kept = () => false;
-const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
 /** The month a timestamp falls in, as YYYY-MM. */
 export function monthOf(epochS: number): string {
   return new Date(epochS * 1000).toISOString().slice(0, 7);
 }
 
-/** Each session's kind of work (the one most of its prompts were) and whether it was meaningful work. */
-function sessionKinds(rows: PromptRow[]): Map<string, { taskType: string; deep: boolean }> {
-  const by = new Map<string, { kinds: Map<string, number>; prompts: number; deep: number }>();
-  for (const r of rows) {
-    if (!r.session_id || MECHANISM_TASK_TYPES.has(r.task_type)) continue;
-    const e = by.get(r.session_id) ?? { kinds: new Map<string, number>(), prompts: 0, deep: 0 };
-    e.kinds.set(r.task_type, (e.kinds.get(r.task_type) ?? 0) + 1);
-    e.prompts++;
-    if (n(r.tier) >= 2) e.deep++;
-    by.set(r.session_id, e);
-  }
-  const out = new Map<string, { taskType: string; deep: boolean }>();
-  for (const [id, e] of by) {
-    const top = [...e.kinds.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
-    out.set(id, { taskType: top[0], deep: e.deep / e.prompts > CHAMPION_SHARE });
-  }
-  return out;
+/** One team's kind of work over the window, counted by the database. */
+export interface JobRow {
+  department: string;
+  task_type: string;
+  prompts: number | string;
+  people: number | string;
+  sessions: number | string;
+  /** Prompts, and sessions, where the session used a skill. */
+  prompts_with_skill: number | string;
+  sessions_with_skill: number | string;
+}
+
+/** Every team's kinds of work since `since`, and how much of each had a skill in the session. */
+export async function readJobs(vendor: Vendor, since: number): Promise<JobRow[]> {
+  const client = await getTypedClient();
+  return rawAll<JobRow>(client, sql`
+    SELECT p.department, p.task_type, COUNT(*) AS prompts, COUNT(DISTINCT p.user_id) AS people,
+           COUNT(DISTINCT p.session_id) AS sessions,
+           COUNT(s.session_id) AS prompts_with_skill, COUNT(DISTINCT s.session_id) AS sessions_with_skill
+    FROM (
+      SELECT COALESCE(${departmentSql()}, ${NO_DEPARTMENT}) AS department, pc.task_type, pc.user_id, NULLIF(cm.session_id, '') AS session_id
+      ${judgedPrompts(vendor, since)} AND ${notMechanism()}
+    ) p
+    LEFT JOIN (
+      SELECT DISTINCT session_id FROM cowork_skill_invocations WHERE occurred_at >= ${since} AND ${skillVendor(vendor)}
+    ) s ON s.session_id = p.session_id
+    GROUP BY p.department, p.task_type
+  `);
 }
 
 /** Work several people in a team repeat with no skill behind it, with the measured time it took. */
-export function standardJobs(rows: PromptRow[], sessions: WorkSession[], sessionsWithSkill: Set<string>, kept: Kept = keepNone): StandardJob[] {
-  const kindsBySession = sessionKinds(rows);
-  const timeBySession = new Map(sessions.filter(s => s.activeSecs !== null && s.activeSecs > 0).map(s => [s.sessionId, s.activeSecs!]));
-  const by = new Map<string, { department: string; taskType: string; prompts: number; people: Set<string>; sessions: Set<string>; withSkill: number }>();
-  for (const r of rows) {
-    if (MECHANISM_TASK_TYPES.has(r.task_type)) continue;
-    const key = `${dept(r)}\u0000${r.task_type}`;
-    const e = by.get(key) ?? { department: dept(r), taskType: r.task_type, prompts: 0, people: new Set<string>(), sessions: new Set<string>(), withSkill: 0 };
-    e.prompts++;
-    e.people.add(r.user_id);
-    if (r.session_id) {
-      e.sessions.add(r.session_id);
-      if (sessionsWithSkill.has(r.session_id)) e.withSkill++;
-    }
-    by.set(key, e);
-  }
-  return [...by.values()]
-    .filter(e => (e.prompts >= REPEAT_MIN_PROMPTS && e.people.size >= REPEAT_MIN_PEOPLE && e.withSkill === 0)
-      || kept(`standard_job:${e.taskType}`, e.department))
+export function standardJobs(rows: JobRow[], times: KindTime[], kept: Kept = keepNone): StandardJob[] {
+  // The job's sessions are the ones whose main kind of work it was, where their time was measured.
+  const none = { sessions: 0, minutes: 0 };
+  const timeOf = (e: JobRow, deep: boolean) => times.find(t => t.department === e.department && t.taskType === e.task_type && t.deep === deep) ?? none;
+  return rows
+    .filter(e => (n(e.prompts) >= REPEAT_MIN_PROMPTS && n(e.people) >= REPEAT_MIN_PEOPLE && n(e.prompts_with_skill) === 0)
+      || kept(`standard_job:${e.task_type}`, e.department))
     .map(e => {
-      // The job's sessions are the ones whose main kind of work it was.
-      const own = [...e.sessions].filter(id => kindsBySession.get(id)?.taskType === e.taskType);
-      const timed = own.filter(id => timeBySession.has(id));
-      const deep = timed.filter(id => kindsBySession.get(id)!.deep).map(id => timeBySession.get(id)! / 60);
-      const other = timed.filter(id => !kindsBySession.get(id)!.deep).map(id => timeBySession.get(id)! / 60);
-      const bothSides = deep.length >= JOB_MIN_SESSIONS && other.length >= JOB_MIN_SESSIONS;
+      const deep = timeOf(e, true);
+      const other = timeOf(e, false);
+      const bothSides = deep.sessions >= JOB_MIN_SESSIONS && other.sessions >= JOB_MIN_SESSIONS;
       return {
         department: e.department,
-        taskType: e.taskType,
-        label: kindLabel(e.taskType),
-        people: e.people.size,
-        prompts: e.prompts,
-        sessions: e.sessions.size,
-        measuredHours: timed.length > 0 ? timed.reduce((a, id) => a + timeBySession.get(id)!, 0) / 3600 : null,
-        deepMinutes: bothSides ? mean(deep) : null,
-        otherMinutes: bothSides ? mean(other) : null,
-        skillShare: e.sessions.size > 0 ? [...e.sessions].filter(id => sessionsWithSkill.has(id)).length / e.sessions.size : 0,
+        taskType: e.task_type,
+        label: kindLabel(e.task_type),
+        people: n(e.people),
+        prompts: n(e.prompts),
+        sessions: n(e.sessions),
+        measuredHours: deep.sessions + other.sessions > 0 ? (deep.minutes + other.minutes) / 60 : null,
+        deepMinutes: bothSides ? deep.minutes / deep.sessions : null,
+        otherMinutes: bothSides ? other.minutes / other.sessions : null,
+        skillShare: n(e.sessions) > 0 ? n(e.sessions_with_skill) / n(e.sessions) : 0,
       };
     })
-    .sort((a, b) => b.people - a.people || b.prompts - a.prompts);
+    .sort((a, b) => b.people - a.people || b.prompts - a.prompts || a.department.localeCompare(b.department) || a.taskType.localeCompare(b.taskType));
 }
 
 /** Teams where one or two people hold most of the meaningful work. */
@@ -245,13 +238,13 @@ export function keyPeople(rows: PromptRow[], kept: Kept = keepNone): KeyPeople[]
     if (!MECHANISM_TASK_TYPES.has(r.task_type)) {
       const kinds = kindPeople.get(d) ?? new Map<string, Map<string, number>>();
       const who = kinds.get(r.task_type) ?? new Map<string, number>();
-      who.set(r.user_id, (who.get(r.user_id) ?? 0) + 1);
+      who.set(r.user_id, (who.get(r.user_id) ?? 0) + n(r.prompts));
       kinds.set(r.task_type, who);
       kindPeople.set(d, kinds);
     }
     if (n(r.tier) < 2) continue;
     const t = deepBy.get(d) ?? new Map<string, number>();
-    t.set(r.user_id, (t.get(r.user_id) ?? 0) + 1);
+    t.set(r.user_id, (t.get(r.user_id) ?? 0) + n(r.prompts));
     deepBy.set(d, t);
   }
   const out: KeyPeople[] = [];
@@ -280,7 +273,7 @@ export function keyPeople(rows: PromptRow[], kept: Kept = keepNone): KeyPeople[]
       out.push({ department, people, holders: 2, share: top.slice(0, 2).reduce((a, b) => a + b, 0) / total, soloKinds });
     }
   }
-  return out.sort((a, b) => b.people - a.people || b.share - a.share);
+  return out.sort((a, b) => b.people - a.people || b.share - a.share || a.department.localeCompare(b.department));
 }
 
 /**
@@ -289,35 +282,30 @@ export function keyPeople(rows: PromptRow[], kept: Kept = keepNone): KeyPeople[]
  * of work it was. Time in the tool, so it says the work got quicker, not that less of it was done.
  */
 export function timeFreed(
-  now: { rows: PromptRow[]; sessions: WorkSession[] },
-  before: { rows: PromptRow[]; sessions: WorkSession[]; from: number },
+  now: { rows: PromptRow[]; times: KindTime[] },
+  before: { times: KindTime[]; from: number },
   kept: Kept = keepNone,
 ): TimeFreed[] {
-  const timed = (w: { rows: PromptRow[]; sessions: WorkSession[] }) => {
-    const kinds = sessionKinds(w.rows);
-    const team = new Map(w.rows.filter(r => r.session_id).map(r => [r.session_id!, dept(r)]));
-    const by = new Map<string, number[]>();
-    for (const s of w.sessions) {
-      const k = kinds.get(s.sessionId);
-      const d = team.get(s.sessionId);
-      if (!k || !d || s.activeSecs === null || s.activeSecs <= 0) continue;
-      const key = `${d}\u0000${k.taskType}`;
-      const list = by.get(key) ?? [];
-      list.push(s.activeSecs / 60);
-      by.set(key, list);
+  const timed = (times: KindTime[]) => {
+    const by = new Map<string, { sessions: number; minutes: number }>();
+    for (const t of times) {
+      const key = `${t.department}\u0000${t.taskType}`;
+      const e = by.get(key) ?? { sessions: 0, minutes: 0 };
+      e.sessions += t.sessions;
+      e.minutes += t.minutes;
+      by.set(key, e);
     }
     return by;
   };
-  const nowBy = timed(now);
-  const beforeBy = timed(before);
+  const beforeBy = timed(before.times);
   const out: TimeFreed[] = [];
-  for (const [key, mins] of nowBy) {
+  for (const [key, mins] of timed(now.times)) {
     const earlier = beforeBy.get(key);
-    if (!earlier || earlier.length < FREED_MIN_SESSIONS || mins.length < FREED_MIN_SESSIONS) continue;
+    if (!earlier || earlier.sessions < FREED_MIN_SESSIONS || mins.sessions < FREED_MIN_SESSIONS) continue;
     const [department, taskType] = key.split('\u0000');
-    const beforeMinutes = mean(earlier);
-    const nowMinutes = mean(mins);
-    const hoursAMonth = (mins.length * (beforeMinutes - nowMinutes)) / 60;
+    const beforeMinutes = earlier.minutes / earlier.sessions;
+    const nowMinutes = mins.minutes / mins.sessions;
+    const hoursAMonth = (mins.sessions * (beforeMinutes - nowMinutes)) / 60;
     const qualifies = nowMinutes <= beforeMinutes * (1 - FREED_MIN_DROP) && hoursAMonth >= FREED_MIN_HOURS;
     if (!qualifies && !kept(`time_freed:${taskType}`, department)) continue;
     out.push({
@@ -328,11 +316,11 @@ export function timeFreed(
       beforeMinutes,
       nowMinutes,
       beforeFrom: before.from,
-      sessions: mins.length,
+      sessions: mins.sessions,
       hoursAMonth: Math.max(0, hoursAMonth),
     });
   }
-  return out.sort((a, b) => b.hoursAMonth - a.hoursAMonth);
+  return out.sort((a, b) => b.hoursAMonth - a.hoursAMonth || a.department.localeCompare(b.department) || a.taskType.localeCompare(b.taskType));
 }
 
 /**
@@ -360,35 +348,45 @@ export function outOfHours(epochS: number, timezone: string): boolean {
 /** Every timezone's offset is a whole number of 15 minutes, so a 15-minute slot is all in or all out of hours. */
 const SLOT_SECS = 15 * 60;
 
+/** One team's prompts and people over the window, and how many of each were out of hours. */
+export interface HoursRow { department: string; prompts: number | string; late: number | string; people: number | string; late_people: number | string }
+
+/** Each team's prompts since `since`, split by the organisation's working hours. */
+export async function readHours(vendor: Vendor, since: number, nowS: number, timezone: string): Promise<HoursRow[]> {
+  const client = await getTypedClient();
+  // The window's 15-minute slots are few enough to work out here, once each, and hand to the
+  // database, with the few that a clock running ahead has stamped later than now.
+  const slots: number[] = [];
+  for (let slot = Math.floor(since / SLOT_SECS); slot * SLOT_SECS <= nowS; slot++) slots.push(slot);
+  const ahead = await rawAll<{ slot: number | string }>(client, sql`
+    SELECT DISTINCT cm.occurred_at / ${SLOT_SECS}::bigint AS slot ${judgedPrompts(vendor, (slots.at(-1)! + 1) * SLOT_SECS)}
+  `);
+  const late = [...slots, ...ahead.map(r => n(r.slot))].filter(slot => outOfHours(slot * SLOT_SECS, timezone));
+  return rawAll<HoursRow>(client, sql`
+    SELECT department, COUNT(*) AS prompts, COUNT(*) FILTER (WHERE late) AS late,
+           COUNT(DISTINCT user_id) AS people, COUNT(DISTINCT user_id) FILTER (WHERE late) AS late_people
+    FROM (
+      SELECT COALESCE(${departmentSql()}, ${NO_DEPARTMENT}) AS department, pc.user_id,
+             (cm.occurred_at / ${SLOT_SECS}::bigint) = ANY(string_to_array(${late.join(',')}, ',')::bigint[]) AS late
+      ${judgedPrompts(vendor, since)}
+    ) p
+    GROUP BY department
+  `);
+}
+
 /** Teams doing far more of their AI work out of hours than the organisation. Counts only, never a person. */
-export function evenings(rows: PromptRow[], timezone: string, kept: Kept = keepNone): Evenings[] {
-  // Each 15-minute slot is worked out once: a busy hub has thousands of prompts in the same few slots.
-  const bySlot = new Map<number, boolean>();
-  const late = rows.map(r => {
-    const at = n(r.occurred_at);
-    const slot = Math.floor(at / SLOT_SECS);
-    let v = bySlot.get(slot);
-    if (v === undefined) { v = outOfHours(slot * SLOT_SECS, timezone); bySlot.set(slot, v); }
-    return v;
-  });
-  const orgShare = rows.length > 0 ? late.filter(Boolean).length / rows.length : 0;
-  const by = new Map<string, { prompts: number; late: number; people: Set<string>; latePeople: Set<string> }>();
-  rows.forEach((r, i) => {
-    const e = by.get(dept(r)) ?? { prompts: 0, late: 0, people: new Set<string>(), latePeople: new Set<string>() };
-    e.prompts++;
-    e.people.add(r.user_id);
-    if (late[i]) { e.late++; e.latePeople.add(r.user_id); }
-    by.set(dept(r), e);
-  });
+export function evenings(rows: HoursRow[], timezone: string, kept: Kept = keepNone): Evenings[] {
+  const total = rows.reduce((a, r) => a + n(r.prompts), 0);
+  const orgShare = total > 0 ? rows.reduce((a, r) => a + n(r.late), 0) / total : 0;
   const out: Evenings[] = [];
-  for (const [department, e] of by) {
-    if (department === NO_DEPARTMENT || e.people.size < EVENING_MIN_PEOPLE || e.prompts < EVENING_MIN_PROMPTS) continue;
-    const share = e.late / e.prompts;
+  for (const r of rows) {
+    if (r.department === NO_DEPARTMENT || n(r.people) < EVENING_MIN_PEOPLE || n(r.prompts) < EVENING_MIN_PROMPTS) continue;
+    const share = n(r.late) / n(r.prompts);
     const qualifies = share >= EVENING_MIN_SHARE && share >= orgShare * EVENING_TIMES_ORG;
-    if (!qualifies && !kept('evenings', department)) continue;
-    out.push({ department, people: e.people.size, peopleOutOfHours: e.latePeople.size, share, orgShare, timezone });
+    if (!qualifies && !kept('evenings', r.department)) continue;
+    out.push({ department: r.department, people: n(r.people), peopleOutOfHours: n(r.late_people), share, orgShare, timezone });
   }
-  return out.sort((a, b) => b.share - a.share);
+  return out.sort((a, b) => b.share - a.share || a.department.localeCompare(b.department));
 }
 
 /** Everything the page finds on its own. `data` is the window So What already read. */
@@ -434,18 +432,12 @@ export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = 
   const client = await getTypedClient();
   const onWorkPulse = sql`${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(vendor, 'cm.'))}`;
 
-  // Which sessions used a skill at all, for work worth making a standard skill.
-  const skillRows = await rawAll<{ session_id: string }>(client, sql`
-    SELECT DISTINCT session_id FROM cowork_skill_invocations WHERE occurred_at >= ${since} AND ${skillVendor(vendor)}
-  `);
-  const sessionsWithSkill = new Set(skillRows.map(r => r.session_id));
-  const allJobs = standardJobs(data.rows, data.sessions, sessionsWithSkill, kept);
+  const allJobs = standardJobs(await readJobs(vendor, since), data.times, kept);
   // The earlier window for time freed: the WINDOW_DAYS that ended EARLIER_ENDS_DAYS ago.
   const earlierFrom = nowS - (EARLIER_ENDS_DAYS + WINDOW_DAYS) * DAY;
   const earlierUntil = nowS - EARLIER_ENDS_DAYS * DAY;
   const earlier = {
-    rows: await readPromptRows(vendor, earlierFrom, earlierUntil),
-    sessions: await readWorkSessions({ since: earlierFrom, until: earlierUntil, vendor }),
+    times: (await readSessionTotals(vendor, earlierFrom, earlierUntil)).times,
     from: earlierFrom,
   };
   // Out of hours is read in the organisation's own timezone (Admin, the one telemetry alerts use).
@@ -542,8 +534,8 @@ export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = 
     waves,
     rarelyUsed,
     keyPeople: keptOrTop(keyPeople(data.rows, kept), k => kept('key_people', k.department), 2),
-    rollouts: keptOrTop(rollouts.sort((a, b) => b.people - a.people), r => kept(`rollout:${r.eventId}`, r.department), 2),
+    rollouts: keptOrTop(rollouts.sort((a, b) => b.people - a.people || a.eventId - b.eventId), r => kept(`rollout:${r.eventId}`, r.department), 2),
     timeFreed: keptOrTop(timeFreed(data, earlier, kept), t => kept(`time_freed:${t.taskType}`, t.department), 2),
-    evenings: keptOrTop(evenings(data.rows, timezone, kept), e => kept('evenings', e.department), 2),
+    evenings: keptOrTop(evenings(await readHours(vendor, since, nowS, timezone), timezone, kept), e => kept('evenings', e.department), 2),
   };
 }

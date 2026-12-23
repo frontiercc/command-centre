@@ -36,6 +36,15 @@ async function runSpec(): Promise<void> {
     expect((await team('openai')).longNothing).toEqual({ sessions: 0, long: 1, share: 0 });
     // Codex sends no edit decisions, so its view has no acceptance figure.
     expect((await team('openai')).editAcceptance).toBeNull();
+
+    // Sessions with no person on record, level with someone's: still a page, not an error.
+    await sql.run(`INSERT INTO users (id, email, display_name, first_seen_at, last_seen_at) VALUES ('solo', 'solo@example.com', 'Solo', ?, ?)`, [t, t]);
+    for (const [i, user] of [null, 'solo'].flatMap(u => Array.from({ length: 8 }, () => u)).entries()) {
+      await sql.run(`INSERT INTO code_session_stats (session_id, user_id, first_at, last_at, active_secs, computed_at) VALUES (?, ?, ?, ?, 60, ?)`, [`n-${i}`, user, t, t, nowS]);
+      await sql.run(`INSERT INTO code_session_classifications (session_id, user_id, work_type, tier, confidence, classifier_model, status, classified_at)
+                     VALUES (?, ?, 'feature', 3, 0.9, 'test', 'classified', ?)`, [`n-${i}`, user, nowS]);
+    }
+    expect((await team('all')).sessions).toBe(2);
   } finally {
     await cleanup();
   }
