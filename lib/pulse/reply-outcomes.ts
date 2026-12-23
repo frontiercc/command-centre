@@ -19,6 +19,7 @@
  * (default on), read again before every call; Developer Pulse or Work Pulse
  * switched off leaves its sessions out; the model is the Core AI model.
  */
+import type Anthropic from '@anthropic-ai/sdk';
 import { sql } from 'drizzle-orm';
 import { createAnthropicClient, LONG_AI_CALL_TIMEOUT_MS } from '@/lib/anthropic/client';
 import { extractText } from '@/lib/anthropic/constants';
@@ -28,7 +29,7 @@ import { thinkingOff } from '@/lib/anthropic/thinking';
 import { getConfigValue } from '@/lib/config';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll, rawRun } from '@/lib/db/raw';
-import { queueAiCall } from '@/lib/ingestion/scheduler';
+import { BULK_CALL_OPTIONS, errorText, inTurn, isRefusal, READERS, runBulkCalls } from '@/lib/anthropic/bulk-calls';
 import { cleanPromptText } from '@/lib/usecases/prompt-text';
 import { STRIPPED_MARKER } from '@/lib/retention/marker';
 import { NOT_A_NOTE, QUIET_S } from '@/lib/pulse/reply-outcomes-summary';
@@ -39,8 +40,10 @@ import {
 
 /** Only sessions whose last prompt is this recent are judged. */
 export const WINDOW_S = 30 * 86_400;
-/** Sessions judged per run (hourly). */
-export const MAX_SESSIONS_PER_RUN = 200;
+/** Sessions read together: their prompts are loaded, judged and saved before the next ones. */
+export const SESSIONS_AT_A_TIME = 200;
+/** The most sessions one run takes. More are waiting when it takes them all, and the next run starts at once. */
+export const MAX_SESSIONS_PER_RUN = 5000;
 /** Sessions sent to Claude in one call, and the most text one call carries. */
 export const BATCH_SESSIONS = 8;
 export const BATCH_CHARS = 60_000;
@@ -75,7 +78,7 @@ async function platformSwitches(): Promise<{ chatgpt: boolean; codex: boolean; s
 interface Candidate { session_id: string; surface: OutcomeSurface; source: string; user_id: string | null; turns: number; last_at: number }
 interface TurnRow { id: string; session_id: string; content_full: string | null; content_preview: string | null; reply_opening: string | null; reply_has_code: number | null }
 
-export interface ReplyOutcomeRun { sessions: number; judged: number; failed: number; answers: number; apiError?: string }
+export interface ReplyOutcomeRun { sessions: number; judged: number; failed: number; answers: number; /** Sessions are still waiting: the run was out of time, or full. */ more: boolean; apiError?: string }
 
 /** Sessions waiting to be judged: quiet, two or more prompts, a reply opening, not judged at their latest prompt. */
 export async function findOutcomeCandidates(nowS: number, limit = MAX_SESSIONS_PER_RUN): Promise<Candidate[]> {
@@ -110,6 +113,7 @@ export async function outcomeQueueDepth(nowS = Math.floor(Date.now() / 1000)): P
   return (await findOutcomeCandidates(nowS, 100_000)).length;
 }
 
+/** The sessions' prompts, leaving out platforms and pages an admin has switched off. */
 async function loadTurns(sessionIds: string[]): Promise<Map<string, TurnRow[]>> {
   const out = new Map<string, TurnRow[]>();
   if (sessionIds.length === 0) return out;
@@ -117,7 +121,7 @@ async function loadTurns(sessionIds: string[]): Promise<Map<string, TurnRow[]>> 
   const rows = await rawAll<TurnRow>(db, sql`
     SELECT m.id, m.session_id, m.content_full, m.content_preview, m.reply_opening, m.reply_has_code
     FROM cowork_messages m
-    WHERE ${promptsWhere({ chatgpt: true, codex: true, surfaces: ['code', 'cowork'] })} AND m.session_id IN (${sql.join(sessionIds.map(id => sql`${id}`), sql`, `)})
+    WHERE ${promptsWhere(await platformSwitches())} AND m.session_id IN (${sql.join(sessionIds.map(id => sql`${id}`), sql`, `)})
     ORDER BY m.session_id, m.occurred_at, m.seq
   `);
   for (const r of rows) {
@@ -155,22 +159,56 @@ export function batchSessions<T extends { text: string }>(items: T[]): T[][] {
   return out;
 }
 
-export async function runReplyOutcomeJob(nowS = Math.floor(Date.now() / 1000)): Promise<ReplyOutcomeRun> {
-  const result: ReplyOutcomeRun = { sessions: 0, judged: 0, failed: 0, answers: 0 };
+/** One run: every waiting session, newest first, until none is left or mayContinue says no. */
+export async function runReplyOutcomeJob(nowS = Math.floor(Date.now() / 1000), mayContinue: () => boolean = () => true): Promise<ReplyOutcomeRun> {
+  const result: ReplyOutcomeRun = { sessions: 0, judged: 0, failed: 0, answers: 0, more: false };
   if ((await getConfigValue('replyOutcomesEnabled')) === 'false') return result;
   const apiKey = await getClaudeCredential();
   if (!apiKey) return result;
 
   const candidates = await findOutcomeCandidates(nowS);
   if (candidates.length === 0) return result;
-  const turnsBySession = await loadTurns(candidates.map(c => c.session_id));
   const model = await getCoreAiModel();
   const off = thinkingOff(model);
   const client = createAnthropicClient(apiKey, { timeoutMs: LONG_AI_CALL_TIMEOUT_MS });
   const system = buildOutcomeSystemMessage();
   const db = await getTypedClient();
+  const ask = (sessions: string[]) => client.messages.create({
+    model, max_tokens: MAX_TOKENS, system, messages: [{ role: 'user', content: `Judge these ${sessions.length} sessions:\n\n${sessions.join('\n\n---\n\n')}` }],
+    output_config: { format: { type: 'json_schema', schema: OUTCOME_SCHEMA }, ...(off.effort ? { effort: off.effort } : {}) },
+    ...(off.thinking ? { thinking: off.thinking } : {}),
+  }, BULK_CALL_OPTIONS);
 
-  const items = candidates
+  let switchedOff = false;
+  /** False once the run is out of time, or an admin has switched the checks off: nothing more is sent. */
+  const goOn = async () => {
+    if (switchedOff || !mayContinue()) return false;
+    if ((await getConfigValue('replyOutcomesEnabled')) === 'false') switchedOff = true;
+    return !switchedOff;
+  };
+
+  for (let from = 0; from < candidates.length && !result.apiError; from += SESSIONS_AT_A_TIME) {
+    if (!(await goOn())) { result.more = !switchedOff; return result; }
+    await judgeSessions(candidates.slice(from, from + SESSIONS_AT_A_TIME), { db, ask, model, nowS, goOn, result });
+  }
+  result.more = !result.apiError && !switchedOff && (candidates.length === MAX_SESSIONS_PER_RUN || !mayContinue());
+  return result;
+}
+
+interface JudgeContext {
+  db: Awaited<ReturnType<typeof getTypedClient>>;
+  /** One call: the sessions' texts in, Claude's reply out. */
+  ask: (sessions: string[]) => Promise<Anthropic.Message>;
+  model: string;
+  nowS: number;
+  goOn: () => Promise<boolean>;
+  result: ReplyOutcomeRun;
+}
+
+/** Reads these sessions, saves how each answer landed, and adds them to the run's result. */
+async function judgeSessions(these: Candidate[], { db, ask, model, nowS, goOn, result }: JudgeContext): Promise<void> {
+  const turnsBySession = await loadTurns(these.map(c => c.session_id));
+  const items = these
     .map(c => ({ c, rows: turnsBySession.get(c.session_id) ?? [] }))
     .filter(x => x.rows.length >= 2)
     .map(x => {
@@ -179,10 +217,13 @@ export async function runReplyOutcomeJob(nowS = Math.floor(Date.now() / 1000)): 
     });
   type Item = typeof items[number];
 
+  /** Nothing is stored about someone erased while Claude was reading. */
+  const stillThere = (c: Candidate) => sql`EXISTS (SELECT 1 FROM cowork_messages WHERE session_id = ${c.session_id})`;
+
   const recordFailure = async (c: Candidate, turns: number) => {
     await rawRun(db, sql`
       INSERT INTO reply_outcome_sessions (session_id, surface, source, user_id, last_at, turns, judged, status, attempts, model, judged_at)
-      VALUES (${c.session_id}, ${c.surface}, ${c.source}, ${c.user_id}, ${c.last_at}, ${turns}, 0, 'failed', 1, ${model}, ${nowS})
+      SELECT ${c.session_id}, ${c.surface}, ${c.source}, ${c.user_id}, ${c.last_at}::bigint, ${turns}::int, 0, 'failed', 1, ${model}, ${nowS}::bigint WHERE ${stillThere(c)}
       ON CONFLICT (session_id) DO UPDATE SET
         attempts = CASE WHEN reply_outcome_sessions.last_at < EXCLUDED.last_at THEN 1 ELSE reply_outcome_sessions.attempts + 1 END,
         status = CASE WHEN reply_outcome_sessions.status = 'judged' AND reply_outcome_sessions.last_at >= EXCLUDED.last_at THEN 'judged' ELSE 'failed' END,
@@ -205,7 +246,7 @@ export async function runReplyOutcomeJob(nowS = Math.floor(Date.now() / 1000)): 
       }
       await rawRun(tx, sql`
         INSERT INTO reply_outcome_sessions (session_id, surface, source, user_id, last_at, turns, judged, status, attempts, model, judged_at)
-        VALUES (${b.c.session_id}, ${b.c.surface}, ${b.c.source}, ${b.c.user_id}, ${b.c.last_at}, ${b.rows.length}, ${turns.length}, 'judged', 0, ${model}, ${nowS})
+        SELECT ${b.c.session_id}, ${b.c.surface}, ${b.c.source}, ${b.c.user_id}, ${b.c.last_at}::bigint, ${b.rows.length}::int, ${turns.length}::int, 'judged', 0, ${model}, ${nowS}::bigint WHERE ${stillThere(b.c)}
         ON CONFLICT (session_id) DO UPDATE SET
           surface = EXCLUDED.surface, source = EXCLUDED.source, user_id = EXCLUDED.user_id, last_at = EXCLUDED.last_at, turns = EXCLUDED.turns,
           judged = EXCLUDED.judged, status = 'judged', attempts = 0, model = EXCLUDED.model, judged_at = EXCLUDED.judged_at`);
@@ -220,59 +261,12 @@ export async function runReplyOutcomeJob(nowS = Math.floor(Date.now() / 1000)): 
     result.sessions++;
   }
 
-  // A call Claude refuses or answers unreadably is tried again one session at a time, so one bad
-  // session costs only itself. A refusal counts as that session's failed attempt once a later call
-  // works: a long run of refusals is the key, the model or the credit, not the sessions, so the run
-  // stops there and counts none of them, after trying the session at the far end of the queue.
-  const queue = batchSessions(items.filter(x => x.numbers.length > 0));
-  let refused: Item[] = []; // in a row
-  let worked = false, triedFarEnd = false, lastRefusal = '';
-  const chargeRefused = async () => { for (const b of refused) { result.sessions++; await recordFailure(b.c, b.rows.length); } refused = []; };
-  while (queue.length > 0) {
-    // Switched off part way through: nothing more is sent.
-    if ((await getConfigValue('replyOutcomesEnabled')) === 'false') break;
-    const batch = queue.shift()!;
-    const user = `Judge these ${batch.length} sessions:\n\n${batch.map(b => b.text).join('\n\n---\n\n')}`;
-    let reply: unknown;
-    let unreadable = false;
-    try {
-      const res = await queueAiCall(() => client.messages.create({
-        model, max_tokens: MAX_TOKENS, system, messages: [{ role: 'user', content: user }],
-        output_config: { format: { type: 'json_schema', schema: OUTCOME_SCHEMA }, ...(off.effort ? { effort: off.effort } : {}) },
-        ...(off.thinking ? { thinking: off.thinking } : {}),
-      }));
-      worked = true;
-      await chargeRefused();
-      if (res.stop_reason === 'max_tokens') unreadable = true;
-      else reply = JSON.parse(extractText(res));
-    } catch (err) {
-      const status = (err as { status?: number } | null)?.status;
-      if (status === 400 || status === 413) {
-        lastRefusal = err instanceof Error ? err.message : String(err);
-        if (batch.length > 1) { queue.unshift(...batch.map(b => [b])); continue; }
-        refused.push(batch[0]);
-        if (refused.length >= BATCH_SESSIONS) {
-          const last = triedFarEnd ? undefined : queue.pop();
-          if (!last) break;
-          triedFarEnd = true;
-          queue.unshift([last[last.length - 1]]);
-          if (last.length > 1) queue.push(last.slice(0, -1));
-        }
-        continue;
-      }
-      if (!(err instanceof SyntaxError)) {
-        // A model-call error stops the run and counts no attempt: the next run tries again.
-        result.apiError = err instanceof Error ? err.message : String(err);
-        break;
-      }
-      unreadable = true;
-    }
-    if (unreadable) {
-      if (batch.length > 1) { queue.unshift(...batch.map(b => [b])); continue; }
-      result.sessions++;
-      await recordFailure(batch[0].c, batch[0].rows.length);
-      continue;
-    }
+  /** The outcomes in a reply, or undefined when it was cut off or is not readable. */
+  const read = (res: Anthropic.Message): unknown => {
+    if (res.stop_reason === 'max_tokens') return undefined;
+    try { return JSON.parse(extractText(res)); } catch { return undefined; }
+  };
+  const recordReply = async (batch: Item[], reply: unknown) => {
     result.sessions += batch.length;
     const parsed = parseOutcomeReply(reply, new Map(batch.map(b => [b.c.session_id, b.numbers])));
     for (const b of batch) {
@@ -280,9 +274,76 @@ export async function runReplyOutcomeJob(nowS = Math.floor(Date.now() / 1000)): 
       if (!turns || turns.length === 0) await recordFailure(b.c, b.rows.length);
       else await recordJudged(b, turns);
     }
+  };
+
+  // First, every batch, several calls at once. What was refused or unreadable is kept for below.
+  let again: Item[] = [];
+  let answered: Item | undefined; // a session Claude has read, to tell a bad session from a bad key
+  const readAll = async (batches: Item[][]): Promise<Item[][]> => {
+    again = [];
+    const run = await runBulkCalls(READERS, inTurn(batches), batch => ask(batch.map(b => b.text)), async (batch, res) => {
+      const reply = read(res);
+      if (reply === undefined) { again.push(...batch); return; }
+      answered ??= batch[0];
+      await recordReply(batch, reply);
+    }, { mayContinue: goOn });
+    for (const f of run.failures) {
+      if (isRefusal(f.error)) again.push(...f.batch);
+      // A model-call error stops the run and counts no attempt: the next run tries again.
+      else result.apiError = errorText(f.error);
+    }
+    return run.unsent;
+  };
+
+  // Then what was refused or unreadable, one session at a time, so one bad session costs only
+  // itself. A refusal counts as that session's failed attempt once a later call works. After a long
+  // run of refusals a session already answered is asked again: if that is refused too, it is the
+  // key, the model or the credit, so the run stops and counts none of them.
+  let refused: Item[] = []; // in a row
+  let lastRefusal = '';
+  const chargeRefused = async () => { for (const b of refused) { result.sessions++; await recordFailure(b.c, b.rows.length); } refused = []; };
+  const stillAnswers = async () => {
+    if (!answered) return false;
+    const { text } = answered;
+    try { await READERS.withPlace(() => ask([text])); return true; } catch { return false; }
+  };
+  const readAgainOneByOne = async () => {
+    for (const item of again) {
+      if (!(await goOn())) return; // nothing more is sent, and nobody is charged
+      let reply: unknown;
+      try {
+        const res = await READERS.withPlace(() => ask([item.text]));
+        await chargeRefused();
+        reply = read(res);
+      } catch (err) {
+        if (!isRefusal(err)) { result.apiError = errorText(err); return; }
+        lastRefusal = errorText(err);
+        refused.push(item);
+        if (refused.length < BATCH_SESSIONS) continue;
+        if (!(await goOn())) return;
+        if (!(await stillAnswers())) { result.apiError = lastRefusal; return; }
+        await chargeRefused();
+        continue;
+      }
+      if (reply === undefined) {
+        result.sessions++;
+        await recordFailure(item.c, item.rows.length);
+      } else {
+        answered ??= item;
+        await recordReply([item], reply);
+      }
+    }
+    if (refused.length === 0 || !(await goOn())) return;
+    if (await stillAnswers()) await chargeRefused();
+    else result.apiError = lastRefusal;
+  };
+
+  // A few quick refusals stop a round even when other calls are then answered, so go round until all are read.
+  let left = batchSessions(items.filter(x => x.numbers.length > 0));
+  while (left.length > 0 && await goOn()) {
+    left = await readAll(left);
+    if (result.apiError) return;
+    await readAgainOneByOne();
+    if (result.apiError) return;
   }
-  // The odd one refused at the end of a run that worked is that session's own fault.
-  if (worked && refused.length < 3) await chargeRefused();
-  else if (refused.length > 0) result.apiError ??= lastRefusal;
-  return result;
 }

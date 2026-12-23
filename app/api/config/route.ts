@@ -133,7 +133,6 @@ export async function POST(request: NextRequest) {
     'codeClassifierIncludePrompt',
     'codeClassifierConfig',
     'codeBriefingModel',
-    'classifierDrainMaxPasses',
     'codeValueEnabled',
     'codeValueLiftPct',
     'codeValueLoadedComp',

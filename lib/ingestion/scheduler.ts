@@ -14,7 +14,7 @@ import { runHourlyAggregation, runDailyAggregation } from '@/lib/pulse/aggregato
 import { runCoworkSessionAggJob } from '@/lib/pulse/cowork/session-aggregator';
 import { runCodeHourlyAggregation } from '@/lib/pulse/code/aggregator';
 import { runCodeClassifierJob } from '@/lib/pulse/code/classifier';
-import { drainJob, resolveClassifierDrainMaxPasses } from '@/lib/pulse/drain';
+import { drainJob } from '@/lib/pulse/drain';
 import { runGithubSync } from '@/lib/pulse/code/github-sync';
 import { generateCodeBriefing } from '@/lib/pulse/code/briefing';
 import { runWeeklyBriefingJob } from '@/lib/pulse/briefings/weekly';
@@ -71,11 +71,29 @@ let financeDriftLastAt = 0;
 const FINANCE_DRIFT_EVERY_MS = 60 * 60 * 1000;
 
 /**
- * Wall-clock budget per SCHEDULED classifier drain. Bounds when a pass may
- * START, never mid-pass, so the worst case is this plus one more pass.
- * Code-defined rather than configurable.
+ * How long each classifier may grade in one cycle. They stay in the cycle, not
+ * beside it, because the figures made after them read their grades. With work
+ * still waiting they run again in the very next cycle, not at their usual interval,
+ * so a backlog clears quickly while the other jobs still get their turn.
  */
 const CLASSIFIER_DRAIN_BUDGET_MS = 60_000;
+
+/** How long one run of the first-time answer checks or use case judging may go on. They run beside the cycle. */
+const BULK_RUN_BUDGET_MS = 10 * 60_000;
+
+/** Jobs that stopped with work still waiting: due again next cycle, whatever their interval. Lost on a restart, which costs one interval. */
+const moreToDo = new Set<string>();
+
+function notDueYet(job: string, lastRun: string | undefined, intervalMs: number): boolean {
+  if (moreToDo.delete(job)) return false;
+  return !!lastRun && lastRun >= new Date(Date.now() - intervalMs).toISOString();
+}
+
+/** Says yes until BULK_RUN_BUDGET_MS has passed or this instance stops being the one that runs the jobs. */
+function whileInTime(generation: number): () => boolean {
+  const until = Date.now() + BULK_RUN_BUDGET_MS;
+  return () => Date.now() < until && generation === schedulerGeneration;
+}
 
 /**
  * Start the polling scheduler. Runs compliance ingestion on the configured interval.
@@ -135,8 +153,7 @@ async function claimUseCaseJudgeRun(): Promise<boolean> {
     if (judgeRunInFlight) return false;
     if (await getConfigValue('useCasesEnabled') !== 'true') return false;
     const lastRun = await getConfigValue('useCaseJudgeLastRun');
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    if (lastRun && lastRun >= oneHourAgo) return false;
+    if (notDueYet('use_case_session_judge', lastRun, 60 * 60_000)) return false;
     judgeRunInFlight = true;
     await setConfigValue('useCaseJudgeLastRun', new Date().toISOString());
     return true;
@@ -156,8 +173,7 @@ async function claimReplyOutcomeRun(): Promise<boolean> {
     if (outcomeRunInFlight) return false;
     if (await getConfigValue('replyOutcomesEnabled') === 'false') return false;
     const lastRun = await getConfigValue('replyOutcomesLastRun');
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    if (lastRun && lastRun >= oneHourAgo) return false;
+    if (notDueYet('reply_outcomes', lastRun, 60 * 60_000)) return false;
     outcomeRunInFlight = true;
     await setConfigValue('replyOutcomesLastRun', new Date().toISOString());
     return true;
@@ -328,16 +344,14 @@ async function runCycle(): Promise<void> {
   await runJob('pulse_classifier', 'Pulse classifier', async () => {
     if (await getConfigValue('pulseEnabled') === 'false') return JOB_SKIPPED;
     const lastRun = await getConfigValue('pulseClassifierLastRun');
-    const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-    if (lastRun && lastRun >= fiveMinutesAgo) return JOB_SKIPPED;
+    if (notDueYet('pulse_classifier', lastRun, 5 * 60_000)) return JOB_SKIPPED;
     console.log('[Scheduler] Running Pulse classifier...');
-    const maxPasses = await resolveClassifierDrainMaxPasses();
     const drained = await drainJob(runClassifierJob, {
-      maxPasses,
       budgetMs: CLASSIFIER_DRAIN_BUDGET_MS,
       shouldContinue: () => generation === schedulerGeneration,
     });
     await setConfigValue('pulseClassifierLastRun', new Date().toISOString());
+    if (drained.more) moreToDo.add('pulse_classifier');
     // A failed model call (rejected key, outage) is a failed run, not a quiet one.
     if (drained.apiError) throw new Error(`Classifier API call failed: ${drained.apiError}`);
   });
@@ -412,12 +426,13 @@ async function runCycle(): Promise<void> {
 
   // Use case session judging: which use cases each finished
   // session is doing. STARTED, NOT AWAITED, like session descriptions: a first
-  // fill can be dozens of calls one at a time. runJob records the real outcome,
+  // fill can be many calls. runJob records the real outcome,
   // so a model failure shows on System health.
   if (await claimUseCaseJudgeRun()) {
     void runJob('use_case_session_judge', 'Use case session judging', async () => {
       const { runUseCaseJudgeJob } = await import('@/lib/usecases/session-judge');
-      const r = await runUseCaseJudgeJob();
+      const r = await runUseCaseJudgeJob({ mayContinue: whileInTime(generation) });
+      if (r.more) moreToDo.add('use_case_session_judge');
       if (r.considered) console.log(`[Scheduler] Use case judging: ${r.judged} judged, ${r.matchedSessions} matched, ${r.failedBatches} batch(es) unreadable`);
       if (r.apiError) throw new Error(`Use case judging model call failed: ${r.apiError}`);
       if (r.failedBatches) throw new Error(`Use case judging: ${r.failedBatches} batch(es) came back unreadable or cut off; retried next run`);
@@ -429,7 +444,8 @@ async function runCycle(): Promise<void> {
   if (await claimReplyOutcomeRun()) {
     void runJob('reply_outcomes', 'First-time answer checks', async () => {
       const { runReplyOutcomeJob } = await import('@/lib/pulse/reply-outcomes');
-      const r = await runReplyOutcomeJob();
+      const r = await runReplyOutcomeJob(undefined, whileInTime(generation));
+      if (r.more) moreToDo.add('reply_outcomes');
       if (r.sessions) console.log(`[Scheduler] Reply outcomes: ${r.judged} sessions judged (${r.answers} answers), ${r.failed} not read`);
       if (r.apiError) throw new Error(`Reply outcome model call failed: ${r.apiError}`);
     }).finally(() => { outcomeRunInFlight = false; });
@@ -457,16 +473,14 @@ async function runCycle(): Promise<void> {
       && await getConfigValue('codeClassifierEnabled') !== 'false';
     if (!codeClassifierEnabled) return JOB_SKIPPED;
     const lastRun = await getConfigValue('codeClassifierLastRun');
-    const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-    if (lastRun && lastRun >= thirtyMinutesAgo) return JOB_SKIPPED;
+    if (notDueYet('code_classifier', lastRun, 30 * 60_000)) return JOB_SKIPPED;
     console.log('[Scheduler] Running Developer Pulse session classifier...');
-    const maxPasses = await resolveClassifierDrainMaxPasses();
     const drained = await drainJob(runCodeClassifierJob, {
-      maxPasses,
       budgetMs: CLASSIFIER_DRAIN_BUDGET_MS,
       shouldContinue: () => generation === schedulerGeneration,
     });
     await setConfigValue('codeClassifierLastRun', new Date().toISOString());
+    if (drained.more) moreToDo.add('code_classifier');
     if (drained.apiError) throw new Error(`Classifier API call failed: ${drained.apiError}`);
     // Human time backlog: one batch of classified Tier 2/3
     // sessions from the last 30 days still missing a by-hand estimate — the

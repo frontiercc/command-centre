@@ -12,6 +12,7 @@ This covers only Command Centre's own use of Claude, such as grading work, match
 | 100 people | $20 to $30 |
 | 1,000 people | $200 to $300 |
 | 5,000 people | $1,000 to $1,500 |
+| 10,000 people | $2,000 to $3,000 |
 
 ## What drives it
 

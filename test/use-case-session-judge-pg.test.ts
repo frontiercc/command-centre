@@ -294,3 +294,94 @@ describe('ChatGPT and Codex', () => {
     expect(wk?.tool_error_count).toBe(1);
   });
 });
+
+describe('a large backlog', () => {
+  it('judges 500 sessions in one run, newest first and once each, and says when time ran out', async () => {
+    await user('fin', 'Finance');
+    await financeUseCase();
+    await sql.run(`INSERT INTO cowork_sessions (id, conversation_id, user_id) SELECT 'b' || n, 'b' || n, 'fin' FROM generate_series(1, 500) n`);
+    await sql.run(`INSERT INTO cowork_session_stats (session_id, user_id, first_event_at, last_event_at, computed_at) SELECT 'b' || n, 'fin', ? - n * 60, ? - n * 60, ? FROM generate_series(1, 500) n`, [NOW - 2 * DAY, NOW - 2 * DAY + 30, NOW]);
+    await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, content_full, occurred_at)
+      SELECT 'b' || n || '-m', 'b' || n, 'fin', 'cowork_user_message', 'cowork', 'draft the variance commentary', ? - n * 60 FROM generate_series(1, 500) n`, [NOW - 2 * DAY]);
+    let calls = 0, inFlight = 0, most = 0;
+    mockCreate.mockImplementation(async args => {
+      calls++;
+      most = Math.max(most, ++inFlight);
+      await new Promise(r => setTimeout(r, 3));
+      inFlight--;
+      return answerBy(() => [])(args);
+    });
+    const part = await judge.runUseCaseJudgeJob({ nowS: NOW, mayContinue: () => calls < 20 });
+    expect(part.more).toBe(true);
+    const newestLeft = await sql.get<{ n: number }>(`SELECT MIN(SUBSTRING(s.session_id FROM 2)::int) AS n FROM cowork_session_stats s LEFT JOIN use_case_session_judgements j ON j.session_id = s.session_id WHERE j.session_id IS NULL`);
+    expect(newestLeft!.n).toBe(part.judged + 1);
+    const rest = await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(rest).toMatchObject({ more: false, failedBatches: 0 });
+    expect(part.judged + rest.judged).toBe(500);
+    expect(most).toBeGreaterThan(2);
+    expect(most).toBeLessThanOrEqual(6);
+    expect((await judge.runUseCaseJudgeJob({ nowS: NOW })).considered).toBe(0);
+  });
+
+  it('does not start again straight away when Claude could read little of the work', async () => {
+    await user('fin', 'Finance');
+    await financeUseCase();
+    for (let i = 0; i < 60; i++) await coworkSession(`u${i}`, 'fin', NOW - DAY - i * 60, NOW - DAY - i * 60 + 30, ['draft it']);
+    let calls = 0;
+    mockCreate.mockImplementation(async () => { calls++; return { content: [{ type: 'text', text: '{"res' }], stop_reason: 'max_tokens' }; });
+    expect(await judge.runUseCaseJudgeJob({ nowS: NOW, mayContinue: () => calls < 3 })).toMatchObject({ judged: 0, more: false });
+  });
+
+  it('says there is more when time runs out inside the last group', async () => {
+    await user('fin', 'Finance');
+    await financeUseCase();
+    for (let i = 0; i < 150; i++) await coworkSession(`v${i}`, 'fin', NOW - DAY - i * 60, NOW - DAY - i * 60 + 30, ['draft it']);
+    let calls = 0;
+    mockCreate.mockImplementation(async args => { calls++; return answerBy(() => ['U1'])(args); });
+    const r = await judge.runUseCaseJudgeJob({ nowS: NOW, mayContinue: () => calls < 3 });
+    expect(r.judged).toBeGreaterThan(0);
+    expect(r.more).toBe(true);
+  });
+
+  it('with no Claude key, records each session once and judges it when a key is added', async () => {
+    await user('fin', 'Finance');
+    await financeUseCase();
+    await coworkSession('k', 'fin', NOW - DAY, NOW - DAY + HOUR, ['draft the variance commentary']);
+    await setConfigValue('anthropicAiApiKey', '');
+    expect((await judge.runUseCaseJudgeJob({ nowS: NOW })).considered).toBe(1);
+    expect((await judge.runUseCaseJudgeJob({ nowS: NOW })).considered).toBe(0);
+    await setConfigValue('anthropicAiApiKey', 'sk-test');
+    mockCreate.mockImplementation(answerBy(() => ['U1']));
+    expect((await judge.runUseCaseJudgeJob({ nowS: NOW })).judged).toBe(1);
+  });
+
+  it('stores nothing about someone erased while Claude was reading', async () => {
+    await user('fin', 'Finance');
+    await financeUseCase();
+    await coworkSession('gone', 'fin', NOW - DAY, NOW - DAY + HOUR, ['draft it']);
+    mockCreate.mockImplementation(async args => { await sql.run(`DELETE FROM cowork_session_stats WHERE session_id = 'gone'`); return answerBy(() => ['U1'])(args); });
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(await sql.get(`SELECT 1 FROM use_case_session_judgements WHERE session_id = 'gone'`)).toBeUndefined();
+  });
+
+  it('a session it cannot read is tried once a run, not over and over', async () => {
+    await user('fin', 'Finance');
+    await financeUseCase();
+    await coworkSession('bad', 'fin', NOW - DAY, NOW - DAY + HOUR, ['draft it']);
+    mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'not json' }], stop_reason: 'end_turn' });
+    expect(await judge.runUseCaseJudgeJob({ nowS: NOW })).toMatchObject({ considered: 1, judged: 0, failedBatches: 1, more: false });
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('a person with two linked accounts in different departments is judged once and then left alone', async () => {
+    await user('two', null);
+    for (const [id, dept] of [['a1', 'Finance'], ['a2', 'Sales']]) {
+      await sql.run(`INSERT INTO admin_users (id, email, display_name, password_hash, role, department, linked_cowork_user_id) VALUES (?, ?, ?, 'x', 'pulse', ?, 'two')`, [id, `${id}@t.local`, id, dept]);
+    }
+    await financeUseCase();
+    await coworkSession('s', 'two', NOW - DAY, NOW - DAY + HOUR, ['draft the variance commentary']);
+    mockCreate.mockImplementation(answerBy(() => ['U1']));
+    expect((await judge.runUseCaseJudgeJob({ nowS: NOW })).judged).toBe(1);
+    expect((await judge.runUseCaseJudgeJob({ nowS: NOW })).considered).toBe(0);
+  });
+});

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.10 (2026-12-23)
+
+- AI grading keeps up with large organisations: it sends several requests to Claude at once and carries on until the backlog is clear.
+- If Claude is unavailable, waiting work is graded once it's back.
+- No migrations.
+
 ## 1.8.9 (2026-12-23)
 
 - Faster Use Case Governance page.

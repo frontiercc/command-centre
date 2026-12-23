@@ -93,12 +93,12 @@ describe('drainJob apiError', () => {
       { selected: 10, classified: 0, failed: 10, apiError: '401 authentication_error' },
     ];
     let i = 0;
-    const r = await drainJob(async () => passes[i++], { maxPasses: 5 });
-    expect(r).toEqual({ passes: 2, classified: 10, failed: 10, apiError: '401 authentication_error' });
+    const r = await drainJob(async () => passes[i++], { budgetMs: 60_000 });
+    expect(r).toEqual({ passes: 2, classified: 10, failed: 10, more: true, apiError: '401 authentication_error' });
   });
 
   it('has no apiError when every call succeeded', async () => {
-    const r = await drainJob(async () => ({ selected: 0, classified: 0, failed: 0 }), { maxPasses: 5 });
-    expect(r).toEqual({ passes: 1, classified: 0, failed: 0 });
+    const r = await drainJob(async () => ({ selected: 0, classified: 0, failed: 0 }), { budgetMs: 60_000 });
+    expect(r).toEqual({ passes: 1, classified: 0, failed: 0, more: false });
   });
 });

@@ -12,7 +12,7 @@ import { getAdminSession } from '@/lib/auth/admin-auth';
 import { rawGet } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
 import { runClassifierJob } from '@/lib/pulse/classifier';
-import { drainJob } from '@/lib/pulse/drain';
+import { drainJob, RUN_NOW_BUDGET_MS } from '@/lib/pulse/drain';
 import { getConfigValue } from '@/lib/config';
 import { isWorkPulseSurface, classifiableSource, classifyChatgptOn, awaitsGrade } from '@/lib/pulse/work-surfaces';
 
@@ -32,7 +32,7 @@ async function getQueueDepth(): Promise<number> {
   return Number(row?.cnt ?? 0);
 }
 
-// POST /api/pulse/admin/classify — run classifier batches immediately (up to 20 batches of 25 messages)
+// POST /api/pulse/admin/classify — grade what is waiting now, for up to RUN_NOW_BUDGET_MS
 export async function POST(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated || session.role !== 'admin') {
@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
   // whose rows merely exhaust their attempts without succeeding shrinks the
   // queue but must not be reported as "classified", so the count comes from
   // the job's own per-row result.
-  const result = await drainJob(runClassifierJob, { maxPasses: 20 });
+  const result = await drainJob(runClassifierJob, { budgetMs: RUN_NOW_BUDGET_MS });
   const after = await getQueueDepth();
 
   return NextResponse.json({

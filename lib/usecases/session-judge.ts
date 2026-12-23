@@ -17,8 +17,9 @@
  *
  * Judged again when the session has new activity, or when the use cases it is
  * judged against change (candidate_key), which is also how a newly confirmed
- * use case gets its 13 weeks of history. At most JUDGE_MAX_SESSIONS_PER_RUN a
- * run, newest first, one call at a time, so a big backfill spreads over hours.
+ * use case gets its 13 weeks of history. A run takes JUDGE_AT_A_TIME sessions
+ * after another, newest first and several calls at once, until none is left or
+ * its time is up.
  *
  * Validated read-only before this was built: 893 sessions in
  * four departments, 91 calls, no prose or cut-off replies, about 28 of 30
@@ -32,7 +33,7 @@ import { getAllConfig, getConfigValue, setConfigValue } from '@/lib/config';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
-import { queueAiCall } from '@/lib/ingestion/scheduler';
+import { BULK_CALL_OPTIONS, countsAsTry, inTurn, READERS, runBulkCalls, runError } from '@/lib/anthropic/bulk-calls';
 import { weekStart } from '@/lib/pulse/period';
 import { chunk, recomputeWeekImpact } from '@/lib/usecases/impact-rollup';
 import { cleanPromptText, formatClues, stripIdentity } from '@/lib/usecases/prompt-text';
@@ -45,7 +46,8 @@ import { getClaudeCredential } from '@/lib/anthropic/credential';
 
 export const JUDGE_IDLE_SECS = 30 * 60;
 export const JUDGE_WINDOW_DAYS = 91; // 13 weeks: the governance window, and the history a newly confirmed use case gets
-export const JUDGE_MAX_SESSIONS_PER_RUN = 400;
+/** Sessions read together: loaded, judged and saved before the next ones. */
+export const JUDGE_AT_A_TIME = 400;
 export const JUDGE_BATCH = 10;
 export const JUDGE_MAX_TOKENS = 4000;
 const PROMPTS_PER_SESSION = 6;
@@ -153,12 +155,8 @@ interface ReadySession {
   dept: string | null;
   first_at: number;
   last_at: number;
-  j_last: number | null;
-  j_key: string | null;
   j_ids: string | null;
   j_skill: string | null;
-  j_model: string | null;
-  j_prompts: number | null;
 }
 
 export interface JudgeRunResult {
@@ -166,6 +164,8 @@ export interface JudgeRunResult {
   judged: number;
   matchedSessions: number;
   failedBatches: number;
+  /** Sessions are still waiting: the run was out of time. */
+  more: boolean;
   apiError?: string;
 }
 
@@ -195,12 +195,40 @@ function candidatesFor(live: LiveUseCase[], dept: string | null, surface: string
     && (l.uc.surfaces.length === 0 || l.uc.surfaces.includes(surface)));
 }
 
-async function loadReadySessions(nowS: number): Promise<ReadySession[]> {
+/** What a department's sessions are judged against: the use cases and their key. */
+interface CandidateSet { cands: LiveUseCase[]; key: string }
+
+/** The use cases for each surface and department. Departments no use case names share one set per surface (dept null). */
+function candidateSets(live: LiveUseCase[]): { of: (surface: string, dept: string | null) => CandidateSet; rows: Array<{ surface: string; dept: string | null; key: string; count: number }> } {
+  const depts = new Set(live.flatMap(l => l.uc.departments).filter(d => typeof d === 'string'));
+  const sets = new Map<string, CandidateSet>();
+  const rows: Array<{ surface: string; dept: string | null; key: string; count: number }> = [];
+  const id = (surface: string, dept: string | null) => JSON.stringify([surface, dept]);
+  for (const surface of ['cowork', 'code']) {
+    for (const dept of [null, ...depts]) {
+      const cands = candidatesFor(live, dept, surface);
+      const key = candidateKey(cands.map(c => c.cand));
+      sets.set(id(surface, dept), { cands, key });
+      rows.push({ surface, dept, key, count: cands.length });
+    }
+  }
+  return { rows, of: (surface, dept) => sets.get(id(surface, dept !== null && depts.has(dept) ? dept : null))! };
+}
+
+/**
+ * Finished sessions that need judging, newest first: never judged, with new
+ * activity, judged against use cases that have since changed, or recorded
+ * without a model answer (content was off, or no key) now that Claude can read it. A session with no use case to
+ * judge against counts only while it still holds an earlier match to undo.
+ */
+async function loadWaitingSessions(nowS: number, sets: ReturnType<typeof candidateSets>['rows'], canRead: boolean, skip: ReadonlySet<string>): Promise<ReadySession[]> {
   const client = await getTypedClient();
   const since = nowS - JUDGE_WINDOW_DAYS * 86400;
   const idleBefore = nowS - JUDGE_IDLE_SECS;
+  const known = sql.join(sets.map(k => sql`(${k.surface}::text, ${k.dept}::text, ${k.key}::text, ${k.count}::int)`), sql`, `);
   const rows = await rawAll<Record<string, unknown>>(client, sql`
-    WITH s AS (
+    WITH k (surface, dept, key, n) AS (VALUES ${known}),
+    s AS (
       SELECT 'cowork' AS surface, session_id, user_id, first_event_at AS first_at, last_event_at AS last_at
         FROM cowork_session_stats
        WHERE user_id IS NOT NULL AND last_event_at IS NOT NULL AND last_event_at >= ${since} AND last_event_at < ${idleBefore}
@@ -214,16 +242,27 @@ async function loadReadySessions(nowS: number): Promise<ReadySession[]> {
       SELECT 'cowork', session_id, user_id, first_at, last_at
         FROM chatgpt_session_time
        WHERE last_at >= ${since} AND last_at < ${idleBefore}
+    ),
+    people AS (
+      -- One department a person, also when two accounts are linked to them:
+      -- two would have the session judged against each in turn, for ever.
+      SELECT u.id, COALESCE(MIN(NULLIF(TRIM(au.department), '')), NULLIF(TRIM(MIN(u.department)), '')) AS dept
+        FROM users u LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id
+       GROUP BY u.id
     )
-    SELECT s.surface, s.session_id, s.user_id, COALESCE(s.first_at, s.last_at) AS first_at, s.last_at,
-           COALESCE(NULLIF(TRIM(au.department), ''), NULLIF(TRIM(u.department), '')) AS dept,
-           j.last_event_at AS j_last, j.candidate_key AS j_key, j.use_case_ids AS j_ids, j.skill_matched_ids AS j_skill,
-           j.model AS j_model, j.prompt_count AS j_prompts
+    SELECT s.surface, s.session_id, s.user_id, COALESCE(s.first_at, s.last_at) AS first_at, s.last_at, p.dept,
+           j.use_case_ids AS j_ids, j.skill_matched_ids AS j_skill
       FROM s
-      LEFT JOIN users u ON u.id = s.user_id
-      LEFT JOIN admin_users au ON au.linked_cowork_user_id = s.user_id
+      LEFT JOIN people p ON p.id = s.user_id
+      LEFT JOIN k named ON named.surface = s.surface AND named.dept = p.dept
+      JOIN k rest ON rest.surface = s.surface AND rest.dept IS NULL
       LEFT JOIN use_case_session_judgements j ON j.session_id = s.session_id
-     ORDER BY s.last_at DESC`);
+     WHERE (COALESCE(named.n, rest.n) > 0 OR COALESCE(j.use_case_ids, '[]') <> '[]' OR COALESCE(j.skill_matched_ids, '[]') <> '[]')
+       AND (j.last_event_at IS NULL OR j.last_event_at < s.last_at OR j.candidate_key IS DISTINCT FROM COALESCE(named.key, rest.key)
+            OR (${canRead} AND j.model IS NULL AND COALESCE(j.prompt_count, 0) > 0 AND COALESCE(named.n, rest.n) > 0))
+       ${skip.size ? sql`AND s.session_id <> ALL(${sql.param([...skip])}::text[])` : sql``}
+     ORDER BY s.last_at DESC
+     LIMIT ${JUDGE_AT_A_TIME}`);
   return rows.map(r => ({
     surface: r.surface === 'code' ? 'code' : 'cowork',
     session_id: String(r.session_id),
@@ -231,13 +270,19 @@ async function loadReadySessions(nowS: number): Promise<ReadySession[]> {
     dept: r.dept == null ? null : String(r.dept),
     first_at: Number(r.first_at),
     last_at: Number(r.last_at),
-    j_last: r.j_last == null ? null : Number(r.j_last),
-    j_key: r.j_key == null ? null : String(r.j_key),
     j_ids: r.j_ids == null ? null : String(r.j_ids),
     j_skill: r.j_skill == null ? null : String(r.j_skill),
-    j_model: r.j_model == null ? null : String(r.j_model),
-    j_prompts: r.j_prompts == null ? null : Number(r.j_prompts),
   }));
+}
+
+async function sessionsStillThere(ids: string[]): Promise<Set<string>> {
+  const client = await getTypedClient();
+  const list = sql`${sql.param(ids)}::text[]`;
+  const rows = await rawAll<{ session_id: string }>(client, sql`
+    SELECT session_id FROM cowork_session_stats WHERE session_id = ANY(${list})
+    UNION SELECT session_id FROM code_session_stats WHERE session_id = ANY(${list})
+    UNION SELECT session_id FROM chatgpt_session_time WHERE session_id = ANY(${list})`);
+  return new Set(rows.map(r => r.session_id));
 }
 
 async function loadPromptsAndTools(sessionIds: string[]): Promise<{ prompts: Map<string, string[]>; tools: Map<string, string[]> }> {
@@ -283,34 +328,38 @@ async function loadPromptsAndTools(sessionIds: string[]): Promise<{ prompts: Map
  * failedBatches and retried next run. The caller turns either into a job
  * failure so it shows in System health.
  */
-export async function runUseCaseJudgeJob(opts?: { nowS?: number }): Promise<JudgeRunResult> {
+export async function runUseCaseJudgeJob(opts?: { nowS?: number; mayContinue?: () => boolean }): Promise<JudgeRunResult> {
   const nowS = opts?.nowS ?? Math.floor(Date.now() / 1000);
-  const result: JudgeRunResult = { considered: 0, judged: 0, matchedSessions: 0, failedBatches: 0 };
-  if ((await getConfigValue('useCasesEnabled')) !== 'true') return result;
+  const mayContinue = opts?.mayContinue ?? (() => true);
+  const result: JudgeRunResult = { considered: 0, judged: 0, matchedSessions: 0, failedBatches: 0, more: false };
+  const tried = new Set<string>(); // each session once a run, whatever came of it
+  while (!result.apiError) {
+    if ((await getConfigValue('useCasesEnabled')) !== 'true') break;
+    const { taken, left } = await judgeNextSessions(nowS, mayContinue, tried, result);
+    if (left || !mayContinue()) { result.more = left || taken === JUDGE_AT_A_TIME; break; }
+    if (taken < JUDGE_AT_A_TIME) break;
+  }
+  // Nothing is stored for a session Claude could not read, so it is asked again next run. When that
+  // is much of the work, wait for the usual hour rather than pay to ask again straight away.
+  if (result.failedBatches * JUDGE_BATCH > result.judged) result.more = false;
+  return result;
+}
+
+/** Judges and saves the next JUDGE_AT_A_TIME waiting sessions: how many there were, and whether time ran out before all were read. */
+async function judgeNextSessions(nowS: number, mayContinue: () => boolean, tried: Set<string>, result: JudgeRunResult): Promise<{ taken: number; left: boolean }> {
+  // Read afresh each time: a use case added or reworded during a long run counts from here on.
   const cfg = await getAllConfig() as unknown as Record<string, string | undefined>;
   const contentOn = cfg.useCasesSuggestUseContent === 'true';
   const model = (cfg.useCaseJudgeModel ?? '').trim() || 'claude-sonnet-5';
   const apiKey = contentOn ? await getClaudeCredential() : '';
+  const sets = candidateSets(await loadLiveUseCases());
 
-  const live = await loadLiveUseCases();
-
-  // Which sessions need (re)judging, newest first.
-  const todo: Array<{ s: ReadySession; cands: LiveUseCase[]; key: string; prev: string[] }> = [];
-  for (const s of await loadReadySessions(nowS)) {
-    const cands = candidatesFor(live, s.dept, s.surface);
-    const key = candidateKey(cands.map(c => c.cand));
-    const prev = [...new Set([...parseIds(s.j_ids), ...parseIds(s.j_skill)])];
-    if (cands.length === 0 && prev.length === 0) continue; // nothing to judge against, nothing to undo
-    const judgedBefore = s.j_last !== null;
-    // Recorded without a model answer while content was off, though it has
-    // readable prompts: judge it now that content is on.
-    const awaitingContent = contentOn && judgedBefore && s.j_model === null && (s.j_prompts ?? 0) > 0 && cands.length > 0;
-    if (judgedBefore && s.j_last! >= s.last_at && s.j_key === key && !awaitingContent) continue;
-    todo.push({ s, cands, key, prev });
-    if (todo.length >= JUDGE_MAX_SESSIONS_PER_RUN) break;
-  }
-  result.considered = todo.length;
-  if (todo.length === 0) return result;
+  const todo = (await loadWaitingSessions(nowS, sets.rows, !!apiKey, tried)).map(s => ({
+    s, ...sets.of(s.surface, s.dept), prev: [...new Set([...parseIds(s.j_ids), ...parseIds(s.j_skill)])],
+  }));
+  if (todo.length === 0) return { taken: 0, left: false };
+  result.considered += todo.length;
+  for (const t of todo) tried.add(t.s.session_id);
 
   const { prompts, tools } = await loadPromptsAndTools(todo.map(t => t.s.session_id));
   const clues = await loadSessionClues(todo.map(t => t.s.session_id));
@@ -325,40 +374,36 @@ export async function runUseCaseJudgeJob(opts?: { nowS?: number }): Promise<Judg
   }
   const client = apiKey ? createAnthropicClient(apiKey, { timeoutMs: LONG_AI_CALL_TIMEOUT_MS }) : null;
   const off = thinkingOff(model);
-  outer: for (const group of groups.values()) {
+  const batches: Array<{ cands: JudgeCandidate[]; sessions: typeof todo }> = [];
+  for (const group of groups.values()) {
     const cands = group[0].cands.map(c => c.cand);
-    const readable = group.filter(t => (prompts.get(t.s.session_id)?.length ?? 0) > 0 && cands.length > 0);
-    for (const t of group) if (!readable.includes(t)) verdicts.set(t.s.session_id, { ids: [], why: null, judged: false });
-    if (!client) {
-      for (const t of readable) verdicts.set(t.s.session_id, { ids: [], why: null, judged: false });
-      continue;
-    }
-    for (let i = 0; i < readable.length; i += JUDGE_BATCH) {
-      const batch = readable.slice(i, i + JUDGE_BATCH);
-      const user = buildJudgeMessage(batch[0].s.dept, cands, batch.map(t => ({
+    const readable = group.filter(t => client && cands.length > 0 && (prompts.get(t.s.session_id)?.length ?? 0) > 0);
+    const cannotRead = new Set(group).difference(new Set(readable));
+    for (const t of cannotRead) verdicts.set(t.s.session_id, { ids: [], why: null, judged: false });
+    for (const sessions of chunk(readable, JUDGE_BATCH)) batches.push({ cands, sessions });
+  }
+  let unread = batches;
+  while (unread.length > 0 && !result.apiError && mayContinue()) {
+    const run = await runBulkCalls(READERS, inTurn(unread), ({ cands, sessions }) => client!.messages.create({
+      model, max_tokens: JUDGE_MAX_TOKENS, system: JUDGE_SYSTEM,
+      messages: [{ role: 'user', content: buildJudgeMessage(sessions[0].s.dept, cands, sessions.map(t => ({
         surface: t.s.surface, prompts: prompts.get(t.s.session_id) ?? [], tools: tools.get(t.s.session_id) ?? [],
         clues: formatClues(clues.get(t.s.session_id)),
-      })));
-      let text: string;
-      try {
-        const res = await queueAiCall(() => client.messages.create({
-          model, max_tokens: JUDGE_MAX_TOKENS, system: JUDGE_SYSTEM, messages: [{ role: 'user', content: user }],
-          output_config: { format: { type: 'json_schema', schema: JUDGE_SCHEMA }, ...(off.effort ? { effort: off.effort } : {}) },
-          ...(off.thinking ? { thinking: off.thinking } : {}),
-        }));
-        if (res.stop_reason === 'max_tokens') { result.failedBatches++; continue; }
-        text = extractText(res);
-      } catch (err) {
-        result.apiError = err instanceof Error ? err.message : String(err);
-        break outer;
-      }
-      const parsed = parseJudgeReply(text, cands, batch.length);
-      if (!parsed) { result.failedBatches++; continue; }
-      batch.forEach((t, k) => {
+      }))) }],
+      output_config: { format: { type: 'json_schema', schema: JUDGE_SCHEMA }, ...(off.effort ? { effort: off.effort } : {}) },
+      ...(off.thinking ? { thinking: off.thinking } : {}),
+    }, BULK_CALL_OPTIONS), async ({ cands, sessions }, res) => {
+      const parsed = res.stop_reason === 'max_tokens' ? null : parseJudgeReply(extractText(res), cands, sessions.length);
+      if (!parsed) { result.failedBatches++; return; }
+      sessions.forEach((t, k) => {
         const v = parsed[k];
         if (v) verdicts.set(t.s.session_id, { ids: v.ids, why: stripIdentity(v.why).slice(0, REASON_CHARS) || null, judged: true });
       });
-    }
+    }, { mayContinue });
+    // A batch Claude refused while answering others is left for the next run; any other failure stops this one.
+    result.apiError = runError(run);
+    result.failedBatches += run.failures.filter(f => countsAsTry(run, f.error)).length;
+    unread = run.unsent; // a few quick refusals can stop a run that others then answered
   }
 
   // Write: the judgement row first (week recounts read its prompt count), then the weekly matches.
@@ -366,7 +411,9 @@ export async function runUseCaseJudgeJob(opts?: { nowS?: number }): Promise<Judg
   const touch = (uc: string, wk: number) => { const s = touched.get(uc) ?? new Set<number>(); s.add(wk); touched.set(uc, s); };
   const db = await getTypedClient();
   const jt = schema.useCaseSessionJudgements;
+  const still = await sessionsStillThere(todo.map(t => t.s.session_id));
   for (const t of todo) {
+    if (!still.has(t.s.session_id)) continue; // erased while Claude was reading
     const v = verdicts.get(t.s.session_id);
     // Not reached (API error stopped the run) or an unreadable batch: leave it for the next run.
     if (!v) continue;
@@ -425,5 +472,5 @@ export async function runUseCaseJudgeJob(opts?: { nowS?: number }): Promise<Judg
       }
     }
   }
-  return result;
+  return { taken: todo.length, left: unread.length > 0 && !result.apiError };
 }

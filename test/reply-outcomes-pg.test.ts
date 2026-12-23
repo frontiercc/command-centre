@@ -159,14 +159,51 @@ describe('runReplyOutcomeJob', () => {
   });
 });
 
+describe('a large backlog', () => {
+  it('reads every waiting session in one run, once each, and says when time ran out', async () => {
+    await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, content_full, occurred_at, reply_opening, source)
+      SELECT 'b' || n || '-' || p, 'b' || n, 'u1', 'code_user_message', 'code', 'prompt ' || p, ? - n * 60 + p, 'ok', 'otel'
+      FROM generate_series(1, 450) n, generate_series(1, 2) p`, [NOW - 3 * HOUR]);
+    let calls = 0;
+    mockCreate.mockImplementation(async args => { calls++; return byWords(args); });
+    const part = await job.runReplyOutcomeJob(NOW, () => calls < 10);
+    expect(part.more).toBe(true);
+    expect(part.judged).toBeLessThan(450);
+    const rest = await job.runReplyOutcomeJob(NOW);
+    expect(rest).toMatchObject({ more: false, failed: 0 });
+    expect(part.judged + rest.judged).toBe(450);
+  });
+});
+
 describe('switching the judge off', () => {
   afterAll(async () => { await setConfigValue('codePulseEnabled', 'true'); await setConfigValue('pulseEnabled', 'true'); });
 
   it('sends nothing more once switched off part way through a run', async () => {
-    for (let i = 0; i < 40; i++) await session(`o${i}`, 'code', 'u1', NOW - (3 + i) * HOUR, ['a', 'b']);
+    for (let i = 0; i < 80; i++) await session(`o${i}`, 'code', 'u1', NOW - (3 + i) * HOUR, ['a', 'b']);
     mockCreate.mockImplementation(async (args: { messages: Array<{ content: string }> }) => { await setConfigValue('replyOutcomesEnabled', 'false'); return byWords(args); });
-    expect((await job.runReplyOutcomeJob(NOW)).judged).toBe(8);
-    expect(mockCreate).toHaveBeenCalledTimes(1);
+    const r = await job.runReplyOutcomeJob(NOW);
+    // Only the calls already on their way when it was switched off.
+    expect(mockCreate.mock.calls.length).toBeLessThanOrEqual(6);
+    expect(r.judged).toBe(8 * mockCreate.mock.calls.length);
+    expect(r.more).toBe(false);
+  });
+
+  it('sends no more ChatGPT sessions once those are switched off part way through a run', async () => {
+    await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, content_full, occurred_at, reply_opening, source)
+      SELECT 'g' || n || '-' || p, 'g' || n, 'u1', 'cowork_user_message', 'cowork', 'prompt ' || p, ? - n * 60 + p, 'ok', 'chatgpt_chat' FROM generate_series(1, 450) n, generate_series(1, 2) p`, [NOW - 3 * HOUR]);
+    await setConfigValue('replyOutcomesEnabled', 'true');
+    mockCreate.mockImplementation(async (args: { messages: Array<{ content: string }> }) => { await setConfigValue('pulseClassifyChatgpt', 'false'); return byWords(args); });
+    const r = await job.runReplyOutcomeJob(NOW);
+    await setConfigValue('pulseClassifyChatgpt', 'true');
+    expect(r.judged).toBe(200); // the sessions already being read
+  });
+
+  it('stores nothing about someone erased while Claude was reading', async () => {
+    await setConfigValue('replyOutcomesEnabled', 'true');
+    await session('gone', 'code', 'u1', NOW - 3 * HOUR, ['a', 'b']);
+    mockCreate.mockImplementation(async (args: { messages: Array<{ content: string }> }) => { await sql.run(`DELETE FROM cowork_messages WHERE session_id = 'gone'`); return byWords(args); });
+    await job.runReplyOutcomeJob(NOW);
+    expect(await sql.get(`SELECT 1 FROM reply_outcome_sessions WHERE session_id = 'gone'`)).toBeUndefined();
   });
 
   it('leaves out a page that is switched off', async () => {
@@ -196,12 +233,40 @@ describe('sessions the judge cannot read', () => {
     expect(await sql.get(`SELECT status FROM reply_outcome_sessions WHERE session_id = 'bad'`)).toEqual({ status: 'failed' });
   });
 
+  it('one bad session in every batch costs only those sessions', async () => {
+    for (let i = 0; i < 24; i++) await session(`e${String(i).padStart(2, '0')}`, 'code', 'u1', NOW - (3 + i) * HOUR, [i % 8 === 0 ? 'POISON' : 'a', 'b']);
+    mockCreate.mockImplementation(async (args: { messages: Array<{ content: string }> }) => {
+      if (args.messages[0].content.includes('POISON')) throw refusal(400);
+      return byWords(args);
+    });
+    const r = await job.runReplyOutcomeJob(NOW);
+    expect(r).toMatchObject({ judged: 21, failed: 3 });
+    expect(r.apiError).toBeUndefined();
+  });
+
+  it('reads every session when a few are refused before the others are answered', async () => {
+    for (let i = 0; i < 120; i++) await session(`q${String(i).padStart(3, '0')}`, 'code', 'u1', NOW - 3 * HOUR - i * 60, [i < 24 && i % 8 === 0 ? 'POISON' : 'a', 'b']);
+    mockCreate.mockImplementation(async (args: { messages: Array<{ content: string }> }) => {
+      if (args.messages[0].content.includes('POISON')) throw refusal(400);
+      await new Promise(res => setTimeout(res, 30));
+      return byWords(args);
+    });
+    expect(await job.runReplyOutcomeJob(NOW)).toMatchObject({ judged: 117, failed: 3, more: false });
+  });
+
+  it('charges nobody when the credit is gone by the end of a small run', async () => {
+    for (let i = 0; i < 10; i++) await session(`z${i}`, 'code', 'u1', NOW - (3 + i) * HOUR, ['a', 'b']);
+    let calls = 0;
+    mockCreate.mockImplementation(async (args: { messages: Array<{ content: string }> }) => { if (++calls > 1) throw refusal(400); return byWords(args); });
+    expect(await job.runReplyOutcomeJob(NOW)).toMatchObject({ judged: 8, failed: 0, apiError: 'HTTP 400' });
+  });
+
   it('counts no attempt when every call is refused, as with a wrong model or no credit', async () => {
     for (let i = 0; i < 30; i++) await session(`x${i}`, 'code', 'u1', NOW - (3 + i) * HOUR, ['a', 'b']);
     mockCreate.mockRejectedValue(refusal(400));
     const r = await job.runReplyOutcomeJob(NOW);
     expect(r).toMatchObject({ judged: 0, failed: 0, apiError: 'HTTP 400' });
-    expect(mockCreate.mock.calls.length).toBeLessThan(12);
+    expect(mockCreate.mock.calls.length).toBeLessThan(15); // four batches, then eight one at a time
     expect(await sql.all(`SELECT 1 FROM reply_outcome_sessions`)).toEqual([]);
   });
 
@@ -210,7 +275,7 @@ describe('sessions the judge cannot read', () => {
     let calls = 0;
     mockCreate.mockImplementation(async (args: { messages: Array<{ content: string }> }) => { if (++calls > 1) throw refusal(400); return byWords(args); });
     expect(await job.runReplyOutcomeJob(NOW)).toMatchObject({ judged: 8, failed: 0, apiError: 'HTTP 400' });
-    expect(calls).toBeLessThan(14);
+    expect(calls).toBeLessThan(18); // six at once, one at a time until eight are refused, and one check
   });
 
   it('gets past a run of sessions that are each refused', async () => {
