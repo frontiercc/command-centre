@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Builds the index: everyone's month in one pass.
+import { monthToCompare } from '@/lib/finance/months';
 import { openaiShown } from '@/lib/sources/openai-visibility';
 import { getTypedClient } from '@/lib/db/client';
 import { monthBounds } from '@/lib/finance/period';
@@ -74,7 +75,9 @@ export async function buildSpendReviewIndex(
 
   const report = await buildChargeback(period, nowS);
   let prior: Awaited<ReturnType<typeof buildChargeback>> | null = null;
-  try { prior = await buildChargeback(priorPeriod(period), nowS); } catch { prior = null; }
+  // Null: last month is part-deleted, so nobody's change can be worked out.
+  const previous = await monthToCompare(period, nowS);
+  try { prior = previous ? await buildChargeback(previous, nowS) : null; } catch { prior = null; }
   const priorByUser = new Map<string, number>();
   // A person who moved department has a part in each department's list: merged back into one (mergeUsersById).
   for (const u of prior ? mergeUsersById([...prior.costCentres.flatMap(c => c.users), ...prior.unallocated.users]) : []) priorByUser.set(u.userId, u.totalUsd);
@@ -247,6 +250,7 @@ export async function buildSpendReviewIndex(
     unpricedModels: report.unpricedModels,
     summary: {
       totalUsd: report.grandTotalUsd,
+      priorKept: previous !== null,
       priorTotalUsd: prior && prior.grandTotalUsd > 0 ? prior.grandTotalUsd : null,
       ...(report.vendors ? {
         vendors: { claudeUsd: report.vendors.claudeUsd, openaiUsd: report.vendors.openaiUsd },

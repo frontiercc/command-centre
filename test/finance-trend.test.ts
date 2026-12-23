@@ -22,6 +22,11 @@ beforeAll(async () => {
   cleanup = t.cleanup;
   buildSpendTrend = (await import('@/lib/finance/trend')).buildSpendTrend;
 
+  // Kept long enough that all twelve months are whole (lib/finance/months.ts).
+  const { setConfigValue } = await import('@/lib/config');
+  await setConfigValue('retentionCoworkDays', '730');
+  await setConfigValue('retentionCodeDays', '730');
+
   await sql.run(
     `INSERT INTO users (id, email, display_name, source, department, first_seen_at, last_seen_at)
      VALUES (?, ?, ?, 'otel', ?, ?, ?)`,
@@ -46,7 +51,7 @@ beforeAll(async () => {
 afterAll(async () => cleanup());
 
 describe('buildSpendTrend', () => {
-  it('builds 12 months ending at the current period, seeded months correct, render=true when >=3 months have spend', async () => {
+  it('builds 12 months ending at the current period, seeded months correct, render=true when 2 or more months have spend', async () => {
     const trend = await buildSpendTrend(MARCH_15, 12);
 
     expect(trend.series).toHaveLength(12);
@@ -70,12 +75,12 @@ describe('buildSpendTrend', () => {
     expect(trend.render).toBe(true);
   });
 
-  it('render=false when fewer than 3 months have spend', async () => {
+  it('render=false when only one month has spend', async () => {
     const trend = await buildSpendTrend(JAN_15, 12);
     // Only January has spend in this window (Feb/Mar are in the future relative to JAN_15,
     // and buildChargeback for those periods will be 0 since occurred_at rows are in the future).
     const monthsWithSpend = trend.series.filter(p => (p.usd ?? 0) > 0).length;
-    expect(monthsWithSpend).toBeLessThan(3);
+    expect(monthsWithSpend).toBe(1);
     expect(trend.render).toBe(false);
   });
 });

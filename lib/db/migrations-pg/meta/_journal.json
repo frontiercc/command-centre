@@ -512,6 +512,13 @@
       "when": 1793318408000,
       "tag": "0072_compliance_session_read_from",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1793318409000,
+      "tag": "0073_alert_checks",
+      "breakpoints": true
     }
   ]
 }

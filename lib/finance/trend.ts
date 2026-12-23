@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * 12-month spend trend — one point per calendar month up to the current,
+ * Spend trend — one point per calendar month up to the current, at most 12,
  * each priced via `buildChargeback` (Claude Code and Cowork, plus ChatGPT and Codex when connected). The UI
- * hides the chart unless at least 3 months have real (>0) spend, so a brand
+ * hides the chart unless at least 2 months have real (>0) spend, so a brand
  * new deployment with 1 month of data doesn't render a misleading trend.
+ *
+ * Only months FinOps offers are priced (lib/finance/months.ts): retention has not
+ * started on them, or they are closed. The trend starts at the oldest of those;
+ * a month between a closed one and the rest that is not offered has no data.
  *
  * Each month also carries its spend by product (lib/finance/product-split.ts),
  * read from the same report's per-person figures, so the parts add up to the
@@ -14,6 +18,7 @@
  * snapshot has them, otherwise one undivided Claude part.
  */
 import { buildChargeback, type ChargebackReport, type ChargebackShared } from '@/lib/finance/chargeback';
+import { finopsMonths } from '@/lib/finance/months';
 import { partsOfRows, type ProductParts } from '@/lib/finance/product-split';
 import { cached, PAST_MONTH_FRESH_MS } from '@/lib/finance/spend-review-cache';
 
@@ -54,6 +59,8 @@ export async function buildSpendTrend(
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
     periods.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
   }
+  const offered = new Set(await finopsMonths(nowS));
+  periods.splice(0, periods.findIndex(p => offered.has(p)));
   const current = periods[periods.length - 1];
   const shared: ChargebackShared = {};
   let requestDone = false;
@@ -66,18 +73,19 @@ export async function buildSpendTrend(
       : buildChargeback(period, nowS, shared);
 
   // A few months at a time, in order, sharing the lookups every month reads.
-  const reports: ChargebackReport[] = new Array(periods.length);
+  const reports: (ChargebackReport | null)[] = new Array(periods.length).fill(null);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(MONTHS_AT_ONCE, periods.length) }, async () => {
     while (next < periods.length) {
       const i = next++;
-      reports[i] = await reportFor(periods[i]);
+      if (offered.has(periods[i])) reports[i] = await reportFor(periods[i]);
     }
   }));
   requestDone = true;
 
   const series: SpendTrendPoint[] = periods.map((period, i) => {
     const report = reports[i];
+    if (!report) return { period, usd: null, parts: {} };
     // A month with no people and no unallocated spend has no data: null,
     // drawn as "no data", never a $0.00 bar.
     const hasUsers = (report.costCentres ?? []).some(c => (c.users ?? []).length > 0) || (report.unallocated?.users ?? []).length > 0;
@@ -85,5 +93,5 @@ export async function buildSpendTrend(
     return { period, usd: noData ? null : report.grandTotalUsd, parts: reportProductParts(report) };
   });
   const monthsWithSpend = series.filter(p => (p.usd ?? 0) > 0).length;
-  return { series, render: monthsWithSpend >= 3 };
+  return { series, render: monthsWithSpend >= 2 };
 }

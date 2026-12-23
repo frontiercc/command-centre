@@ -16,12 +16,10 @@ import { eq, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
-import { detectPiiWithMatches, type PiiMatch } from '@/lib/pii/detect';
+import { detectPiiWithMatches } from '@/lib/pii/detect';
 import { detectIntent } from '@/lib/intent/detect';
 import { getCustomCategories } from '@/lib/intent/custom';
-import { createIntentAlerts } from '@/lib/alerts/intent-alerts';
-import { createPiiAlertsWithDedup } from '@/lib/alerts/pii-alerts';
-import { recordPiiAlertFailure } from '@/lib/alerts/pii-alert-failure';
+import { type AlertCheck, saveAlertCheck, startAlertChecks } from '@/lib/alerts/alert-checks';
 import { isKnownAnthropicSkill, anthropicSkillDescription } from '@/lib/library/known-anthropic-skills';
 import { resolveCodifiedSkillName } from '@/lib/library/codified-skill-name';
 import { CONTENT_PREVIEW_CHARS, CONTENT_FULL_CHARS } from '@/lib/otel/content-limits';
@@ -106,42 +104,6 @@ const MARKETPLACE_UUID_NAMES: Record<string, string> = {
 
 const isUuid = (s: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
-
-type PendingPiiAlert = { piiMatches: PiiMatch[]; prompt: string; messageId: string; via?: string } | null;
-
-/**
- * Fires a deferred PII alert captured during the sync db.transaction()
- * callback (see the `pendingPiiAlert` comment at its declaration site
- * below). Deliberately a standalone function rather than an inline
- * `if (pendingPiiAlert) { ... pendingPiiAlert.piiMatches ... }` block: a `let`
- * variable that's ONLY ever assigned inside a nested closure has its
- * assignment invisible to TypeScript's control-flow analysis at the outer
- * call site, so the compiler narrows `if (pendingPiiAlert)` to `never`
- * rather than the object type — `never.piiMatches` is then a hard type error.
- * Passing the same value as a plain function argument doesn't hit this
- * (`never` is assignable to anything) — but this call needs to access two
- * named fields, so it gets its own narrowing scope via the parameter
- * binding instead. (Same helper exists in cowork-receiver.ts.)
- */
-async function firePendingPiiAlert(
-  userId: string,
-  pending: PendingPiiAlert,
-): Promise<void> {
-  if (!pending) return;
-  await createPiiAlertsWithDedup(userId, pending.piiMatches, pending.prompt, pending.messageId, 'code', pending.via);
-}
-
-type PendingIntentAlert = { matches: ReturnType<typeof detectIntent>; prompt: string; messageId: string } | null;
-
-/** Fires a deferred intent alert after the record commits; a standalone function for the same narrowing reason as firePendingPiiAlert. */
-async function firePendingIntentAlert(
-  userId: string,
-  pending: PendingIntentAlert,
-): Promise<void> {
-  if (!pending) return;
-  await createIntentAlerts(userId, 'code', pending.messageId, pending.prompt, pending.matches);
-}
-
 
 /**
  * Process an OTLP Logs payload (resourceLogs) for Claude Code CLI events
@@ -307,22 +269,11 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
           ? Math.floor(Number(record.timeUnixNano) / 1_000_000_000)
           : Math.floor(Date.now() / 1000);
 
-        // createPiiAlertsWithDedup is async (Phase 3 — it calls the
-        // converted insertAlert). Its inputs are captured here during the
-        // transaction and the real call happens AFTER processRecord()
-        // commits, so an alert can never be written for a record that never
-        // became durable.
-        // That call is FIRE-AND-FORGET with .catch(), matching
-        // the createIntentAlerts idiom just below, because it now makes a
-        // Claude call (the shape-only confirmation check) and a model call
-        // must never sit inside ingest request handling. Its failures are
-        // logged rather than returned in result.errors. This receiver has no
-        // alertsFired counter and none is wanted — it raises no file-upload
-        // alerts, so one would only ever read zero.
-        let pendingPiiAlert: PendingPiiAlert = null;
-        // Intent alerts are deferred the same way, so none is written for a
-        // record whose transaction rolls back.
-        let pendingIntentAlert: PendingIntentAlert = null;
+        // Security checks for this record: saved in its transaction, made after
+        // the commit (lib/alerts/alert-checks.ts). They ask Claude, which must
+        // never happen inside ingest request handling; a failed one is recorded
+        // in error_events and tried again.
+        const checks: AlertCheck[] = [];
 
         try {
           // Wrap all DB writes for a single log record in ITS OWN top-level
@@ -372,9 +323,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                   if (piiMatches.length > 0) {
                     flagged = 1;
                     flagReason = `PII detected: ${piiMatches.map((m) => m.type).join(', ')}`;
-                    // Deferred to after the withTx commits — see comment above
-                    // the `try` block for this record.
-                    pendingPiiAlert = { piiMatches, prompt, messageId };
+                    checks.push({ kind: 'pii', surface: 'code', userId: resolvedUserId, messageId, text: prompt, matches: piiMatches });
                   }
                 }
 
@@ -408,7 +357,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                 // Intent alerts — async AI assessment enriches flag_reason post-insert.
                 // Deferred to after the withTx commits, like the PII alert above.
                 if (!isRedacted && intentMatches.length > 0) {
-                  pendingIntentAlert = { matches: intentMatches, prompt, messageId };
+                  checks.push({ kind: 'intent', surface: 'code', userId: resolvedUserId, messageId, text: prompt, matches: intentMatches });
                 }
                 break;
               }
@@ -648,7 +597,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                 if (!stored) { result.skipped++; break; }
                 result.processed++;
                 const replyPii = detectPiiWithMatches(stored.reply.opening);
-                if (replyPii.length > 0) pendingPiiAlert = { piiMatches: replyPii, prompt: stored.reply.opening, messageId: stored.messageId, via: 'a Claude reply' };
+                if (replyPii.length > 0) checks.push({ kind: 'pii', surface: 'code', userId: resolvedUserId, messageId: stored.messageId, text: stored.reply.opening, matches: replyPii, via: 'a Claude reply' });
                 break;
               }
 
@@ -657,18 +606,9 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                 result.skipped++;
                 break;
             }
+            for (const check of checks) await saveAlertCheck(tx, check);
           });
-          // Fire-and-forget — see the note in cowork-receiver.ts.
-          // Fire-and-forget, so a failure cannot reach result.errors — it is
-          // written to error_events instead. See lib/alerts/pii-alert-failure.ts
-          // for why that matters and what it replaces.
-          firePendingPiiAlert(resolvedUserId, pendingPiiAlert).catch((e: Error) => {
-            console.error('[code-otel-receiver] pii alert error:', e.message);
-            void recordPiiAlertFailure('code', pendingPiiAlert?.messageId, e);
-          });
-          firePendingIntentAlert(resolvedUserId, pendingIntentAlert).catch((e: Error) => {
-            console.error('[code-otel-receiver] intent alert error:', e.message);
-          });
+          if (checks.length > 0) startAlertChecks();
         } catch (e) {
           result.errors.push(`Event ${eventName}: ${syncErrorText(e)}`);
         }

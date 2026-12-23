@@ -86,22 +86,3 @@ export function paceVsPrior(vsPriorPct: number | null | undefined, prior: string
   if (r === 0) return `About the same as ${prior}'s total`;
   return `${Math.abs(r)}% ${r < 0 ? 'less' : 'more'} than ${prior}'s total`;
 }
-
-export function buildMonthOptions(): { value: string; label: string }[] {
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonthIdx = now.getMonth(); // 0-based
-  const options: { value: string; label: string }[] = [];
-  for (let i = 0; i < 12; i++) {
-    const d = new Date(currentYear, currentMonthIdx - i, 1);
-    const year = d.getFullYear();
-    const monthIdx = d.getMonth();
-    const value = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
-    const isCurrent = i === 0;
-    const label = isCurrent
-      ? `${MONTH_NAMES[monthIdx]} ${year} (month to date)`
-      : `${MONTH_NAMES[monthIdx]} ${year}`;
-    options.push({ value, label });
-  }
-  return options;
-}

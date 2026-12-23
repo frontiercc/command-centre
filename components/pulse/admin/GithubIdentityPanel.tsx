@@ -3,9 +3,10 @@
 
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Panel, Notice, Muted, SubHead, B, cx } from '@/components/precision/ui';
 import { getJson } from '@/components/admin/load-settings';
+import PersonSelect from '@/components/shared/PersonSelect';
 import { sortByLabel } from '@/lib/ui/alphabetical';
 
 interface Mapping { identity: string; user_id: string; display_name: string }
@@ -16,6 +17,7 @@ export default function GithubIdentityPanel({ onToast }: { onToast: (msg: string
   const [mappings, setMappings] = useState<Mapping[]>([]);
   const [unmatched, setUnmatched] = useState<Unmatched[]>([]);
   const [users, setUsers] = useState<UserOpt[]>([]);
+  const people = useMemo(() => sortByLabel(users.map(u => ({ id: u.id, label: u.display_name || u.email })), p => p.label), [users]);
   const [pick, setPick] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -92,15 +94,14 @@ export default function GithubIdentityPanel({ onToast }: { onToast: (msg: string
                 <div key={u.identity} className={cx('flex items-center gap-2 px-4 py-2', i > 0 && 'border-t border-[#F2F2F2]')}>
                   <span className="text-[14px] font-medium text-[#0A0A0A] truncate min-w-0 flex-1" title={u.identity}>{u.identity}</span>
                   <span className="text-[13px] text-[#8F8F8F] tabular-nums shrink-0">{u.commit_count} commit{u.commit_count === 1 ? '' : 's'}</span>
-                  <select
+                  <PersonSelect
                     value={pick[u.identity] ?? ''}
-                    onChange={e => setPick(p => ({ ...p, [u.identity]: e.target.value }))}
-                    aria-label={`Map ${u.identity} to a user`}
-                    className={cx(B.select, 'shrink-0 max-w-[200px]')}
-                  >
-                    <option value="">Map to user…</option>
-                    {sortByLabel(users, usr => usr.display_name || usr.email).map(usr => <option key={usr.id} value={usr.id}>{usr.display_name || usr.email}</option>)}
-                  </select>
+                    people={people}
+                    empty="Map to user…"
+                    onChange={id => setPick(p => ({ ...p, [u.identity]: id }))}
+                    label={`Map ${u.identity} to a user`}
+                    className="shrink-0 max-w-[200px]"
+                  />
                   <button
                     type="button"
                     onClick={() => mapIdentity(u.identity)}

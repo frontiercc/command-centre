@@ -42,6 +42,9 @@ export interface ChargebackCentre {
 export interface ChargebackReport {
   /** Parts the route could not build (seats, office): their panels say so. */
   failed?: string[];
+  /** The months the picker offers, newest first (lib/finance/months.ts), and those Spend Review can open. */
+  months?: string[];
+  spendReviewMonths?: string[];
   period: string;
   periodStart: number;
   periodEnd: number;

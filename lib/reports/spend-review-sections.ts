@@ -10,7 +10,8 @@
 //
 // PERIOD: Spend Review works on a calendar month (UTC), so the section covers
 // the month containing the report's END date and says so, as FinOps does.
-import { buildSpendReviewIndex, buildSpendReview, shareColleagues, priorPeriod, EFFICIENCY_MIN_SESSIONS, type SpendReviewIndex, type SpendReview, type ReviewRoute, type EfficiencyEntry } from '@/lib/finance/spend-review';
+import { monthToCompare, partMonthNote } from '@/lib/finance/months';
+import { buildSpendReviewIndex, buildSpendReview, shareColleagues, EFFICIENCY_MIN_SESSIONS, type SpendReviewIndex, type SpendReview, type ReviewRoute, type EfficiencyEntry } from '@/lib/finance/spend-review';
 import { getSpendLimits, indexByEmail, primaryRow, shareUsed, NEAR_LIMIT_SHARE, type SpendLimitsSnapshot } from '@/lib/anthropic/spend-limits';
 import { formatModelLabel } from '@/lib/pulse/code/model-label';
 import { monthOf, periodMatchesMonth, reportOfficeSpend } from '@/lib/reports/finops-sections';
@@ -51,7 +52,8 @@ export function monthElapsed(period: string, nowMs: number): number {
   return Math.min(1, Math.max(0.01, (nowMs - start) / (end - start)));
 }
 
-function change(now: number, prior: number | null, pace: number): string {
+function change(now: number, prior: number | null, pace: number, priorKept = true): string {
+  if (!priorKept) return 'last month is past retention, so no change is shown';
   const against = pace < 1 ? "last month's pace" : 'last month';
   if (prior !== null) prior = prior * pace;
   if (prior === null || prior < 1) return 'new this month';
@@ -167,7 +169,7 @@ export function renderSpendReviewSection(input: SpendReviewSectionInput): string
 
   out.push('#### Where the money goes');
   const bullets = [
-    `Total measured spend: **${usd(s.totalUsd)}**, ${change(s.totalUsd, s.priorTotalUsd, pace)}, across ${s.people} people.`,
+    `Total measured spend: **${usd(s.totalUsd)}**, ${change(s.totalUsd, s.priorTotalUsd, pace, s.priorKept)}, across ${s.people} people.`,
     s.halfSpendPeople !== null ? `${s.halfSpendPeople} ${s.halfSpendPeople === 1 ? 'person accounts' : 'people account'} for half of it.` : null,
     s.topWork.length ? `Biggest kinds of work: ${s.topWork.map(w => `${w.label} (${surfaceName(w.surface, index.openai)}, ${pct(w.share)})`).join(', ')}.` : null,
     s.orgRereadShare !== null ? `${pct(s.orgRereadShare)} of the month's cost is Claude re-reading earlier conversation on every message.` : null,
@@ -178,7 +180,7 @@ export function renderSpendReviewSection(input: SpendReviewSectionInput): string
   out.push('#### Biggest spenders');
   const top = [...index.people].sort((a, b) => b.totalUsd - a.totalUsd).slice(0, REPORT_PEOPLE);
   out.push(['| Person | Department | Spend | Main kind of work | Change | Suggestions |', '|---|---|---|---|---|---|',
-    ...top.map(p => `| ${p.displayName} | ${p.department ?? 'no department'} | ${p.unpricedOnly ? 'not priced' : usd(p.totalUsd)} | ${p.mainWork ? `${p.mainWork.label} (${pct(p.mainWork.share)})` : p.totalUsd > 0 ? 'not classified yet' : 'not measured'} | ${change(p.totalUsd, p.priorTotalUsd, pace)} | ${p.routeCount} |`),
+    ...top.map(p => `| ${p.displayName} | ${p.department ?? 'no department'} | ${p.unpricedOnly ? 'not priced' : usd(p.totalUsd)} | ${p.mainWork ? `${p.mainWork.label} (${pct(p.mainWork.share)})` : p.totalUsd > 0 ? 'not classified yet' : 'not measured'} | ${s.priorKept === false ? 'not measured' : change(p.totalUsd, p.priorTotalUsd, pace)} | ${p.routeCount} |`),
   ].join('\n'));
 
   // Advice person by person, for the biggest spenders.
@@ -254,10 +256,12 @@ export async function buildSpendReviewSection(periodStart: string, periodEnd: st
   const shown = chooseEfficiencyBoards({ period, index, prior: null, connected });
   let prior: (SpendReviewIndex & { period: string }) | null = null;
   if (isCurrent && shown.some(b => b.rows.length === 0)) {
-    prior = await buildSpendReviewIndex(priorPeriod(period)).catch(() => null);
+    const previous = await monthToCompare(period, Math.floor(nowMs / 1000));
+    prior = previous ? await buildSpendReviewIndex(previous).catch(() => null) : null;
   }
   const boards = chooseEfficiencyBoards({ period, index, prior, connected });
   const office = await reportOfficeSpend(period);
   const topTier = topTierName(await getTierNames(), await getCodeTierNames());
-  return renderSpendReviewSection({ period, periodStart, periodEnd, index, reviews, limits, pace: isCurrent ? monthElapsed(period, nowMs) : 1, boards, office, topTier });
+  return renderSpendReviewSection({ period, periodStart, periodEnd, index, reviews, limits, pace: isCurrent ? monthElapsed(period, nowMs) : 1, boards, office, topTier })
+    + await partMonthNote(period, Math.floor(nowMs / 1000));
 }

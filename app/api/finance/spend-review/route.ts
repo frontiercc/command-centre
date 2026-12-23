@@ -10,6 +10,7 @@ import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { logAccess } from '@/lib/audit/log';
 import { errorResponse } from '@/lib/api/errors';
+import { wholeMonths } from '@/lib/finance/months';
 import { currentPeriod } from '@/lib/finance/period';
 import { getTypedClient } from '@/lib/db/client';
 import { cached, FRESH_MS, PAST_MONTH_FRESH_MS } from '@/lib/finance/spend-review-cache';
@@ -53,6 +54,7 @@ export async function GET(request: NextRequest) {
   try {
     // Anthropic only reports the CURRENT period, so limits sit beside this month only.
     const isCurrent = period === thisMonth;
+    const months = await wholeMonths(nowS);
     const refresh = request.nextUrl.searchParams.get('refresh') === '1';
     const built = await cached(`index:${period}`, isCurrent ? FRESH_MS : PAST_MONTH_FRESH_MS,
       () => buildSpendReviewIndex(period, nowS, refresh ? undefined : pageColleagues), { force: refresh });
@@ -64,8 +66,9 @@ export async function GET(request: NextRequest) {
     let efficiencyPeriod = period;
     let efficiencyOpenai = index.efficiencyOpenai ?? [];
     let efficiencyOpenaiPeriod = period;
+    // Only a month still whole is shown, as in the month list.
     // The OpenAI board only falls back where OpenAI spend shows, so a Claude-only hub builds no extra month.
-    if (isCurrent && (efficiency.length === 0 || (index.openai && efficiencyOpenai.length === 0))) {
+    if (isCurrent && months.includes(priorPeriod(period)) && (efficiency.length === 0 || (index.openai && efficiencyOpenai.length === 0))) {
       const prior = priorPeriod(period);
       const priorBuilt = await cached(`index:${prior}`, PAST_MONTH_FRESH_MS, () => buildSpendReviewIndex(prior, nowS));
       if (efficiency.length === 0 && priorBuilt.value.efficiency.length) {
@@ -124,6 +127,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       period,
+      months,
       isCurrentMonth: isCurrent,
       openai: index.openai,
       updatedAt: Math.floor(built.computedAt / 1000),

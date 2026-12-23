@@ -6,19 +6,13 @@
 import { openaiShown } from '@/lib/sources/openai-visibility';
 import { getAllConfig } from '@/lib/config';
 import { buildChargeback, type ChargebackReport, type ChargebackShared } from '@/lib/finance/chargeback';
+import { monthToCompare, wholeMonths } from '@/lib/finance/months';
 import { monthBounds } from '@/lib/finance/period';
 import { officeSpendByUser, summariseOfficeSpend } from '@/lib/finance/office-spend';
 import { buildFinopsProjection } from '@/lib/finance/finops-projection';
 import { buildInsightFacts, composeInsightNarrative, type InsightFacts } from '@/lib/finance/insights';
 import { getSeatsSummary, getChatgptSeatsSummary } from '@/lib/finance/seats';
 import { getEnterpriseCost } from '@/lib/finance/enterprise-cost';
-
-/** Prior calendar month for a 'YYYY-MM' period string (UTC). */
-function priorPeriodOf(period: string): string {
-  const [y, m] = period.split('-').map(Number);
-  const d = new Date(Date.UTC(y, m - 2, 1)); // m is 1-indexed; m-2 = previous month, 0-indexed
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-}
 
 /** The FinOps report for a 'YYYY-MM' month, the same for every viewer allowed in. */
 export async function buildChargebackView(period: string) {
@@ -31,7 +25,10 @@ export async function buildChargebackView(period: string) {
   const shared: ChargebackShared = {};
   const [current, prior] = await Promise.all([
     buildChargeback(period, nowS, shared),
-    (async (): Promise<ChargebackReport | null> => buildChargeback(priorPeriodOf(period), nowS, shared))().catch(() => null),
+    (async (): Promise<ChargebackReport | null> => {
+      const previous = await monthToCompare(period, nowS);
+      return previous ? buildChargeback(previous, nowS, shared) : null;
+    })().catch(() => null),
   ]);
 
   const projection = buildFinopsProjection(current.grandTotalUsd, current.monthToDate, nowS);
@@ -70,7 +67,8 @@ export async function buildChargebackView(period: string) {
   // never-throwing; every app listed (at zero before Office activity arrives),
   // so the panel always shows. Admin → Work Pulse "Show Claude in Office" off hides the panel.
   const { start, end } = monthBounds(period);
-  const officeShown = (await getAllConfig()).claudeInOfficeShown !== 'false';
+  // An old closed month's rows are gone, so there is no Office estimate to show beside its frozen total.
+  const officeShown = (await getAllConfig()).claudeInOfficeShown !== 'false' && (await wholeMonths(nowS)).includes(period);
   const FAILED = Symbol('failed');
   // Anthropic's reported cost (Analytics or Admin API key): by product and by person, shown as
   // reported and never added to grandTotalUsd. Kept with the rest of this view for a few minutes,

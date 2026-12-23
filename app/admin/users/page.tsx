@@ -3,12 +3,12 @@
 
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import Link from 'next/link';
-import { PageBody, Panel, Tabs, Tag, Pill, Empty, T, B, cx } from '@/components/precision/ui';
+import { PageBody, Panel, Tabs, Tag, Pill, Empty, Notice, T, B, cx, LOAD_FAILED } from '@/components/precision/ui';
 
 interface UserRow {
   id: string;
@@ -34,6 +34,8 @@ interface DeactivatedUser {
 
 type Tab = 'active' | 'deactivated';
 
+interface Page<R> { users: R[]; total: number; page: number; pageSize: number }
+
 /** Quiet row action (Deactivate). */
 const ROW_ACTION =
   'inline-flex items-center justify-center text-[13px] font-medium px-2.5 py-1 rounded-[10px] text-[#666666] hover:text-[#0A0A0A] hover:bg-[#F2F2F2] disabled:opacity-50 disabled:cursor-not-allowed';
@@ -56,93 +58,101 @@ function formatDate(epochS: number | null): string {
   return epochS ? new Date(epochS * 1000).toLocaleDateString('en-GB') : 'never';
 }
 
+/** "51 to 100 of 1,584", with Previous and Next when there is more than one page. */
+function PageControls({ data, onPage }: { data: Page<unknown>; onPage: (page: number) => void }) {
+  const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
+  if (pages <= 1) return null;
+  const first = (data.page - 1) * data.pageSize + 1;
+  const n = (v: number) => v.toLocaleString('en-GB');
+  return (
+    <div className="flex items-center justify-between gap-3 flex-wrap px-4 py-3 border-t border-[#F2F2F2]">
+      <span role="status" className="text-[13px] text-[#666666] tabular-nums">{n(first)} to {n(first + data.users.length - 1)} of {n(data.total)}</span>
+      <span className="flex gap-2">
+        <button type="button" className={B.secondary} disabled={data.page <= 1} onClick={() => onPage(data.page - 1)}>Previous</button>
+        <button type="button" className={B.secondary} disabled={data.page >= pages} onClick={() => onPage(data.page + 1)}>Next</button>
+      </span>
+    </div>
+  );
+}
+
+const people = (n: number) => `${n.toLocaleString('en-GB')} ${n === 1 ? 'person' : 'people'}`;
+
 export default function UsersPage() {
   const [tab, setTab] = useState<Tab>('active');
-  const [users, setUsers] = useState<UserRow[]>([]);
-  const [deactivated, setDeactivated] = useState<DeactivatedUser[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingDeactivated, setLoadingDeactivated] = useState(false);
+  const [active, setActive] = useState<Page<UserRow> | null>(null);
+  const [gone, setGone] = useState<Page<DeactivatedUser> | null>(null);
+  /** For the tab's label: everyone deactivated, whatever the search. */
+  const [deactivatedTotal, setDeactivatedTotal] = useState<number | null>(null);
+  const [typed, setTyped] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [reload, setReload] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
 
+  // Search once typing pauses, from the first page.
   useEffect(() => {
-    fetch('/api/users')
-      .then(r => r.json())
-      .then(setUsers)
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, []);
+    if (typed.trim() === search) return;
+    const t = setTimeout(() => { setSearch(typed.trim()); setPage(1); }, 300);
+    return () => clearTimeout(t);
+  }, [typed, search]);
 
   useEffect(() => {
-    if (tab !== 'deactivated') return;
-    setLoadingDeactivated(true);
-    fetch('/api/users?deactivated=true')
-      .then(r => r.json())
-      .then(setDeactivated)
-      .catch(console.error)
-      .finally(() => setLoadingDeactivated(false));
-  }, [tab]);
+    let cancelled = false;
+    setFailed(false);
+    const query = `page=${page}&q=${encodeURIComponent(search)}${tab === 'deactivated' ? '&deactivated=true' : ''}`;
+    fetch(`/api/users?${query}`)
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(d => { if (!cancelled) { if (tab === 'active') setActive(d); else { setGone(d); if (!search) setDeactivatedTotal(d.total); } } })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [tab, search, page, reload]);
+
+  // On opening and after each change; the Deactivated tab's own reads keep it current too.
+  useEffect(() => {
+    fetch('/api/users?deactivated=true&page=1')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d) setDeactivatedTotal(d.total); })
+      .catch(() => {});
+  }, [reload]);
+
+  // What went wrong with one row is about the rows on show.
+  useEffect(() => setActionError(null), [tab, search, page]);
+
+  const top = useRef<HTMLDivElement>(null);
+  /** The next page is read from its first row, not from where the button was. */
+  const turnPage = (p: number) => { setPage(p); top.current?.scrollIntoView({ block: 'start' }); };
+
+  const changeTab = useCallback((t: Tab) => { setTab(t); setPage(1); }, []);
+
+  /** Runs one change, then reads the page on show again. */
+  function change(userId: string, request: () => Promise<Response>, failure: string) {
+    setWorking(userId);
+    setActionError(null);
+    request()
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); })
+      .catch(() => setActionError(failure))
+      // Read the list again either way: after a dropped connection the change may have gone through.
+      .finally(() => { setConfirmDelete(null); setWorking(null); setReload(n => n + 1); });
+  }
 
   function handleDelete(userId: string) {
     if (confirmDelete !== userId) {
       setConfirmDelete(userId);
       return;
     }
-    setWorking(userId);
-    fetch(`/api/users?userId=${encodeURIComponent(userId)}`, { method: 'DELETE' })
-      .then(r => r.json())
-      .then(() => {
-        setUsers(prev => prev.filter(u => u.id !== userId));
-        setDeactivated(prev => prev.filter(u => u.id !== userId));
-        setConfirmDelete(null);
-      })
-      .catch(console.error)
-      .finally(() => setWorking(null));
+    change(userId, () => fetch(`/api/users?userId=${encodeURIComponent(userId)}`, { method: 'DELETE' }), "Couldn't confirm this person was deleted. The list has been read again.");
   }
 
-  function handleDeactivate(userId: string) {
-    setWorking(userId);
-    fetch('/api/users', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: userId, action: 'deactivate' }),
-    })
-      .then(r => r.json())
-      .then(() => {
-        const user = users.find(u => u.id === userId);
-        if (user) {
-          setDeactivated(prev => [...prev, {
-            id: user.id,
-            email: user.email,
-            display_name: user.display_name,
-            last_seen_at: user.last_seen_at,
-            deactivated_at: Math.floor(Date.now() / 1000),
-            deactivation_reason: 'manual_admin',
-            source: user.source,
-          }]);
-        }
-        setUsers(prev => prev.filter(u => u.id !== userId));
-      })
-      .catch(console.error)
-      .finally(() => setWorking(null));
-  }
-
-  function handleReactivate(userId: string) {
-    setWorking(userId);
-    fetch('/api/users', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: userId, action: 'reactivate' }),
-    })
-      .then(r => r.json())
-      .then(() => {
-        setDeactivated(prev => prev.filter(u => u.id !== userId));
-        // Refresh active users
-        return fetch('/api/users').then(r => r.json()).then(setUsers);
-      })
-      .catch(console.error)
-      .finally(() => setWorking(null));
-  }
+  const patch = (userId: string, action: 'deactivate' | 'reactivate') => () => fetch('/api/users', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: userId, action }),
+  });
+  const handleDeactivate = (userId: string) => change(userId, patch(userId, 'deactivate'), "Couldn't deactivate this person.");
+  const handleReactivate = (userId: string) => change(userId, patch(userId, 'reactivate'), "Couldn't reactivate this person.");
 
   const tabs: Array<{ value: Tab; label: ReactNode }> = [
     { value: 'active', label: 'Active' },
@@ -151,8 +161,8 @@ export default function UsersPage() {
       label: (
         <span className="inline-flex items-center gap-1.5">
           Deactivated
-          {deactivated.length > 0 && (
-            <span className="text-[12px] text-[#1F6F8B] tabular-nums">{deactivated.length}</span>
+          {(deactivatedTotal ?? 0) > 0 && (
+            <span className="text-[12px] text-[#1F6F8B] tabular-nums">{deactivatedTotal!.toLocaleString('en-GB')}</span>
           )}
         </span>
       ),
@@ -163,18 +173,32 @@ export default function UsersPage() {
     <>
       <TopBar title="User Insights" subtitle="Who is using Claude and how much" />
       <PageBody>
-        <Tabs tabs={tabs} value={tab} onChange={setTab} label="User status" />
+        <Tabs tabs={tabs} value={tab} onChange={changeTab} label="User status" />
+        <div ref={top} className="scroll-mt-20">
+          <input
+            type="search"
+            value={typed}
+            onChange={e => setTyped(e.target.value)}
+            placeholder="Search by name or email"
+            aria-label="Search by name or email"
+            className={cx(B.input, 'w-full max-w-[360px]')}
+          />
+        </div>
+        {failed && <Notice tone="error" action={<button type="button" onClick={() => setReload(n => n + 1)} className={B.secondary}>Try again</button>}>{LOAD_FAILED}</Notice>}
+        {actionError && <Notice tone="error">{actionError}</Notice>}
 
         {/* Active users tab */}
         {tab === 'active' && (
-          loading ? (
-            <LoadingSpinner />
-          ) : users.length === 0 ? (
-            <Empty title="No users found">
-              No user data available. Analytics API data arrives with a 3-day delay.
-            </Empty>
+          !active ? (
+            !failed && <LoadingSpinner />
+          ) : active.users.length === 0 ? (
+            search ? <Empty title={`No active users match “${search}”`} /> : (
+              <Empty title="No users found">
+                No user data available. Analytics API data arrives with a 3-day delay.
+              </Empty>
+            )
           ) : (
-            <Panel title="Active users" subtitle={`${users.length} ${users.length === 1 ? 'person' : 'people'}`} flush>
+            <Panel title="Active users" subtitle={people(active.total)} flush>
               <div className="relative overflow-x-auto">
                 <table className={T.table}>
                   <thead>
@@ -189,7 +213,7 @@ export default function UsersPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {users.map(user => {
+                    {active.users.map(user => {
                       return (
                         <tr key={user.id} className={T.row}>
                           <td className={T.td}>
@@ -246,20 +270,23 @@ export default function UsersPage() {
                   </tbody>
                 </table>
               </div>
+              <PageControls data={active} onPage={turnPage} />
             </Panel>
           )
         )}
 
         {/* Deactivated users tab */}
         {tab === 'deactivated' && (
-          loadingDeactivated ? (
-            <LoadingSpinner />
-          ) : deactivated.length === 0 ? (
-            <Empty title="No deactivated users">
-              Users soft-deactivated by the automated cleanup (30-day inactivity) or manually will appear here.
-            </Empty>
+          !gone ? (
+            !failed && <LoadingSpinner />
+          ) : gone.users.length === 0 ? (
+            search ? <Empty title={`No deactivated users match “${search}”`} /> : (
+              <Empty title="No deactivated users">
+                Users soft-deactivated by the automated cleanup (30-day inactivity) or manually will appear here.
+              </Empty>
+            )
           ) : (
-            <Panel title="Deactivated users" subtitle={`${deactivated.length} ${deactivated.length === 1 ? 'person' : 'people'}`} flush>
+            <Panel title="Deactivated users" subtitle={people(gone.total)} flush>
               <div className="relative overflow-x-auto">
                 <table className={T.table}>
                   <thead>
@@ -272,7 +299,7 @@ export default function UsersPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {deactivated.map(user => (
+                    {gone.users.map(user => (
                       <tr key={user.id} className={T.row}>
                         <td className={T.td}>
                           <div className="flex items-center gap-2">
@@ -319,6 +346,7 @@ export default function UsersPage() {
                   </tbody>
                 </table>
               </div>
+              <PageControls data={gone} onPage={turnPage} />
             </Panel>
           )
         )}

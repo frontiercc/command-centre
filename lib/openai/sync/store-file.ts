@@ -3,11 +3,8 @@
 
 // Stores one file, leaving out only the records the database refuses, and raises its alerts.
 import { badRecordReason, syncErrorText } from '@/lib/db/bad-record';
-import { createIntentAlerts } from '@/lib/alerts/intent-alerts';
-import { createPiiAlertsWithDedup } from '@/lib/alerts/pii-alerts';
-import { recordPiiAlertFailure } from '@/lib/alerts/pii-alert-failure';
+import { startAlertChecks } from '@/lib/alerts/alert-checks';
 import { createFileUploadAlerts } from '@/lib/alerts/file-upload-alerts';
-import { OPENAI_SOURCE_LABELS } from '../sources';
 import type { TypedClient } from './store-rows';
 import type { OpenAiSyncStats } from './stats';
 import { type PendingAlert, storeRecords } from './store-records';
@@ -49,20 +46,10 @@ export async function storeFile(
   return alerts;
 }
 
-/** Same as the OTel receivers: never awaited inside the sync, never lost silently. */
+/** Starts the security checks the file's transactions saved, and raises its file upload alerts. Never awaited inside the sync. */
 export function raiseAlerts(alerts: PendingAlert[]): void {
+  if (alerts.some(a => a.pii.length > 0 || a.intent.length > 0)) startAlertChecks();
   for (const a of alerts) {
-    if (a.pii.length > 0) {
-      createPiiAlertsWithDedup(a.userId, a.pii, a.text, a.messageId, a.surface, a.via ?? `${OPENAI_SOURCE_LABELS[a.source]} (OpenAI Compliance API)`).catch((e: Error) => {
-        console.error('[openai-sync] pii alert error:', e.message);
-        void recordPiiAlertFailure(a.surface, a.messageId, e);
-      });
-    }
-    if (a.intent.length > 0) {
-      createIntentAlerts(a.userId, a.surface, a.messageId, a.text, a.intent, OPENAI_SOURCE_LABELS[a.source]).catch((e: Error) => {
-        console.error('[openai-sync] intent alert error:', e.message);
-      });
-    }
     if (a.files.length > 0 && (a.source === 'chatgpt_chat' || a.source === 'chatgpt_work')) {
       createFileUploadAlerts(a.userId, a.sessionId, a.files, a.source).catch((e: Error) => {
         console.error('[openai-sync] file upload alert error:', e.message);

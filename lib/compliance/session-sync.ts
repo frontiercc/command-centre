@@ -34,9 +34,8 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
 import { detectPiiWithMatches, type PiiMatch } from '@/lib/pii/detect';
-import { createPiiAlertsWithDedup } from '@/lib/alerts/pii-alerts';
+import { saveAlertCheck, startAlertChecks } from '@/lib/alerts/alert-checks';
 import { detectIntent } from '@/lib/intent/detect';
-import { createIntentAlerts } from '@/lib/alerts/intent-alerts';
 import { getCustomCategories } from '@/lib/intent/custom';
 import type { IntentMatch } from '@/lib/intent/types';
 import { extractUploadedFilenames } from '@/lib/alerts/file-upload-alerts';
@@ -473,6 +472,9 @@ export async function syncSession(
       await writeTools(tx, turn, surface, sessionId, userId, nowS);
     }
     for (const [from, to] of emptied) if (from !== to) await dropEmptySession(tx, from, to);
+    // The security checks, saved with the prompts they are about and made after the commit.
+    for (const p of pending.pii) await saveAlertCheck(tx, { kind: 'pii', userId, surface, ...p });
+    for (const p of pending.intent) await saveAlertCheck(tx, { kind: 'intent', userId, surface, ...p });
   });
 
   // Words or prompts were added to sessions the "worked first time" judge may have read: it reads them again.
@@ -480,16 +482,7 @@ export async function syncSession(
     await client.delete(schema.replyOutcomeSessions).where(inArray(schema.replyOutcomeSessions.session_id, [...new Set([sessionId, ...[...matched.values()].map(r => r.session_id)])]));
   }
 
-  // Alerts after the commit, as in the Chat sync: an alert written for a row
-  // that rolled back would point at nothing.
-  for (const p of pending.pii) {
-    createPiiAlertsWithDedup(userId, p.matches, p.text, p.messageId, surface, p.via).catch((e: Error) => {
-      console.error('[compliance-sessions] PII alert failed:', e.message);
-    });
-  }
-  for (const p of pending.intent) {
-    createIntentAlerts(userId, surface, p.messageId, p.text, p.matches).catch(() => { /* must not break the sync */ });
-  }
+  if (pending.pii.length > 0 || pending.intent.length > 0) startAlertChecks();
   return out;
 }
 

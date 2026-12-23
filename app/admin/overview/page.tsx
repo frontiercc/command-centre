@@ -127,14 +127,14 @@ export default function AdminOverviewPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/users').then(r => r.json()).catch(() => []),
+      fetch('/api/users?page=1').then(r => r.json()).catch(() => null),
       fetch('/api/db/stats').then(r => r.json()).catch(() => null),
       fetch('/api/alerts/count').then(r => r.json()).catch(() => null),
       fetch('/api/dashboard').then(r => r.json()).catch(() => null),
       fetch('/api/archive/config').then(r => r.json()).catch(() => null),
       fetch('/api/config').then(r => r.json()).catch(() => null),
     ]).then(([usersData, stats, alertsData, dashData, archData, configData]) => {
-      setUserCount(Array.isArray(usersData) ? usersData.length : 0);
+      setUserCount(usersData?.total ?? 0);
       setDbStats(stats);
       setAlertCount(typeof alertsData?.count === 'number' ? alertsData.count : null);
       setEventsLast24h(dashData?.stats?.eventsLast24h ?? null);

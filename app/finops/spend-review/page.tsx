@@ -9,12 +9,14 @@ import { useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { gapPct, routeRank, usdWhole } from '@/lib/finance/spend-review-format';
-import { MonthPicker, monthOptions, money, pct, ukDate, LimitsNotice, LimitBar, UpdatedLine, type LimitsStatus } from '@/components/spend-review/shared';
+import { MonthPicker, money, pct, ukDate, LimitsNotice, LimitBar, UpdatedLine, type LimitsStatus } from '@/components/spend-review/shared';
 import { PageBody, Toolbar, Panel, PanelFoot, Strip, Figure, T, B, Tag, Chip, Notice, Muted, Segmented, cx } from '@/components/precision/ui';
 import { SURFACE_COLOR, PRODUCT_COLOR } from '@/lib/ui/chart-colours';
 import { surfaceName, type SpendReviewSurface } from '@/lib/finance/spend-review-format';
 import { useOpenAiOnly, useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { formatModelLabel } from '@/lib/pulse/code/model-label';
+import { monthFromLink, monthOption, thisMonth } from '@/lib/finance/month-options';
+import { isErasedId } from '@/lib/privacy/erased-label';
 import { useAskPageNote } from '@/components/ask/useAskAvailable';
 import { prettyModel } from '@/components/finance/ModelEfficiencySection';
 import type { SpendReviewTopRoute, EfficiencyReach } from '@/lib/finance/spend-review';
@@ -47,6 +49,7 @@ interface Person {
 }
 interface Summary {
   totalUsd: number;
+  priorKept?: boolean;
   priorTotalUsd: number | null;
   /** Claude / OpenAI split of totalUsd, present with ChatGPT and Codex connected and shown. */
   vendors?: { claudeUsd: number; openaiUsd: number };
@@ -99,7 +102,7 @@ function EfficiencyBoard({ boards, period, top }: { boards: Board[]; period: str
   const earlier = boardPeriod !== period;
   return (
     <Panel
-      title={earlier || period !== monthOptions()[0].value ? `Most efficient in ${monthLabel(boardPeriod)}` : 'Most efficient this month'}
+      title={earlier || period !== thisMonth() ? `Most efficient in ${monthLabel(boardPeriod)}` : 'Most efficient this month'}
       subtitle="Lower cost than colleagues for the same kinds of work, with work as deep as theirs · at least 10 sessions"
       right={tabs ? (
         <Segmented
@@ -166,6 +169,8 @@ function EfficiencyBoard({ boards, period, top }: { boards: Board[]; period: str
 
 interface IndexData {
   period: string;
+  /** The months the picker offers, newest first. */
+  months?: string[];
   isCurrentMonth: boolean;
   /** ChatGPT and Codex spend is included (OpenAI's Compliance API is connected). */
   openai?: boolean;
@@ -190,7 +195,7 @@ interface IndexData {
 const MIN_PRIOR_FOR_CHANGE = 1;
 
 function reviewHref(p: Person, period: string): string | null {
-  return p.userId ? `/finops/spend-review/${encodeURIComponent(p.userId)}?period=${encodeURIComponent(period)}` : null;
+  return p.userId && !isErasedId(p.userId) ? `/finops/spend-review/${encodeURIComponent(p.userId)}?period=${encodeURIComponent(period)}` : null;
 }
 
 /** Share of the current UTC month gone by, so last month can be compared at the same pace. */
@@ -375,7 +380,7 @@ function BetterRoutes({ people, period, openai }: { people: Person[]; period: st
 
 function SpendReviewIndex() {
   const search = useSearchParams();
-  const [period, setPeriod] = useState(() => search.get('period') || monthOptions()[0].value);
+  const [period, setPeriod] = useState(() => monthFromLink(search.get('period')));
   useAskPageNote('spend-review', `Spend Review shows the calendar month ${period}.`);
   const [data, setData] = useState<IndexData | null>(null);
   // Only OpenAI connected: no Anthropic limits and no Claude in the key or notes.
@@ -403,7 +408,11 @@ function SpendReviewIndex() {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Couldn't load this page. Try again.");
         return r.json();
       })
-      .then(setData)
+      .then(d => {
+        // A link to a month no longer offered opens this month instead.
+        if (d.months && !d.months.includes(period)) { setPeriod(d.months[0]); return; }
+        setData(d);
+      })
       .catch(e => setError(e.message))
       .finally(() => { setLoading(false); setRefreshing(false); });
   }, [period, refreshKey]);
@@ -517,9 +526,9 @@ function SpendReviewIndex() {
       {data.people.length === 0 ? (
         <div className="px-6 py-8 text-center flex flex-col items-center gap-1.5">
           <span className="text-[14px] font-medium text-[#0A0A0A]">No measured spend for this month yet.</span>
-          {data.isCurrentMonth && (
-            <button type="button" onClick={() => setPeriod(monthOptions()[1].value)} className={B.link}>
-              See {monthOptions()[1].label}
+          {data.isCurrentMonth && data.months?.[1] && (
+            <button type="button" onClick={() => setPeriod(data.months![1])} className={B.link}>
+              See {monthOption(data.months![1]).label}
             </button>
           )}
         </div>
@@ -563,7 +572,7 @@ function SpendReviewIndex() {
                         ? <span className="text-[13px] text-[#B54708]">Not priced</span>
                         : <><span className="block text-[#0A0A0A]">{money(p.totalUsd)}</span><SplitBar p={p} openai={!!data.openai} /></>}
                     </td>
-                    <td className={T.tdRight}><Change now={p.totalUsd} prior={p.priorTotalUsd} pace={pace} /></td>
+                    <td className={T.tdRight}>{s?.priorKept === false ? <span className="text-[13px] text-[#B3B3B3]">Not measured</span> : <Change now={p.totalUsd} prior={p.priorTotalUsd} pace={pace} />}</td>
                     <td className={T.td}>
                       {p.routeCount > 0
                         ? <Tag tone="measured">{p.routeCount} route{p.routeCount === 1 ? '' : 's'}</Tag>
@@ -621,7 +630,7 @@ function SpendReviewIndex() {
       <PageBody>
         <Toolbar left="Open a person to see their spend by kind of work, what it produced, and the skills, connectors and models colleagues use for the same work.">
           <UpdatedLine at={data?.updatedAt} refreshing={refreshing} onRefresh={() => { setRefreshing(true); setRefreshKey(k => k + 1); }} />
-          <MonthPicker value={period} onChange={p => { setRefreshKey(0); setPeriod(p); }} />
+          <MonthPicker months={data?.months} value={period} onChange={p => { setRefreshKey(0); setPeriod(p); }} />
         </Toolbar>
 
         {loading && <LoadingSpinner />}

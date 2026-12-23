@@ -44,6 +44,7 @@ let judgeRunInFlight = false;
 let outcomeRunInFlight = false;
 let openAiSyncInFlight = false;
 let anomalyRunInFlight = false;
+let alertChecksInFlight = false;
 // The page-figures refresh runs alongside the cycle too; its cadence is kept in memory because
 // what it refreshes is kept in memory (lib/kept-figures.ts).
 let codeUsageInFlight = false;
@@ -564,6 +565,18 @@ async function runCycle(): Promise<void> {
       const alerts = await runAnomalyDetection();
       if (alerts.length) console.log(`[Scheduler] Anomaly detection: ${alerts.length} alert(s) raised`);
     }).finally(() => { anomalyRunInFlight = false; });
+  }
+
+  // Security checks a stopped or restarted Hub left behind. STARTED, NOT AWAITED:
+  // each asks Claude, and must not hold up the cycle. Nothing waiting is one quick read.
+  if (!alertChecksInFlight) {
+    alertChecksInFlight = true;
+    void runJob('alert_checks', 'Security alert checks', async () => {
+      // Dynamic import: a check asks Claude through queueAiCall, which lives in this module.
+      const { makeAlertChecks } = await import('@/lib/alerts/alert-checks');
+      const { failed } = await makeAlertChecks();
+      if (failed > 0) throw new Error(`${failed} security alert ${failed === 1 ? 'check' : 'checks'} failed; each is tried up to five times`);
+    }).finally(() => { alertChecksInFlight = false; });
   }
 
   // System-health alerts — hourly, from job_runs (key rejected, job failing,

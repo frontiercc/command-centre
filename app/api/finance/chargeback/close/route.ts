@@ -13,6 +13,7 @@ import { requireAdmin } from '@/lib/auth/admin-auth';
 import { logAccess } from '@/lib/audit/log';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { wholeMonths } from '@/lib/finance/months';
 import { buildChargeback } from '@/lib/finance/chargeback';
 import { forgetKeptFigures } from '@/lib/kept-figures';
 
@@ -35,6 +36,11 @@ export async function POST(request: NextRequest) {
     .where(eq(schema.chargebackPeriods.period, period))
     .limit(1);
   if (existingRows[0]?.status === 'closed') return NextResponse.json({ error: 'Period already closed' }, { status: 409 });
+
+  // Retention has started on it: closing would freeze less than was spent.
+  if (!(await wholeMonths(Math.floor(Date.now() / 1000))).includes(period)) {
+    return NextResponse.json({ error: 'Some of this month is past retention, so it can no longer be closed' }, { status: 400 });
+  }
 
   // Compute the report fresh (period is not closed → buildChargeback recomputes), then freeze it.
   const report = await buildChargeback(period);

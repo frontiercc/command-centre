@@ -127,7 +127,7 @@ The Skills and Connectors Board lists the skills and connectors people use in Cl
 
 **FinOps**
 
-FinOps is for administrators and managers. It shows the month's AI spend across Claude, ChatGPT and Codex by cost centre: spend so far, an estimate of where the month will end, spend with no department, and an estimate of what prompt caching saved. One bar shows where the spend goes by product, and each cost centre opens on its people. The detail is folded below: the 12-month trend and projection, model efficiency and cost drivers, the Claude in Office and Google estimate, the month in plain words with spend concentration, top spenders, Anthropic's own reported cost by product and by person, and seats and licences.
+FinOps is for administrators and managers. It shows the month's AI spend across Claude, ChatGPT and Codex by cost centre: spend so far, an estimate of where the month will end, spend with no department, and an estimate of what prompt caching saved. One bar shows where the spend goes by product, and each cost centre opens on its people. The detail is folded below: the monthly trend and projection, model efficiency and cost drivers, the Claude in Office and Google estimate, the month in plain words with spend concentration, top spenders, Anthropic's own reported cost by product and by person, and seats and licences.
 
 ![FinOps: spend so far, the month-end estimate, unallocated spend and caching saved, where the spend goes by product, and spend by cost centre](images/finops-overview.png)
 
@@ -854,7 +854,7 @@ The page answers first and folds the detail away. Four figures lead it:
 
 The folded sections are:
 
-- **Spend trend and month-end projection:** 12 months split by product, and the projection with its Claude and OpenAI parts.
+- **Spend trend and month-end projection:** each month still inside retention, and every closed month, up to 12 months back, split by product, and the projection with its Claude and OpenAI parts.
 - **Model efficiency and cost drivers** (when switched on): tabs for Claude Code, Claude Cowork, ChatGPT and Codex. For each kind of work (AI-judged) it shows the model split and spend (measured), and flags work where a cheaper model merits review. A row opens on its skills, subagents and connectors. Cost drivers show spend by model, cost by type (input, output, cache write and cache read) and the share of input tokens served from cache.
 - **Claude in Office and Google (estimate):** app users, model calls, tokens and estimated spend for Excel, Word, PowerPoint, Outlook, Google Sheets, Docs and Slides, not included in the totals.
 - **Anthropic's reported cost** (with an Analytics API key): what Anthropic says the month cost, by product and by person, including Claude Chat. It is not included in the totals above it.

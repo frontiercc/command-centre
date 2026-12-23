@@ -10,6 +10,8 @@
 import { pruneCodeUsageDaily } from '@/lib/pulse/code/usage-daily';
 import { pruneCoworkUsageDaily } from '@/lib/pulse/cowork/usage-daily';
 import { and, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { withoutQueryValues } from '@/lib/db/bad-record';
+import { clearEarlierErasures } from '@/lib/privacy/erased-records';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
@@ -80,6 +82,14 @@ function rowsAffected(result: unknown): number {
 export async function runRetentionCleanup(): Promise<CleanupResult> {
   const client = await getTypedClient();
   const start = Date.now();
+
+  // People erased before 1.8.4 leave closed months and saved reports. First, while
+  // the alerts that say who they are still exist. A failure never holds up retention:
+  // it is recorded, and tried again tomorrow.
+  await clearEarlierErasures().catch(async (err: unknown) => {
+    const { insertErrorEvents } = await import('@/lib/db/error-queries');
+    await insertErrorEvents([{ severity: 'error', source: 'erasure', message: `Clearing earlier erasures failed: ${withoutQueryValues(err instanceof Error ? err.message : String(err))}` }]).catch(() => {});
+  });
 
   const mode = (await getConfigValue('retentionMode') || 'strip') as 'strip' | 'purge';
   const coworkDays = Math.max(7, parseInt(await getConfigValue('retentionCoworkDays') || '90', 10));
@@ -455,6 +465,9 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
           or(isNull(schema.coworkMessages.content_preview), ne(schema.coworkMessages.content_preview, STRIPPED_MARKER)),
         ));
       chatAffected = rowsAffected(chatResult);
+
+      // A security check still waiting holds the prompt's words: it goes with them (in purge mode, with the row).
+      await tx.execute(sql`DELETE FROM alert_checks c USING cowork_messages m WHERE m.id = c.message_id AND m.content_preview = ${STRIPPED_MARKER}`);
 
       // chat_assistant_meta is metadata-only (no content column) — nothing
       // to strip; left entirely untouched in strip mode.
