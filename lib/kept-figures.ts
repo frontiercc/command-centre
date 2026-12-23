@@ -49,7 +49,7 @@ const SHARED_VIEWS = [
   'dashboard:', 'stickiness:', 'org-summary:', 'code-org-summary:', 'pulse-users:', 'code-users:',
   'so-what-data:', 'so-what-finds:', 'coaching-figures:', 'code-coaching-figures:',
   'chargeback:', 'finance-trend:', 'model-efficiency:', 'spend-review:index:', 'spend-review:finance-trend:',
-  'board-uses:', 'use-case-sessions:',
+  'board-uses:', 'use-case-sessions:', 'governance:',
 ];
 export const isSharedView = (key: string): boolean => SHARED_VIEWS.some(prefix => key.startsWith(prefix));
 

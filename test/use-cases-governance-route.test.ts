@@ -20,13 +20,13 @@ vi.mock('@/lib/auth/admin-auth', async (orig) => {
 });
 
 vi.mock('@/lib/usecases/governance', () => ({
-  buildGovernanceRollup: vi.fn(() => ({
+  governanceView: vi.fn(async () => ({ key: 'governance:test', build: async () => ({
     window: { weeks: 13, endsWeekStart: 0, label: 'Quarter to 1 Jan 2026' },
     headline: { declared: 0, adopted: 0, piloting: 0, atRisk: 0, notSeen: 0 },
     value: { hoursRecovered: 0, dollarsRecovered: 0, isEstimate: true, calibration: { minutesPerSession: 30, loadedCompAnnual: 90000, workingHoursPerYear: 2080 } },
     narrative: 'No strategic bets have been declared yet.',
     bets: [],
-  })),
+  }) })),
 }));
 
 function makeRequest(url: string): NextRequest {

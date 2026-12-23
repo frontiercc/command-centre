@@ -237,8 +237,29 @@ describe('governance rollup: sessions and hours by vendor', () => {
     }
   });
 
+  it('counts a session in both of Claude\'s tables once for Claude, and rounds the hours after adding them', async () => {
+    const { getUseCaseSessions, getUseCaseHours } = await import('@/lib/usecases/platform-sessions');
+    const weeks = weekStarts(NOW - 7 * 86400, 13);
+    const uc = await createUseCase({ title: 'Both-tables workflow', status: 'confirmed' });
+    await sql.run(`INSERT INTO users (id, email, display_name) VALUES ('gu1', 'gu1@example.com', 'GU1') ON CONFLICT DO NOTHING`);
+    await sql.run(`INSERT INTO use_case_week_matches (use_case_id, week_start, user_id, session_id) VALUES (?, ?, 'gu1', 'gv-both')`, [uc.id, weeks[5]]);
+    await sql.run(`INSERT INTO cowork_sessions (id, conversation_id, user_id) VALUES ('gv-both', 'gv-both', 'gu1')`);
+    // 160 seconds each: nothing when rounded apart, 0.1 hours together.
+    await sql.run(`INSERT INTO cowork_session_stats (session_id, user_id, computed_at, active_secs) VALUES ('gv-both', 'gu1', 1, 160)`);
+    await sql.run(`INSERT INTO code_session_stats (session_id, first_at, last_at, computed_at, active_secs) VALUES ('gv-both', 1, 2, 1, 160)`);
+    try {
+      expect((await getUseCaseSessions(NOW, { openaiShown: true })).get(uc.id)).toEqual({ platforms: { claude: 1, openai: 0 }, products: { cowork: 1, code: 1, chatgpt: 0, codex: 0 } });
+      expect((await getUseCaseHours(NOW, { openaiShown: true })).get(uc.id)!.platforms.claude).toBe(0.1);
+    } finally {
+      await sql.exec(`DELETE FROM use_case_week_matches;
+        DELETE FROM cowork_session_stats WHERE session_id = 'gv-both';
+        DELETE FROM cowork_sessions WHERE id = 'gv-both';
+        DELETE FROM code_session_stats WHERE session_id = 'gv-both';`);
+    }
+  });
+
   it('counts each session in the hours only in the earliest week it matched', async () => {
-    const { getUseCasePlatformHours } = await import('@/lib/usecases/platform-sessions');
+    const { getUseCaseHours } = await import('@/lib/usecases/platform-sessions');
     const weeks = weekStarts(NOW - 7 * 86400, 13);
     const uc = await createUseCase({ title: 'Earliest-week workflow', status: 'confirmed' });
     await sql.run(`INSERT INTO users (id, email, display_name) VALUES ('gu1', 'gu1@example.com', 'GU1') ON CONFLICT DO NOTHING`);
@@ -255,7 +276,7 @@ describe('governance rollup: sessions and hours by vendor', () => {
     await sql.run(`INSERT INTO code_session_stats (session_id, first_at, last_at, computed_at, active_secs) VALUES ('gv-inside', 1, 2, 1, 1800)`);
 
     try {
-      const hours = await getUseCasePlatformHours(NOW, { openaiShown: true });
+      const hours = new Map([...await getUseCaseHours(NOW, { openaiShown: true })].map(([id, h]) => [id, h.platforms]));
       expect(hours.get(uc.id)).toEqual({ claude: 0.5, openai: null });
     } finally {
       await sql.exec(`DELETE FROM use_case_week_matches;
@@ -266,7 +287,7 @@ describe('governance rollup: sessions and hours by vendor', () => {
   });
 
   it('a use case whose only session was first matched before the window has no hours', async () => {
-    const { getUseCasePlatformHours } = await import('@/lib/usecases/platform-sessions');
+    const { getUseCaseHours } = await import('@/lib/usecases/platform-sessions');
     const weeks = weekStarts(NOW - 7 * 86400, 13);
     const uc = await createUseCase({ title: 'Old-session workflow', status: 'confirmed' });
     await sql.run(`INSERT INTO users (id, email, display_name) VALUES ('gu1', 'gu1@example.com', 'GU1') ON CONFLICT DO NOTHING`);
@@ -277,7 +298,7 @@ describe('governance rollup: sessions and hours by vendor', () => {
     await sql.run(`INSERT INTO code_session_stats (session_id, first_at, last_at, computed_at, active_secs) VALUES ('gv-old', 1, 2, 1, 3600)`);
 
     try {
-      const hours = await getUseCasePlatformHours(NOW, { openaiShown: true });
+      const hours = new Map([...await getUseCaseHours(NOW, { openaiShown: true })].map(([id, h]) => [id, h.platforms]));
       expect(hours.has(uc.id)).toBe(false);
     } finally {
       await sql.exec(`DELETE FROM use_case_week_matches;

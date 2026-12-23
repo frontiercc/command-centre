@@ -7,7 +7,7 @@ import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
 import { createUseCase, listUseCases } from '@/lib/usecases/queries';
 import { keptFigures } from '@/lib/kept-figures';
-import { getUseCasePlatformSessions, getUseCaseProductSessions, getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity } from '@/lib/usecases/platform-sessions';
+import { getUseCaseSessions, getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity } from '@/lib/usecases/platform-sessions';
 import { shownLifecycle } from '@/lib/usecases/lifecycle';
 import { openaiShown } from '@/lib/sources/openai-visibility';
 
@@ -39,11 +39,10 @@ export async function GET(request: NextRequest) {
   const shown = await openaiShown();
   // The same sessions per product (Claude Cowork, Claude Code, ChatGPT, Codex), which the column shows.
   // Counted over a quarter of matched sessions, so kept a few minutes (lib/kept-figures.ts); the use cases themselves are read afresh.
-  const [platforms, products, thisWeek, hidden] = await keptFigures(`use-case-sessions:${shown ? 'all' : 'claude'}`, () => {
+  const [sessions, thisWeek, hidden] = await keptFigures(`use-case-sessions:${shown ? 'all' : 'claude'}`, () => {
     const nowS = Math.floor(Date.now() / 1000);
     return Promise.all([
-      getUseCasePlatformSessions(nowS, { openaiShown: shown }),
-      getUseCaseProductSessions(nowS, { openaiShown: shown }),
+      getUseCaseSessions(nowS, { openaiShown: shown }),
       // This week's sessions too: the lifecycle counts them, the 13 weeks do not.
       getUseCaseSessionsThisWeek(nowS, { openaiShown: shown }),
       // With ChatGPT and Codex hidden, which use cases had work there: the stage counts it, the figures don't.
@@ -54,8 +53,8 @@ export async function GET(request: NextRequest) {
     ...uc,
     // An archived use case is no longer tracked: no stage (null), not the stale one.
     lifecycle: shownLifecycle(uc),
-    platformSessions: platforms.get(uc.id) ?? { claude: 0, openai: shown ? 0 : null },
-    productSessions: products.get(uc.id) ?? { cowork: 0, code: 0, chatgpt: shown ? 0 : null, codex: shown ? 0 : null },
+    platformSessions: sessions.get(uc.id)?.platforms ?? { claude: 0, openai: shown ? 0 : null },
+    productSessions: sessions.get(uc.id)?.products ?? { cowork: 0, code: 0, chatgpt: shown ? 0 : null, codex: shown ? 0 : null },
     sessionsThisWeek: thisWeek.get(uc.id) ?? 0,
     hiddenActivity: hidden.has(uc.id),
   })));

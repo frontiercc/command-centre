@@ -20,10 +20,11 @@ import {
 } from '@/lib/usecases/value';
 import { getWindowDistinctUsers, type WeekActivity } from '@/lib/usecases/weeks';
 import {
-  getUseCasePlatformSessions, getUseCasePlatformHours, type PlatformSessions, type PlatformHours,
-  getUseCaseProductSessions, getUseCaseProductHours, getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity, type ProductSessions, type ProductHours,
+  getUseCaseSessions, getUseCaseHours, type PlatformSessions, type PlatformHours,
+  getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity, type ProductSessions, type ProductHours,
 } from '@/lib/usecases/platform-sessions';
 import { openaiShown } from '@/lib/sources/openai-visibility';
+import type { WarmView } from '@/lib/kept-figures';
 
 const WEEK = 7 * 86400;
 const WINDOW_WEEKS = 13;
@@ -212,6 +213,22 @@ export function trailingQuietWeeks(series: Array<number | null>): number {
   return n;
 }
 
+/**
+ * The page's figures as a kept view (lib/kept-figures.ts): the same for everyone allowed in, keyed
+ * by the settings they depend on, and cleared when a use case changes (lib/usecases/queries.ts).
+ */
+export async function governanceView(config: { useCasesMinutesSavedPerSession?: string; useCasesLoadedCompAnnual?: string }): Promise<WarmView & { build: () => Promise<GovernanceRollup> }> {
+  const cal = {
+    minutesPerSession: parseInt(config.useCasesMinutesSavedPerSession || '30', 10) || 30,
+    loadedCompAnnual: parseInt(config.useCasesLoadedCompAnnual || '90000', 10) || 90000,
+  };
+  const shown = await openaiShown();
+  return {
+    key: `governance:${shown ? 'all' : 'claude'}:${cal.minutesPerSession}:${cal.loadedCompAnnual}`,
+    build: () => buildGovernanceRollup(Math.floor(Date.now() / 1000), cal, { openaiShown: shown }),
+  };
+}
+
 export async function buildGovernanceRollup(
   nowS: number,
   cal: BetCalibration,
@@ -223,21 +240,19 @@ export async function buildGovernanceRollup(
   // Per-vendor split (Claude / OpenAI), same window and session rules as the
   // register column and the use case page's Workflow Impact panel.
   const shown = opts.openaiShown ?? await openaiShown();
-  const [platformSessions, platformHours, productSessions, productHours, thisWeek, hidden] = await Promise.all([
-    getUseCasePlatformSessions(nowS, { openaiShown: shown }),
-    getUseCasePlatformHours(nowS, { openaiShown: shown }),
-    getUseCaseProductSessions(nowS, { openaiShown: shown }),
-    getUseCaseProductHours(nowS, { openaiShown: shown }),
+  const [sessionCounts, hourCounts, thisWeek, hidden] = await Promise.all([
+    getUseCaseSessions(nowS, { openaiShown: shown }),
+    getUseCaseHours(nowS, { openaiShown: shown }),
     getUseCaseSessionsThisWeek(nowS, { openaiShown: shown }),
     shown ? Promise.resolve(new Set<string>()) : getUseCasesWithHiddenActivity(nowS),
   ]);
   const productSessionsFor = (id: string): ProductSessions =>
-    productSessions.get(id) ?? { cowork: 0, code: 0, chatgpt: shown ? 0 : null, codex: shown ? 0 : null };
+    sessionCounts.get(id)?.products ?? { cowork: 0, code: 0, chatgpt: shown ? 0 : null, codex: shown ? 0 : null };
   const productHoursFor = (id: string): ProductHours =>
-    productHours.get(id) ?? { cowork: null, code: null, chatgpt: null, codex: null };
+    hourCounts.get(id)?.products ?? { cowork: null, code: null, chatgpt: null, codex: null };
   const sessionsFor = (id: string): PlatformSessions =>
-    platformSessions.get(id) ?? { claude: 0, openai: shown ? 0 : null };
-  const hoursFor = (id: string): PlatformHours => platformHours.get(id) ?? { claude: null, openai: null };
+    sessionCounts.get(id)?.platforms ?? { claude: 0, openai: shown ? 0 : null };
+  const hoursFor = (id: string): PlatformHours => hourCounts.get(id)?.platforms ?? { claude: null, openai: null };
 
   const confirmed = await listUseCases({ status: 'confirmed' });
   const betsRaw = confirmed.filter(u => u.strategic === 1);
