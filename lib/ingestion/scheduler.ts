@@ -5,7 +5,7 @@ import { getAllConfig, getConfigValue, setConfigValue } from '@/lib/config';
 import { runComplianceSyncJob } from '@/lib/compliance/job';
 import { ingestAnalyticsSnapshots } from '@/lib/anthropic/analytics';
 import { runRetentionCleanup } from '@/lib/retention/cleanup';
-import { runJob, JOB_SKIPPED, JOB_DISABLED } from '@/lib/ingestion/job-runs';
+import { runJob, JOB_SKIPPED, JOB_DISABLED, type JobResult } from '@/lib/ingestion/job-runs';
 import { isDepartmentSyncActive, departmentSyncDue, runDepartmentSync } from '@/lib/directory/department-sync';
 import { deleteExpiredSessions } from '@/lib/db/admin-queries';
 import { runClassifierJob } from '@/lib/pulse/classifier';
@@ -38,13 +38,25 @@ let schedulerTimeout: NodeJS.Timeout | null = null;
 // the new cycle's timer both end up scheduled, running two loops in one
 // process.
 let schedulerGeneration = 0;
+
+/** Jobs started beside the cycle that have not finished yet, by name. */
+const besideRunning = new Set<string>();
+
+/**
+ * Starts a job beside the cycle instead of in it, for work that waits on Claude or another service
+ * or can take minutes: one slow job must never hold up the rest. Does nothing while the last run
+ * is still going. runJob records the real outcome when it ends, as for any job.
+ */
+function startJob(name: string, label: string, fn: () => Promise<JobResult>): void {
+  if (besideRunning.has(name)) return;
+  besideRunning.add(name);
+  void runJob(name, label, fn).finally(() => { besideRunning.delete(name); });
+}
 // Session descriptions run alongside the cycle, never inside it (see runCycle).
 let descriptionRunInFlight = false;
 let judgeRunInFlight = false;
 let outcomeRunInFlight = false;
-let openAiSyncInFlight = false;
 let anomalyRunInFlight = false;
-let alertChecksInFlight = false;
 // The page-figures refresh runs alongside the cycle too; its cadence is kept in memory because
 // what it refreshes is kept in memory (lib/kept-figures.ts).
 let codeUsageInFlight = false;
@@ -193,22 +205,20 @@ async function runCycle(): Promise<void> {
   // success or its failure (with the error) in job_runs, so a job that keeps
   // failing is visible instead of only printing to the container log.
   // test/scheduler-job-coverage.test.ts fails if a job bypasses runJob.
+  //
+  // Awaited jobs run one after the other, in an order that matters: the
+  // classifiers before the figures made from them, the department sync before
+  // the department figures. Each is bounded. A job nothing else here waits for,
+  // and whose length grows with the number of people, goes through startJob.
 
   // Compliance sync (interval-gated internally; no-op without a key). A run
   // that reports errors (e.g. a rejected key) counts as a failure.
-  await runJob('compliance_sync', 'Compliance sync', async () => {
+  startJob('compliance_sync', 'Compliance sync', async () => {
     const result = await runComplianceSyncJob();
     if (result.skipped) return JOB_SKIPPED;
     const errs = [...(result.chat?.errors ?? []), ...(result.sessions?.errors ?? []), ...(result.activity?.errors ?? [])];
     if (errs.length > 0) throw new Error(`Compliance sync errors: ${errs.join('; ')}`);
   });
-
-  // A stop/start pair (the leader election demoting then re-electing this
-  // instance) may have happened while the compliance sync above was in
-  // flight. If so, this cycle's generation is stale and a new cycle has
-  // already started under the current generation — exit now rather than run
-  // the rest of this cycle's jobs beside it.
-  if (generation !== schedulerGeneration) return;
 
   // Claude Code and Cowork daily totals (lib/pulse/code/usage-daily.ts, lib/pulse/cowork/usage-daily.ts):
   // every five minutes, add the model calls that arrived since the last run to the daily totals the
@@ -256,21 +266,17 @@ async function runCycle(): Promise<void> {
   }
 
   // OpenAI sync (ChatGPT and Codex prompts), interval-gated inside the job and
-  // a no-op until a key and workspace are saved. STARTED, NOT AWAITED: a first
-  // backfill downloads hundreds of files, paced for OpenAI's rate limit, and
-  // must not hold up the jobs after it. runJob still records the real outcome.
-  if (!openAiSyncInFlight) {
-    openAiSyncInFlight = true;
-    void runJob('openai_sync', 'OpenAI sync', async () => {
-      const { runOpenAiSyncJob } = await import('@/lib/openai/job');
-      const r = await runOpenAiSyncJob();
-      if (r.skipped) return JOB_SKIPPED;
-      if (r.stats && r.stats.errors.length > 0) throw new Error(`OpenAI sync errors: ${r.stats.errors.join('; ')}`);
-    }).finally(() => { openAiSyncInFlight = false; });
-  }
+  // a no-op until a key and workspace are saved. A first backfill downloads
+  // hundreds of files, paced for OpenAI's rate limit.
+  startJob('openai_sync', 'OpenAI sync', async () => {
+    const { runOpenAiSyncJob } = await import('@/lib/openai/job');
+    const r = await runOpenAiSyncJob();
+    if (r.skipped) return JOB_SKIPPED;
+    if (r.stats && r.stats.errors.length > 0) throw new Error(`OpenAI sync errors: ${r.stats.errors.join('; ')}`);
+  });
 
   // Analytics ingestion (once per day — check if we've already run today)
-  await runJob('analytics_ingest', 'Analytics ingest', async () => {
+  startJob('analytics_ingest', 'Analytics ingest', async () => {
     const lastDate = await getConfigValue('analyticsLastDate');
     const today = new Date().toISOString().split('T')[0];
     if (lastDate && lastDate >= today) return JOB_SKIPPED;
@@ -289,6 +295,12 @@ async function runCycle(): Promise<void> {
     console.log('[Scheduler] Running daily retention cleanup...');
     await runRetentionCleanup();
   });
+
+  // A stop/start pair (the leader election demoting then re-electing this
+  // instance) may have happened during the cleanup above. If so, this cycle's
+  // generation is stale and a new cycle has already started under the current
+  // one: exit now rather than run the rest of these jobs beside it.
+  if (generation !== schedulerGeneration) return;
 
   // OTel user cleanup — soft-deactivate stale users once per day
   await runJob('user_cleanup', 'User cleanup', async () => {
@@ -344,8 +356,8 @@ async function runCycle(): Promise<void> {
   // job, mirrors the Use Cases tracker pattern; this was never scheduled
   // before — its only caller was the on-demand /api/pulse/cowork/aggregate
   // route, so cowork_session_stats stayed near-empty on every deployment)
-  await runJob('cowork_session_aggregation', 'Cowork session-stats aggregation', async () => {
-    await runCoworkSessionAggJob();
+  startJob('cowork_session_aggregation', 'Cowork session-stats aggregation', async () => {
+    return runCoworkSessionAggJob({ shouldContinue: () => generation === schedulerGeneration });
   });
 
   // Session descriptions for the Work Pulse frontier boxes — hourly.
@@ -424,7 +436,7 @@ async function runCycle(): Promise<void> {
   }
 
   // Department process mining — scheduled LLM synthesis (cadence-guarded inside the job)
-  await runJob('process_mining', 'Process mining job', async () => {
+  startJob('process_mining', 'Process mining job', async () => {
     await runProcessMiningJob();
   });
 
@@ -468,7 +480,7 @@ async function runCycle(): Promise<void> {
   });
 
   // Developer Pulse weekly briefing — Sundays at or after 22:00, once per week
-  await runJob('code_weekly_briefing', 'Code briefing', async () => {
+  startJob('code_weekly_briefing', 'Code briefing', async () => {
     if (await getConfigValue('codePulseEnabled') === 'false' || !(await getClaudeCredential())) return JOB_SKIPPED;
     const d = new Date();
     if (d.getDay() !== 0 || d.getHours() < 22) return JOB_SKIPPED;
@@ -485,7 +497,7 @@ async function runCycle(): Promise<void> {
   // Off with no token: unauthenticated calls 404 on private repos and
   // recorded a failure every run. JOB_DISABLED also clears the old failures
   // from System health. Sync Now still works without one.
-  await runJob('github_sync', 'GitHub overlay sync', async () => {
+  startJob('github_sync', 'GitHub overlay sync', async () => {
     if (await getConfigValue('codePulseEnabled') === 'false') return JOB_SKIPPED;
     if (!(await getConfigValue('githubToken'))) return JOB_DISABLED;
     const lastRun = await getConfigValue('githubSyncLastRun');
@@ -514,27 +526,20 @@ async function runCycle(): Promise<void> {
     await runDailyAggregation();
   });
 
-  // Pulse weekly briefing — Sunday at or after 22:00 server time, once per week
-  await runJob('pulse_weekly_briefing', 'Pulse weekly briefing', async () => {
+  // Pulse weekly briefing — starts Sunday at or after 22:00 server time, once per
+  // week, and carries on for as long as it takes: a run a restart cut short
+  // picks up where it stopped, for the same week and only the people left.
+  startJob('pulse_weekly_briefing', 'Pulse weekly briefing', async () => {
     if (await getConfigValue('pulseEnabled') === 'false') return JOB_SKIPPED;
-    const now = new Date();
-    if (now.getDay() !== 0 || now.getHours() < 22) return JOB_SKIPPED;
-    // Check we haven't already run this Sunday
-    const lastRun = await getConfigValue('pulseWeeklyBriefingLastRun');
-    const thisSundayStr = now.toISOString().split('T')[0]; // YYYY-MM-DD
-    if (lastRun && lastRun >= thisSundayStr) return JOB_SKIPPED;
-    console.log('[Scheduler] Running Pulse weekly briefing job...');
-    const r = await runWeeklyBriefingJob();
-    // Mark the week done BEFORE reporting failures: a thrown error must not make
-    // the next cycle regenerate every user's briefing again.
-    await setConfigValue('pulseWeeklyBriefingLastRun', thisSundayStr);
+    const r = await runWeeklyBriefingJob({ shouldContinue: () => generation === schedulerGeneration });
+    if (!r) return JOB_SKIPPED;
     if (r.failed > 0) {
       throw new Error(`${r.failed} of ${r.users} weekly briefings failed (${r.rejected} refused by the number check); those people keep last week's briefing`);
     }
   });
 
   // Pulse CIO briefing — 1st of month, once per month
-  await runJob('pulse_cio_briefing', 'Pulse CIO briefing', async () => {
+  startJob('pulse_cio_briefing', 'Pulse CIO briefing', async () => {
     if (await getConfigValue('pulseEnabled') === 'false') return JOB_SKIPPED;
     const now = new Date();
     if (now.getDate() !== 1) return JOB_SKIPPED;
@@ -567,17 +572,13 @@ async function runCycle(): Promise<void> {
     }).finally(() => { anomalyRunInFlight = false; });
   }
 
-  // Security checks a stopped or restarted Hub left behind. STARTED, NOT AWAITED:
-  // each asks Claude, and must not hold up the cycle. Nothing waiting is one quick read.
-  if (!alertChecksInFlight) {
-    alertChecksInFlight = true;
-    void runJob('alert_checks', 'Security alert checks', async () => {
-      // Dynamic import: a check asks Claude through queueAiCall, which lives in this module.
-      const { makeAlertChecks } = await import('@/lib/alerts/alert-checks');
-      const { failed } = await makeAlertChecks();
-      if (failed > 0) throw new Error(`${failed} security alert ${failed === 1 ? 'check' : 'checks'} failed; each is tried up to five times`);
-    }).finally(() => { alertChecksInFlight = false; });
-  }
+  // Security checks a stopped or restarted Hub left behind. Nothing waiting is one quick read.
+  startJob('alert_checks', 'Security alert checks', async () => {
+    // Dynamic import: a check asks Claude through queueAiCall, which lives in this module.
+    const { makeAlertChecks } = await import('@/lib/alerts/alert-checks');
+    const { failed } = await makeAlertChecks();
+    if (failed > 0) throw new Error(`${failed} security alert ${failed === 1 ? 'check' : 'checks'} failed; each is tried up to five times`);
+  });
 
   // System-health alerts — hourly, from job_runs (key rejected, job failing,
   // retention stale). Runs before the Slack sweep so a new alert goes out in

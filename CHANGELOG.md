@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.5 (2026-12-23)
+
+- Fresher figures: slow syncs and briefings now run alongside everything else.
+- Faster weekly briefings, which carry on after a restart.
+- Cowork figures keep up, however busy you are.
+- Dismissed suggestions stay dismissed.
+- No migrations.
+
 ## 1.8.4 (2026-12-23)
 
 - Improved erasure: a person's name now also goes from closed months, saved reports and alerts.

@@ -38,6 +38,7 @@ import { schema } from '@/lib/db/schema';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { activeSecondsFromTimestamps } from '@/lib/pulse/session-active-time';
 import { OUTPUT_TOOLS } from '@/lib/pulse/cowork/session-output';
+import { JOB_SKIPPED } from '@/lib/ingestion/job-runs';
 import { STRIPPED_MARKER } from '@/lib/retention/cleanup';
 
 interface ApiRequestPreview {
@@ -63,6 +64,9 @@ export interface AggregateResult {
 }
 
 const DEFAULT_LIMIT = 500;
+/** Sessions the scheduled job reads at a time, and how long one run may go on before the next cycle carries on. */
+const JOB_LIMIT = 5000;
+const JOB_BUDGET_MS = 10 * 60 * 1000;
 /** How often the scheduled job checks every session, not only new activity. */
 const FULL_SWEEP_INTERVAL_S = 24 * 60 * 60;
 /** Re-read this much before the watermark, for inserts in flight at run start. */
@@ -99,11 +103,13 @@ function parseApiRequestTokens(contentPreview: string | null): ApiRequestPreview
  * Pass `opts.ingestedSince` (epoch seconds) to look only at sessions that
  * received a message since then — the scheduled job's hourly path. Without it
  * every session is checked, which reads the whole of cowork_messages.
+ * Pass `opts.shouldStop` to end early between sessions; the rest count as
+ * `remaining`.
  */
 export async function aggregateCoworkSessionStats(
   sessionId?: string,
   limit = DEFAULT_LIMIT,
-  opts: { ingestedSince?: number } = {},
+  opts: { ingestedSince?: number; shouldStop?: () => boolean } = {},
 ): Promise<AggregateResult> {
   const client = await getTypedClient();
   const now = Math.floor(Date.now() / 1000);
@@ -120,6 +126,10 @@ export async function aggregateCoworkSessionStats(
   const sessions = capped ? fetched.slice(0, limit) : fetched;
 
   for (const { session_id, user_id } of sessions) {
+    if (opts.shouldStop?.()) {
+      result.remaining += sessions.length - result.sessionsProcessed;
+      break;
+    }
     result.sessionsProcessed++;
     try {
       const cm = schema.coworkMessages;
@@ -146,6 +156,9 @@ export async function aggregateCoworkSessionStats(
           eq(cm.source, 'otel'),
           sql`COALESCE(${cm.surface}, 'cowork') = 'cowork'`,
         ));
+
+      // Retention deleted them since the list was read: there is nothing left to roll up.
+      if (msgRows.length === 0) continue;
 
       let inputTokens = 0;
       let outputTokens = 0;
@@ -335,10 +348,12 @@ export async function aggregateCoworkSessionStats(
  * /api/pulse/cowork/aggregate route) despite this file's header previously
  * (wrongly) claiming an hourly job already called it.
  */
-export async function runCoworkSessionAggJob(): Promise<void> {
+export async function runCoworkSessionAggJob(
+  opts: { shouldContinue?: () => boolean; budgetMs?: number; limit?: number } = {},
+): Promise<typeof JOB_SKIPPED | void> {
   const lastRun = await getConfigValue('coworkSessionAggLastRun');
   const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  if (lastRun && lastRun >= oneHourAgo) return;
+  if (lastRun && lastRun >= oneHourAgo) return JOB_SKIPPED;
 
   // Hourly runs look only at sessions that received a message since the last
   // complete run (the watermark); a full check of every session runs once a
@@ -349,23 +364,40 @@ export async function runCoworkSessionAggJob(): Promise<void> {
   const lastFullSweep = Number(await getConfigValue('coworkSessionAggLastFullSweep')) || 0;
   const fullSweep = watermark <= 0 || runStartS - lastFullSweep >= FULL_SWEEP_INTERVAL_S;
 
-  const result = fullSweep
-    ? await aggregateCoworkSessionStats()
-    : await aggregateCoworkSessionStats(undefined, DEFAULT_LIMIT, { ingestedSince: watermark });
+  // Until nothing is waiting: a cap per hour would fall further behind every hour on a busy hub.
+  const limit = opts.limit ?? JOB_LIMIT;
+  const deadline = Date.now() + (opts.budgetMs ?? JOB_BUDGET_MS);
+  const stopped = () => opts.shouldContinue?.() === false;
+  const shouldStop = () => Date.now() >= deadline || stopped();
+  const result: AggregateResult = { sessionsProcessed: 0, sessionsUpserted: 0, errors: [], remaining: 0 };
+  let progress = true;
+  do {
+    const pass = await aggregateCoworkSessionStats(undefined, limit, { shouldStop, ...(fullSweep ? {} : { ingestedSince: watermark }) });
+    result.sessionsProcessed += pass.sessionsProcessed;
+    result.sessionsUpserted += pass.sessionsUpserted;
+    result.errors.push(...pass.errors);
+    result.remaining = pass.remaining;
+    progress = pass.sessionsUpserted > 0;
+  } while (result.remaining > 0 && progress && !shouldStop());
   if (result.errors.length > 0) {
     console.error('[CoworkSessionAgg] errors:', result.errors);
   }
   console.log(
     `[CoworkSessionAgg] ${fullSweep ? 'full check' : 'new activity only'} processed=${result.sessionsProcessed} upserted=${result.sessionsUpserted} remaining=${result.remaining}`,
   );
+  // This Hub no longer runs the jobs: the one that does takes over.
+  if (stopped()) return;
 
   // Move the watermark only after a complete, clean run: sessions left over by
-  // the cap, or that failed, must still be found next hour. The overlap covers
+  // time, or that failed, must still be found next run. The overlap covers
   // messages whose insert was in flight when this run started.
   if (result.remaining === 0 && result.errors.length === 0) {
     await setConfigValue('coworkSessionAggWatermark', String(runStartS - WATERMARK_OVERLAP_S));
     if (fullSweep) await setConfigValue('coworkSessionAggLastFullSweep', String(runStartS));
   }
+  // Out of time with sessions left: not marked as run, so the next cycle carries on. Sessions that
+  // only fail wait for the next hour instead.
+  if (result.remaining > 0 && (progress || shouldStop())) return;
   await setConfigValue('coworkSessionAggLastRun', new Date().toISOString());
 }
 

@@ -21,6 +21,9 @@ import {
 import { aggregateVendor } from '@/lib/pulse/aggregator/vendor';
 import { writeMetric } from '@/lib/pulse/aggregator/write-metric';
 
+/** Longer than the longest call to Claude with its retries. */
+const DETECTION_OVERLAP_MS = 15 * 60 * 1000;
+
 /**
  * Hourly aggregation:
  *   - Compute OTI and DDS per user, write to pulse_metrics (scope_type='user').
@@ -272,14 +275,18 @@ export async function runHourlyAggregation(): Promise<void> {
   // wrapped in any aggregator-level withTx, to avoid tripping the re-entrancy
   // guard (lib/db/with-tx.ts).
 
-  const lastRun = await getConfigValue('pulseAggregatorLastRun');
-  const newClassificationIds = await getClassificationIdsSince(client, lastRun || null);
+  // From a little before the last run began: a prompt is stamped when its batch
+  // goes to Claude and stored when the answer is back, minutes later at worst
+  // (Run now on Admin → Work Pulse can overlap this job). Detection skips what
+  // it has already recorded.
+  const lastRun = Date.parse((await getConfigValue('pulseAggregatorLastRun')) || '');
+  const newClassificationIds = await getClassificationIdsSince(client, Number.isNaN(lastRun) ? null : new Date(lastRun - DETECTION_OVERLAP_MS).toISOString());
 
   if (newClassificationIds.length > 0) {
     await detectFrontierPushes(newClassificationIds);
     await detectCapabilityCreation(newClassificationIds);
   }
 
-  await setConfigValue('pulseAggregatorLastRun', new Date().toISOString());
+  await setConfigValue('pulseAggregatorLastRun', new Date(now * 1000).toISOString());
   console.log('[PulseAggregator] Hourly aggregation complete.');
 }

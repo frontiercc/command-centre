@@ -111,3 +111,39 @@ describe('cowork session-stats aggregation job: new activity vs full check', () 
     expect(await hasStats('wm-missed')).toBe(true);
   });
 });
+
+// The job used to stop at 500 sessions an hour, so a busy hub fell further behind every hour.
+describe('cowork session-stats aggregation job: works until nothing is waiting', () => {
+  const at = Math.floor(Date.now() / 1000) - 3600;
+  const waiting = async () => Number((await sql.get<{ n: number }>(
+    `SELECT COUNT(DISTINCT m.session_id) AS n FROM cowork_messages m LEFT JOIN cowork_session_stats s ON s.session_id = m.session_id
+     WHERE m.session_id LIKE 'many-%' AND s.session_id IS NULL`))!.n);
+  const fullCheckDue = async () => {
+    for (const k of ['coworkSessionAggWatermark', 'coworkSessionAggLastFullSweep', 'coworkSessionAggLastRun'] as const) await setConfigValue(k, '');
+  };
+  beforeAll(async () => {
+    await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, source, content_preview, occurred_at, ingested_at)
+      SELECT 'many-m-' || i, 'many-' || i, 'wm-user', 'cowork_tool_metadata', 'cowork', 'otel', 'Read', ?, ? FROM generate_series(1, 230) i`, [at, at]);
+  });
+
+  it('out of time, leaves the rest for the next cycle rather than the next hour', async () => {
+    await fullCheckDue();
+    await runCoworkSessionAggJob({ budgetMs: 0 });
+    expect(await waiting()).toBe(230);
+    expect(await getConfigValue('coworkSessionAggLastRun')).toBe('');
+    expect(await getConfigValue('coworkSessionAggWatermark')).toBe('');
+  });
+
+  it('goes on past one read, then waits for the next hour', async () => {
+    await runCoworkSessionAggJob({ limit: 100 });
+    expect(await waiting()).toBe(0);
+    expect(await getConfigValue('coworkSessionAggLastRun')).not.toBe('');
+    expect(await getConfigValue('coworkSessionAggWatermark')).not.toBe('');
+  });
+
+  it('stops, and records nothing, when this Hub no longer runs the jobs', async () => {
+    await fullCheckDue();
+    await runCoworkSessionAggJob({ shouldContinue: () => false });
+    expect(await getConfigValue('coworkSessionAggLastRun')).toBe('');
+  });
+});

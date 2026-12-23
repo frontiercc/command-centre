@@ -48,8 +48,8 @@ export function formatTaskType(slug: string): string {
 }
 
 /**
- * Check whether a candidate or confirmed pulse_events row already exists for
- * this cowork_message_id. Used to prevent duplicate capability creation records.
+ * Check whether a pulse_events row already exists for this cowork_message_id,
+ * whatever its status: a dismissed one must not come back as a new candidate.
  *
  * Takes the open transaction handle — callers MUST run this inside the same
  * withTx as the corresponding insert so the check + write is atomic.
@@ -63,7 +63,6 @@ async function capabilityEventExists(tx: TxClient, coworkMessageId: string): Pro
       and(
         eq(pe.event_type, 'capability_creation'),
         eq(pe.cowork_message_id, coworkMessageId),
-        inArray(pe.status, ['candidate', 'confirmed']),
       ),
     )
     .limit(1);
@@ -102,8 +101,7 @@ async function getMessagePreview(tx: TxClient, coworkMessageId: string): Promise
  * For each classification with capability_creation_candidate = 1:
  *   - Write a pulse_events row with event_type = 'capability_creation'
  *     and status = 'candidate'.
- *   - Only if no existing 'candidate' or 'confirmed' row exists for
- *     this cowork_message_id.
+ *   - Only if no row exists for this cowork_message_id, dismissed ones included.
  *
  * The candidate row awaits admin confirmation to become 'confirmed'.
  */

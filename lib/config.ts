@@ -185,6 +185,8 @@ export interface AppConfig {
   codeUsageDailyReady: string;
   coworkUsageDailyReady: string;
   pulseWeeklyBriefingLastRun: string;
+  /** Job-written: the weekly briefing run under way, so a restart carries on with it. */
+  pulseWeeklyBriefingRun: string;
   pulseCioBriefingLastRun: string;
   pulseClassifierConfig: string;
   // Developer Pulse
@@ -513,6 +515,7 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   codeUsageDailyReady: 'code_usage_daily_ready',
   coworkUsageDailyReady: 'cowork_usage_daily_ready',
   pulseWeeklyBriefingLastRun: 'pulse_weekly_briefing_last_run',
+  pulseWeeklyBriefingRun: 'pulse_weekly_briefing_run',
   pulseCioBriefingLastRun: 'pulse_cio_briefing_last_run',
   pulseClassifierConfig: 'pulse_classifier_config',
   codePulseEnabled: 'code_pulse_enabled',
@@ -951,6 +954,7 @@ export async function getAllConfig(): Promise<AppConfig> {
     codeUsageDailyReady: resolve('codeUsageDailyReady'),
     coworkUsageDailyReady: resolve('coworkUsageDailyReady'),
     pulseWeeklyBriefingLastRun: resolve('pulseWeeklyBriefingLastRun'),
+    pulseWeeklyBriefingRun: resolve('pulseWeeklyBriefingRun'),
     pulseCioBriefingLastRun: resolve('pulseCioBriefingLastRun'),
     pulseClassifierConfig: resolve('pulseClassifierConfig'),
     // Developer Pulse
