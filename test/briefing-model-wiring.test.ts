@@ -73,7 +73,11 @@ beforeEach(() => {
 describe('scheduled personal weekly briefings', () => {
   it('runWeeklyBriefingJob calls the model with the personal briefing model', async () => {
     const { runWeeklyBriefingJob } = await import('@/lib/pulse/briefings/weekly');
-    await runWeeklyBriefingJob();
+    // The coming Sunday at 22:30, when the run is due.
+    const sunday = new Date();
+    sunday.setDate(sunday.getDate() + ((7 - sunday.getDay()) % 7));
+    sunday.setHours(22, 30, 0, 0);
+    await runWeeklyBriefingJob({ now: sunday });
     expect(mockCreate).toHaveBeenCalled();
     expect(mockCreate.mock.calls.every(c => c[0].model === 'USER-MODEL')).toBe(true);
   });
