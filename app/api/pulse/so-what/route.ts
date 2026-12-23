@@ -7,6 +7,7 @@
 // figures and it recommends decisions about headcount, so admin and manager only, and every read
 // is access-logged. It has no All / Claude / ChatGPT switch: it reads every platform an admin has
 // left visible.
+import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { logAccess } from '@/lib/audit/log';
@@ -50,7 +51,8 @@ export async function GET(request: NextRequest) {
     const vendor = await visibleVendor(null);
     // Every judged prompt and session in the window: the same for every viewer, so built once and
     // kept for five minutes (lib/kept-figures.ts). Who sees which team is decided below.
-    const data = await keptFigures(`so-what-data:${vendor}`, () => loadWorkData(vendor));
+    const workData = () => keptFigures(`so-what-data:${vendor}`, () => loadWorkData(vendor));
+    const data = await workData();
     const groups = groupsByTeam(peopleFrom(data));
     // A manager asks only about their own team, exactly as Team coaching scopes them.
     const scope = coachingScope(session, groups.map(g => g.department), request.nextUrl.searchParams.get('department'));
@@ -78,8 +80,9 @@ export async function GET(request: NextRequest) {
       finds: scope.teams.length > 1
         // Kept per set of decisions, since a decided card stays on the page after it leaves the top.
         ? await keptFigures(
-          `so-what-finds:${vendor}:${[...kept].sort().join('\u0001')}`,
-          () => getWorkFinds(vendor, data, (card, department) => kept.has(`${card}\u0000${department}`)),
+          `so-what-finds:${vendor}:${createHash('sha256').update(JSON.stringify([...kept].sort())).digest('hex')}`,
+          // The rows are asked for again, not taken from this visit: the scheduler reruns this later.
+          async () => getWorkFinds(vendor, await workData(), (card, department) => kept.has(`${card}\u0000${department}`)),
         )
         : undefined,
       nowS: Math.floor(Date.now() / 1000),

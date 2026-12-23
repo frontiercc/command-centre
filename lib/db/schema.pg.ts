@@ -26,7 +26,7 @@
 
 import {
   pgTable, text, integer, bigint, doublePrecision, numeric, jsonb,
-  index, uniqueIndex, foreignKey, primaryKey, unique, customType,
+  index, uniqueIndex, foreignKey, primaryKey, unique, customType, bigserial,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -949,6 +949,25 @@ export const githubPrStats = pgTable('github_pr_stats', {
     index('idx_github_pr_stats_closed').on(t.closed_at),
 ]);
 
+const bytea = customType<{ data: Buffer }>({
+    dataType() { return 'bytea'; },
+});
+
+/** Finished page figures shared by every copy of the Hub (lib/shared-figures.ts). Unlogged: always rebuildable. */
+export const sharedFigures = pgTable('shared_figures', {
+    key: text().notNull(),
+    build: text().notNull(),
+    value: bytea().notNull(),
+    computed_at: bigint({ mode: 'number' }).notNull(),
+    seq: bigint({ mode: 'number' }).notNull(),
+}, (t) => [primaryKey({ name: 'shared_figures_pkey', columns: [t.key, t.build] })]);
+
+/** When figures were last cleared, by key prefix, so every copy drops what it holds in memory. */
+export const figureClears = pgTable('figure_clears', {
+    prefix: text().primaryKey(),
+    seq: bigserial({ mode: 'number' }).notNull(),
+});
+
 /** Security alert checks still to be made (lib/alerts/alert-checks.ts, migration 0073). */
 export const alertChecks = pgTable('alert_checks', {
     id: text().primaryKey(),
@@ -1722,6 +1741,8 @@ export const pgSchema = {
   githubPrStats,
   agentActions,
   alertChecks,
+  figureClears,
+  sharedFigures,
   coworkSessionDescriptions,
   useCaseSessionJudgements,
   coworkSessionStats,

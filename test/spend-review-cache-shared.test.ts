@@ -21,10 +21,11 @@ describe('the Spend Review cache', () => {
 
   it('does not keep a build that was running when it was cleared', async () => {
     const { cached, clearSpendReviewCache } = await load();
-    let finish = (_: string) => {};
+    let finish: ((_: string) => void) | undefined;
     const running = cached('user:1', 60_000, () => new Promise<string>(r => { finish = r; }));
+    await vi.waitFor(() => expect(finish).toBeDefined());
     clearSpendReviewCache();
-    finish('old');
+    finish!('old');
     await running;
     expect((await cached('user:1', 60_000, async () => 'new')).value).toBe('new');
   });

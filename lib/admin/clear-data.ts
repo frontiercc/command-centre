@@ -24,6 +24,7 @@
 import { getTypedClient } from '@/lib/db/client';
 import { withTx } from '@/lib/db/with-tx';
 import { schema } from '@/lib/db/schema';
+import { clearSharedFigures } from '@/lib/shared-figures';
 
 /**
  * Tables cleared by "Clear Audit Log & Alerts", in FK-safe delete order.
@@ -101,6 +102,8 @@ export async function clearAuditAndAlerts(): Promise<Record<string, number>> {
       const result = await tx.delete(TABLE_SCHEMA_MAP[table]);
       counts[table] = rowsAffected(result);
     }
+    // The kept page figures were built from these rows.
+    await clearSharedFigures(tx, '');
   });
   return counts;
 }

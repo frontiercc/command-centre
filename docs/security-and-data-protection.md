@@ -168,6 +168,7 @@ Command Centre processes personal data about your employees to measure how teams
 | So What decisions and Team Coaching actions | Per team: the card decided or action marked done, the figures as they stood that day, an optional note, and the email of the admin or manager who did it | Not time-limited | No |
 | Ask the data question log | Each question, the asking admin's email, the page it was asked from, the lookups that ran, the outcome, tokens and cost; never the answer | 90 days by default, set on Admin → Ask the data | Yes, off by default |
 | Alerts | PII, intent, cost and system alerts | Resolved and dismissed 90 days; open kept | Per alert type |
+| Finished page figures | The figures shown on organisation-wide pages, with people's names and spend, saved so every copy of the Hub shares them; no prompt text, except the names of scheduled tasks in Spend Review | About two hours, and cleared at once when a person is erased | No |
 | GitHub overlay | Daily commit and merged pull request counts per repository; daily commit counts per person; for each closed pull request, its number, its opening, closing and merge times, whether Claude or Codex helped and its author's department | Same period as Claude Code data | Yes, no GitHub token |
 | Audit and authentication logs | Who read or changed what, sign-ins, lockouts, role changes | Kept indefinitely | No |
 | Operational errors | Error messages and stack traces | 90 days, then stack traces removed | No |

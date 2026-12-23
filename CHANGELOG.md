@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.8 (2026-12-23)
+
+- Copies of the Hub now share finished page figures, so they no longer each work out the same pages.
+- After an ordinary restart, the organisation-wide pages open straight away.
+- Erasing a person now clears the kept page figures on every copy at once.
+- Migration 0074.
+
 ## 1.8.7 (2026-12-23)
 
 - Faster Spend Review, most of all in big organisations.

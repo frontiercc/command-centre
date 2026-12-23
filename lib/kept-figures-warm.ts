@@ -25,7 +25,7 @@ import { loadWorkData } from '@/lib/pulse/cowork/work-groups';
 import { getCoworkCoachingFigures } from '@/lib/pulse/cowork/coaching-figures';
 import { getCoachingFigures } from '@/lib/pulse/code/coaching-figures';
 import { buildSpendReviewIndex, pageColleagues } from '@/lib/finance/spend-review';
-import { cached, FRESH_MS } from '@/lib/finance/spend-review-cache';
+import { SPEND_REVIEW_KEYS } from '@/lib/finance/spend-review-cache';
 
 let registered = false;
 
@@ -67,10 +67,10 @@ export async function warmViews(): Promise<WarmView[]> {
     }
   }
   if (config.chargebackEnabled === true) {
-    // Last: the longest to build on a big hub. Kept by Spend Review's own cache, which its page reads.
+    // Last: the longest to build on a big hub. The key its page reads (lib/finance/spend-review-cache.ts).
     const nowS = Math.floor(Date.now() / 1000);
     const period = currentPeriod(nowS);
-    views.push({ key: `spend-review:${period}`, build: async () => (await cached(`index:${period}`, FRESH_MS, () => buildSpendReviewIndex(period, nowS, pageColleagues), { force: true })).computedAt });
+    views.push({ key: `${SPEND_REVIEW_KEYS}index:${period}`, build: () => buildSpendReviewIndex(period, nowS, pageColleagues) });
   }
   return views;
 }
