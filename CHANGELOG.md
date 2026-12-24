@@ -4,6 +4,9 @@
 
 - New sizing and architecture guide: example designs for small, medium and large organisations, with diagrams for AWS, Azure and a single server.
 - How to move up a size, stay up, back up and know what to watch.
+- Every doc checked against the app and brought up to date, with new screenshots and clearer privacy wording.
+- Stronger password reset protection: the limit on requests now holds for its full 15 minutes.
+- More private logs: Ask the data answers no longer reach the Hub's log.
 - No migrations.
 
 ## 1.8.10 (2026-12-23)

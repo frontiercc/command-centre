@@ -130,7 +130,7 @@ On Windows, run the backup and restore commands in Command Prompt, not PowerShel
 
 ### Upgrading from 1.8.0 to 1.8.11
 
-- **Back up first.** The first start adds two tables and a column to the database (migrations 0072 to 0074). Your data is not rewritten, but updates go forward only, so going back means restoring the backup.
+- **Back up first.** The first start adds three tables and a column to the database (migrations 0072 to 0074). Your data is not rewritten, but updates go forward only, so going back means restoring the backup.
 - **Some past months may leave FinOps and Spend Review.** They now offer only months whose data is still complete. Closed months stay in FinOps.
 - **A grading backlog clears faster.** If you have one, Claude API spend may rise until it is clear.
 - **Tokens and cached tokens are shown separately.** Token totals on FinOps and in the Audit Log look smaller than before; spend is worked out as before.
