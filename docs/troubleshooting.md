@@ -128,6 +128,13 @@ docker compose exec -T postgres pg_dump -U ccc -d ccc > command-centre-backup.sq
 
 On Windows, run the backup and restore commands in Command Prompt, not PowerShell.
 
+### Upgrading from 1.8.11 to 1.8.12
+
+- **Rebuild the Hub and the collector** to pick up the latest security fixes. `docker compose up -d --build` now fetches the newest Node.js each time; on AWS or Azure, build with `--pull`.
+- **Check the Hub's Node.js** with `docker compose exec hub node -v`. It should be 22.23.4 or later.
+- **Activity waiting in the collector is kept** through the update.
+- **The collector logs a warning that its batch processor is deprecated.** It still works, and there is nothing to do.
+
 ### Upgrading from 1.8.0 to 1.8.11
 
 - **Back up first.** The first start adds three tables and a column to the database (migrations 0072 to 0074). Your data is not rewritten, but updates go forward only, so going back means restoring the backup.

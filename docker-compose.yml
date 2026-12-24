@@ -24,7 +24,10 @@ services:
     restart: unless-stopped
 
   hub:
-    build: .
+    # pull: every build fetches the newest patched Node.js and collector base images.
+    build:
+      context: .
+      pull: true
     container_name: ccc-hub
     # Reachable from this computer only. For your organisation, put a reverse
     # proxy with HTTPS in front of the Hub and the collector (README, journey 2).
@@ -93,6 +96,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.collector
+      pull: true
     container_name: ccc-otel-collector
     ports:
       - "127.0.0.1:4318:4318"

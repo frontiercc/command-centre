@@ -34,21 +34,21 @@ To choose how big to build it, and see example designs for each size, read [Sizi
 From the root of this repository, build the Hub from `Dockerfile` and the collector from the file for your cloud in `deploy/`, then push both to your registry:
 
 ```bash
-docker build -t <registry>/ccc-hub:<tag> .
-docker build -f deploy/aws/Dockerfile.otel-ecs -t <registry>/ccc-otel:<tag> .    # AWS
-docker build -f deploy/azure/Dockerfile.otel -t <registry>/ccc-otel:<tag> .      # Azure
+docker build --pull -t <registry>/ccc-hub:<tag> .
+docker build --pull -f deploy/aws/Dockerfile.otel-ecs -t <registry>/ccc-otel:<tag> .    # AWS
+docker build --pull -f deploy/azure/Dockerfile.otel -t <registry>/ccc-otel:<tag> .      # Azure
 docker push <registry>/ccc-hub:<tag>
 docker push <registry>/ccc-otel:<tag>
 ```
 
-Both collector files start the collector through `deploy/otel-slot-launcher.sh`, which claims the queue slot. If your platform runs x86-64 and you build on an Apple-silicon Mac, add `--platform linux/amd64` to each `docker build`.
+`--pull` fetches the newest patched Node.js and collector images instead of any older copy on the machine. Both collector files start the collector through `deploy/otel-slot-launcher.sh`, which claims the queue slot. If your platform runs x86-64 and you build on an Apple-silicon Mac, add `--platform linux/amd64` to each `docker build`.
 
 ## If you use AWS services
 
 - **If your database is Amazon RDS:** the Hub verifies the database's certificate, and RDS certificates are issued by Amazon's own certificate authority. Build the Hub image with one extra layer that adds Amazon's bundle, and set `NODE_EXTRA_CA_CERTS=/opt/rds/rds-global-bundle.pem` on the Hub:
 
   ```bash
-  docker build -t ccc-hub-base:<tag> .
+  docker build --pull -t ccc-hub-base:<tag> .
   docker build -f deploy/aws/Dockerfile.hub-rds-ca \
     --build-arg BASE_IMAGE=ccc-hub-base:<tag> -t <registry>/ccc-hub:<tag> .
   ```

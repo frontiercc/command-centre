@@ -4,7 +4,7 @@
 # deploy/azure/otelcol-azure-config.yaml's header comment for the env vars this expects
 # at runtime.
 #
-# Pinned to 0.157.0, the version proven against the Hub's ingest endpoint,
+# Pinned to 0.167.0, the version proven against the Hub's ingest endpoint,
 # rather than an untested `latest`.
 #
 # Queue slots: the same slot launcher as the AWS image
@@ -16,7 +16,7 @@
 # side until the old one is deactivated.
 FROM busybox:1.38-musl AS shell
 
-FROM otel/opentelemetry-collector-contrib:0.157.0
+FROM otel/opentelemetry-collector-contrib:0.167.0
 COPY --from=shell /bin /bin
 COPY deploy/azure/otelcol-azure-config.yaml /etc/otelcol-contrib/config.yaml
 COPY deploy/otel-slot-launcher.sh /otel-slot-launcher.sh
