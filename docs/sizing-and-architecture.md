@@ -67,7 +67,7 @@ What limits you is more likely to be your Claude API account than the servers: c
 
 - **Hubs share the work.** Any Hub can answer any page. The figures for the heavy organisation-wide pages are worked out once and shared through the database.
 - **One Hub runs the scheduled jobs**, such as grading and briefings. If it stops, another takes over by itself, usually within a minute.
-- **Collectors hold telemetry until the Hub accepts it.** It waits on disk, so nothing is lost while the Hub restarts or the database switches over.
+- **Collectors hold telemetry until the Hub accepts it.** It waits on disk, with room for days of activity, so nothing is lost while the Hub restarts or the database switches over.
 - **The database does most of the work.** When Command Centre slows down, look there first.
 
 ## Disk
@@ -82,13 +82,13 @@ On AWS and Azure, let the database's disk grow by itself. It can't be made small
 
 | From | To | What to do | Interruption |
 |---|---|---|---|
-| One server | AWS or Azure | Back up the database, restore it into the new one, and use the same `CCC_ENCRYPTION_KEY`. Then point both addresses at the new deployment | While you move the data |
-| Small | Medium | Add a second Hub and collector, a bigger database and a standby | Short, while the database changes size |
+| One server | AWS or Azure | Back up the database, restore it into the new one, and use the same `CCC_ENCRYPTION_KEY` and `OTEL_ENDPOINT_SECRET`. Then point both addresses at the new deployment | While you move the data |
+| Small | Medium | Add a second Hub and collector (on AWS, raise `OTEL_QUEUE_SLOTS` to 2), a bigger database and a standby | Short, while the database changes size |
 | Medium | Large | Make the Hubs, collectors and database bigger, and allow more Hubs | Short, while the database changes size |
 
 Before you move, take a backup. You can also grow one part at a time: more Hubs if they are busy, a bigger database if it is.
 
-If you start Small on Azure and may grow, turn on zone redundancy when you create the Container Apps environment. It can't be added later.
+On Azure, turn on zone redundancy when you create the Container Apps environment, which needs a virtual network. It can't be added later, so do it at Small too if you may grow. For Medium and Large, also use zone-redundant storage for the queue, and put the standby database in another zone.
 
 Each Hub can open 21 database connections, so eight Hubs need 168. Check your database allows more than that before you add Hubs.
 
@@ -108,7 +108,7 @@ None of these examples covers losing a whole region. For that, copy your databas
 Keep two things, in different places from Command Centre itself:
 
 1. **The database.** On AWS and Azure, use the managed database's automatic backups. Keep at least seven days. On one server, [back it up yourself](troubleshooting.md#back-up-first) every day and copy the file to another machine.
-2. **`CCC_ENCRYPTION_KEY`.** Without it, the integration keys saved in a restored database can't be read.
+2. **`CCC_ENCRYPTION_KEY`.** Without it, the integration keys and two-step sign-in codes saved in a restored database can't be read.
 
 Try a restore before you rely on it. Take a backup before every update, because updates only go forward.
 

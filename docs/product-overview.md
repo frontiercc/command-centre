@@ -344,7 +344,7 @@ Ask the data answers from a fixed set of lookups, each reading one page's figure
 - Work Pulse for the organisation, a department or one person, and the people behind two Work Pulse figures;
 - Developer Pulse and its value estimate;
 - FinOps for a month, and the monthly spend trend;
-- Spend Review for everyone or one person;
+- Spend Review for everyone or one person, for any month whose data is still complete;
 - Alerts, the S&C Board and Use Cases.
 
 Two more lookups read no page: one does arithmetic in code (changes, shares, sums and differences), and the other declines a question. Each lookup calls the route behind its page with the asking administrator's own session, so it gets exactly the figures that page shows, under the same access rules.
@@ -458,6 +458,7 @@ Departments shows one department, chosen from a list with each department's memb
 
 - **Best work this week**: how many people did top-tier work in the last 7 days, and the three strongest sessions, one per person.
 - **Who is in it**, AI-judged: each person's meaningful or frontier tasks, their share, their share then and now over the last quarter, and when they were last active. For those who can open Users, a name opens that person.
+- **Their spend**: the department's spend this calendar month by product, naming nobody. Everyone who can open the department sees it.
 - **Work only one person does**, AI-judged, over the last 30 days: kinds of work and skills that exactly one person in the department has used, by the same rule as Team Coaching.
 - **Coaching**, updated weekly: people doing a use case's work without its skill. **Mark done** records that the conversation took place, and that person and use case do not come back.
 - **New ways of working**, with Confirm and Dismiss for administrators.
@@ -628,7 +629,7 @@ Until Claude Code's metrics arrive, they read "Awaiting metrics", except Shippin
 
 A model with no price set is named in a notice, which points to **Admin → Developer Pulse → Rates**; its tokens are counted but left out of spend.
 
-![Developer Pulse Overview: shipping alignment over 30 days, with GitHub commits by the tool that made them beside AI-assisted commits, a card per repository, and the work mix and model mix below](images/developer-pulse-shipping.png)
+![Developer Pulse Overview: shipping alignment over 30 days, with GitHub commits by the tool that made them beside AI-assisted commits, a card per repository, and the pull requests AI helped write below](images/developer-pulse-shipping.png)
 
 *Sample data from Acme Corp, a fictional company.*
 
@@ -841,22 +842,22 @@ FinOps is for administrators and managers. Any other role that opens it sees "Fi
 
 ### The FinOps page
 
-The page answers first and folds the detail away. Four figures lead it:
+You can choose this month, any earlier month whose data is still complete, and any closed month. The page answers first and folds the detail away. Four figures lead it:
 
 - **Spend so far** (measured), with its Claude part and its ChatGPT and Codex part.
 - **On pace for** (estimate): the month-end projection, from day 7 of the month, with how it compares with last month. Before day 7, and for a past month, it reads "Not projected".
 - **Unallocated** (measured): spend from people with no department, with how many people that is.
 - **Caching saved** (estimate): what the prompt cache saved at list rates, or "Not measured".
 
-**Where it goes** shows the month's spend as one bar by product (Claude Cowork, Claude Code, ChatGPT and Codex), with the token total. It says how each product is priced: Claude Code estimated at list rates, Claude Cowork as Claude reports it, and ChatGPT and Codex at OpenAI's USD token rates. A product whose spend Command Centre does not capture, such as Claude Chat, is left out, never shown as $0. ChatGPT or Codex with no cost records yet is named. A fold explains why the figures differ from your Anthropic and OpenAI invoices.
+**Where it goes** shows the month's spend as one bar by product (Claude Cowork, Claude Code, ChatGPT and Codex), with the month's tokens and, counted separately, its cached tokens. It says how each product is priced: Claude Code estimated at list rates, Claude Cowork as Claude reports it, and ChatGPT and Codex at OpenAI's USD token rates. A product whose spend Command Centre does not capture, such as Claude Chat, is left out, never shown as $0. ChatGPT or Codex with no cost records yet is named. A fold explains why the figures differ from your Anthropic and OpenAI invoices.
 
 **By cost centre** lists each cost centre with its people, share and spend, top rows first and Unallocated last; **Show people** opens every centre on its members. **Export CSV** is here, and an administrator closes the month from here. **Where to save** (estimate) says how many people have a better route for their work and links to Spend Review.
 
 The folded sections are:
 
-- **Spend trend and month-end projection:** each month still inside retention, and every closed month, up to 12 months back, split by product, and the projection with its Claude and OpenAI parts.
+- **Spend trend and month-end projection:** each month whose data is still complete, and every closed month, up to 12 months back, split by product, and the projection with its Claude and OpenAI parts.
 - **Model efficiency and cost drivers** (when switched on): tabs for Claude Code, Claude Cowork, ChatGPT and Codex. For each kind of work (AI-judged) it shows the model split and spend (measured), and flags work where a cheaper model merits review. A row opens on its skills, subagents and connectors. Cost drivers show spend by model, cost by type (input, output, cache write and cache read) and the share of input tokens served from cache.
-- **Claude in Office and Google (estimate):** app users, model calls, tokens and estimated spend for Excel, Word, PowerPoint, Outlook, Google Sheets, Docs and Slides, not included in the totals.
+- **Claude in Office and Google (estimate):** app users, model calls, tokens, cached tokens and estimated spend for Excel, Word, PowerPoint, Outlook, Google Sheets, Docs and Slides, not included in the totals.
 - **Anthropic's reported cost** (with an Analytics API key): what Anthropic says the month cost, by product and by person, including Claude Chat. It is not included in the totals above it.
 - **This month in cost and spend concentration:** a plain-language summary of the month, built in code from the figures with no model involved, and the share of spend in the top cost centres, split by product.
 - **Top spenders.**
@@ -872,13 +873,13 @@ List-rate spend, such as Claude Code through Amazon Bedrock, is labelled "Estima
 
 **How ChatGPT and Codex spend is priced.** ChatGPT (Chat and Work) and Codex are priced from tokens at OpenAI's published USD rates for token-based Enterprise contracts, the same figures Work Pulse and Developer Pulse show. On plans where OpenAI's cost records carry only token totals, which cannot be split into input and output, those records are valued at the dollar figure OpenAI reports in them; one with no dollar figure either is named as not priced, never counted as $0. The page says how the OpenAI figures are priced: a credit-based contract, negotiated discounts and seat fees are not reflected. ChatGPT or Codex models with no rate are named and left out, never counted as $0; an administrator adds their rates under **Admin → Developer Pulse → Rates**. Where an administrator records ChatGPT seats and a seat price under **Admin → System**, the licence cost appears on its own line, never added to usage, with how many seats were used in the last 30 days. Claude's own seat count leaves out ChatGPT and Codex users. In Model Efficiency, the ChatGPT and Codex tabs flag only a cheaper model the same work already uses, so a flag never crosses vendors; ChatGPT's split by kind of work is an estimate, because OpenAI reports cost per hour. The caching estimate includes ChatGPT's and Codex's cached input.
 
-An administrator can close a month, which stores an immutable snapshot; every later view and CSV export of that month returns the snapshot exactly, so a billed figure cannot drift.
+An administrator can close a month, which stores a snapshot; every later view and CSV export of that month returns the same figures, so a billed figure cannot drift. If a person is later erased, their name in that month becomes "Erased person" and every amount stays the same. Once retention has removed the data behind a closed month, FinOps still shows its spend, without **Where to save** or **Model efficiency and cost drivers**.
 
 With department sync on, the directory can move someone to another department during a month that has not been closed. Their spend before the move then counts to the old department, and their spend after it to the new one. The leaderboard and Spend Review still show them once. Otherwise a person's spend for the month counts to their current department.
 
 ### Spend Review
 
-Spend Review shows, for one month and across every connected product, what each person's spend went on, whether it produced anything and whether a better route exists. Where at least three colleagues and five sessions of the same kind of work exist in the last 90 days, it compares the person with them, without naming anyone, and suggests a route:
+Spend Review shows, for this month or any earlier month whose data is still complete, and across every connected product, what each person's spend went on, whether it produced anything and whether a better route exists. Where at least three colleagues and five sessions of the same kind of work exist in the last 90 days, it compares the person with them, without naming anyone, and suggests a route:
 
 - a skill or connector colleagues commonly use;
 - a cheaper model colleagues use with comparable outcomes, once colleagues have 20 or more sessions on it;
@@ -935,7 +936,7 @@ The Audit Log is where people's prompt text is browsed. It opens with a short no
 
 It can be searched, and filtered by product, source, person, department and date, and to flagged prompts only. The product filter takes Claude Chat, Cowork alone, all of Claude in Office or one Office app, all of Claude in Google or one Google app, Claude Code, ChatGPT Chat, ChatGPT Work or Codex. A prompt removed under the retention policy reads "Content removed under the retention policy".
 
-Opening a prompt shows the flag reason, the session's cost, tokens, tool calls, duration and model, and where the money went: the prompt's own share, the split by model and, for Claude, how much went on the main conversation, subagents and skills. For ChatGPT and Codex, each reply or turn counts towards the prompt before it; a ChatGPT figure is an estimate, because OpenAI reports cost per hour and each hour's cost is shared across the replies in it, so the cost reads "Estimated cost". A conversation that used one model reads as one line, such as "This conversation: $0.15, all on gpt-6.1-sol".
+Opening a prompt shows the flag reason, the session's cost, tokens (with cached tokens counted separately), tool calls, duration and model, and where the money went: the prompt's own share, the split by model and, for Claude, how much went on the main conversation, subagents and skills. For ChatGPT and Codex, each reply or turn counts towards the prompt before it; a ChatGPT figure is an estimate, because OpenAI reports cost per hour and each hour's cost is shared across the replies in it, so the cost reads "Estimated cost". A conversation that used one model reads as one line, such as "This conversation: $0.15, all on gpt-6.1-sol".
 
 The Audit Log is restricted to administrators, who see everyone, and managers, who see their own department (and no prompt text until a department is set for them). Reads of prompt text, here and on the few other pages that show prompts or short quotes from them, are recorded in an access audit log whose database triggers reject updates and deletes. Administrators review that log on its own page.
 
@@ -961,7 +962,7 @@ Each surface has its own retention window under one organisation-wide mode that 
 - agent actions, where they were recorded;
 - telemetry events, Compliance activity, usage snapshots and alerts.
 
-An administrator can also erase the person. That deletes their monitoring record and the records keyed to it, including the OpenAI account identifier stored for them. Their sign-in account is removed separately, in user administration.
+An administrator can also erase the person. That deletes their monitoring record and the records keyed to it, including the OpenAI account identifier stored for them. Their name also becomes "Erased person" in closed FinOps months, saved reports and alerts; the amounts stay the same. Their sign-in account is removed separately, in user administration.
 
 ## Reporting and outputs
 
@@ -1013,7 +1014,7 @@ Administrators reach these from **Admin** in the sidebar, listed here in the men
 | Page | What it does | Read more |
 |---|---|---|
 | **Overview** | Shows the health of the installation at a glance: people, database size, open alerts, events in the last 24 hours, archive status and compliance progress, so administrators can spot problems early. | |
-| **User Insights** | Lists everyone whose Claude, ChatGPT or Codex activity has been seen, with each person's main product and how active they are, and lets administrators deactivate people who should no longer be monitored, or delete a person's records. | [How accounts come to exist](security-and-data-protection.md#how-accounts-come-to-exist) |
+| **User Insights** | Lists everyone whose Claude, ChatGPT or Codex activity has been seen, a page at a time, with a search by name or email. It shows each person's main product and how active they are, and lets administrators deactivate people who should no longer be monitored, reactivate them, or delete a person's records. | [How accounts come to exist](security-and-data-protection.md#how-accounts-come-to-exist) |
 | **Ingestion** | Connects each product and confirms its activity is arriving: the Claude collector's address, bearer token and settings to copy for Claude Code, Claude Cowork and Claude in Office/Google, and the sync status for ChatGPT and Codex. Recent users shows the product each person was first seen in, identity conflicts catch one Claude installation or one OpenAI account arriving under two emails, and people can be excluded from monitoring here, in every product. **Record what AI agents do** turns on the Audit Log's Agent actions tab. | [Connect Claude](connect-claude.md) · [Troubleshooting](troubleshooting.md#connecting-claude) |
 | **Access & Keys** | Sets how Command Centre's own AI features reach Claude: with a Claude API key, or through Amazon Bedrock in your own AWS account with a region and a Bedrock API key. It also holds the keys that connect Claude Chat, Claude Cowork and Claude Code sessions, Anthropic's cost figures, ChatGPT and Codex, with a switch to show or hide ChatGPT and Codex on the pages while collection carries on. It controls who can sign in: accounts, roles, departments, single sign-on, two-factor authentication and active sessions, so each person sees only what their role allows. With single sign-on through Microsoft Entra ID, department sync keeps everyone's department in step with the directory, at sign-in and in a daily lookup, after an administrator has previewed and applied it. It also holds the email (SMTP) settings that password resets and the Weekly Digest use. | [Roles](security-and-data-protection.md#roles) · [Sign-in methods](security-and-data-protection.md#sign-in-methods) |
 | **Risk Scoring** | Tunes how alerts are raised: anomaly detection sensitivity and thresholds, which alert types are on, daily spend limits for Claude Code and for Codex, alerts for unapproved models and sensitive repositories, file-name patterns for files uploaded to Claude Cowork or attached in ChatGPT, and the Slack and Teams channels that receive high-priority alerts. | [Alerts](#alerts) |

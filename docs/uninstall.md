@@ -23,7 +23,7 @@ If you connected Claude to Command Centre:
   sudo defaults delete "/Library/Managed Preferences/$(whoami)/com.anthropic.claudefordesktop" otlpContentCapture
   ```
 
-If you connected ChatGPT and Codex, stop the OpenAI sync: on **Admin → Access & Keys → OpenAI (ChatGPT and Codex)**, select **Remove** beside the OpenAI Admin API Key. This deletes the key and the sync position from Command Centre. If you set the key in the `OPENAI_ADMIN_API_KEY` environment variable, Remove does not clear it: delete the variable from `.env` or your secret store and restart the Hub.
+If you connected ChatGPT and Codex, stop the OpenAI sync: on **Admin → Access & Keys → OpenAI (ChatGPT and Codex)**, select **Remove** beside the OpenAI Admin API Key. This deletes the key and the sync position from Command Centre. If you set the key in the `OPENAI_ADMIN_API_KEY` environment variable, Remove does not clear it: delete the variable where you set it (the hub's `environment` in `docker-compose.yml`, or your cloud service's settings) and restart the Hub.
 
 ## 2. Revoke the keys you gave it
 

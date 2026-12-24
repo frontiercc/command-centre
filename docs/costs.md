@@ -24,6 +24,6 @@ This covers only Command Centre's own use of Claude, such as grading work, match
 
 ## How to lower it
 
-- Choose the newest Haiku for the grading and Core AI models, under Admin → Work Pulse, Developer Pulse and System.
+- Keep the grading and Core AI models on the newest Haiku, the default on a new installation. If yours use another model, change them under Admin → Work Pulse, Developer Pulse and System.
 - Several features use Sonnet by default. A cheaper model, chosen in Admin, lowers the cost but may change the quality of the results, so check a sample after switching.
 - Switch off features you do not use. [AI data flow](ai-data-flow.md) lists each one and its switch.

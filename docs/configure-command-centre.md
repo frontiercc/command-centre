@@ -8,7 +8,7 @@ Several major features are off until you enable them.
 
 | Area | Where | State on a new instance |
 |---|---|---|
-| Claude API key, Compliance Access Key, SSO, department sync, SMTP, user accounts | Admin → Access & Keys | Empty |
+| Claude API key, Compliance Access Key, Analytics API key, SSO, department sync, SMTP, user accounts | Admin → Access & Keys | Empty |
 | ChatGPT and Codex: OpenAI Admin API key, workspace ID, organisation ID | Admin → Access & Keys → OpenAI (ChatGPT and Codex) | Empty |
 | Core AI model, FinOps, seats, Weekly Digest, Weekly Highlights, Metrics Connector, system health | Admin → System | FinOps, digest and highlights off |
 | Departments (bulk), monitoring exclusions, Claude collector status, identity conflicts | Admin → Ingestion | Empty |
@@ -20,14 +20,14 @@ Several major features are off until you enable them.
 | Retention | Admin → Data | Defaults applied |
 | Alerts, thresholds, Slack and Teams alerts | Admin → Risk Scoring | Slack and Teams alerts off; Claude Code daily spend limit $100; Codex daily spend limit $500 |
 
-**Contents:** [Claude API key and models](#claude-api-key-and-models) · [Claude through Amazon Bedrock](#claude-through-amazon-bedrock) · [Claude Chat, Cowork and Claude Code through Anthropic's Compliance API](#claude-chat-cowork-and-claude-code-through-anthropics-compliance-api) · [Connect ChatGPT and Codex](#connect-chatgpt-and-codex) · [Single sign-on](#single-sign-on) · [Department sync](#department-sync) · [Email (SMTP)](#email-smtp) · [Users, roles and departments](#users-roles-and-departments) · [Cost centres, licensed seats and seat price](#cost-centres-licensed-seats-and-seat-price) · [Retention](#retention) · [Agent actions](#agent-actions) · [Content and AI switches](#content-and-ai-switches) · [Work Pulse](#work-pulse) · [Developer Pulse and the GitHub overlay](#developer-pulse-and-the-github-overlay) · [Use Cases](#use-cases) · [Skills and Connectors Board](#skills-and-connectors-board) · [Ask the data (preview)](#ask-the-data-preview) · [Weekly Digest](#weekly-digest) · [Weekly Highlights](#weekly-highlights) · [High-priority alerts to Slack and Microsoft Teams](#high-priority-alerts-to-slack-and-microsoft-teams) · [System health and telemetry-silence alerts](#system-health-and-telemetry-silence-alerts) · [Metrics Connector](#metrics-connector) · [Reports](#reports)
+**Contents:** [Claude API key and models](#claude-api-key-and-models) · [Claude through Amazon Bedrock](#claude-through-amazon-bedrock) · [Claude Chat, Cowork and Claude Code through Anthropic's Compliance API](#claude-chat-cowork-and-claude-code-through-anthropics-compliance-api) · [Anthropic's reported cost, seats and spend limits](#anthropics-reported-cost-seats-and-spend-limits) · [Connect ChatGPT and Codex](#connect-chatgpt-and-codex) · [Single sign-on](#single-sign-on) · [Department sync](#department-sync) · [Email (SMTP)](#email-smtp) · [Users, roles and departments](#users-roles-and-departments) · [Cost centres, licensed seats and seat price](#cost-centres-licensed-seats-and-seat-price) · [Retention](#retention) · [Agent actions](#agent-actions) · [Content and AI switches](#content-and-ai-switches) · [Work Pulse](#work-pulse) · [Developer Pulse and the GitHub overlay](#developer-pulse-and-the-github-overlay) · [Use Cases](#use-cases) · [Skills and Connectors Board](#skills-and-connectors-board) · [Ask the data (preview)](#ask-the-data-preview) · [Weekly Digest](#weekly-digest) · [Weekly Highlights](#weekly-highlights) · [High-priority alerts to Slack and Microsoft Teams](#high-priority-alerts-to-slack-and-microsoft-teams) · [System health and telemetry-silence alerts](#system-health-and-telemetry-silence-alerts) · [Metrics Connector](#metrics-connector) · [Reports](#reports)
 
 ## Claude API key and models
 
 Every AI-judged feature depends on this key, so set it first.
 
 1. Go to **Admin → Access & Keys → AI features**, paste the key into **Claude API Key**, select **Test**, and then **Save settings**, below the Endpoint security panel.
-2. Go to **Admin → System → Core AI model**, choose the **Model** and select **Save**. The default is Haiku. This model runs the dashboard briefing, anomaly detection, Reports, intent assessment, the PII confirmation check, session descriptions and Work Pulse human time estimates, and personal weekly briefings follow it unless you set otherwise.
+2. Go to **Admin → System → Core AI model**, choose the **Model** and select **Save**. The default is Haiku. This model runs the dashboard briefing, anomaly detection, Reports, intent assessment, the PII confirmation check, session descriptions, the check on whether the AI's answers worked first time, and Work Pulse human time estimates, and personal weekly briefings follow it unless you set otherwise.
 
 Most features with their own model offer a drop-down filled from your key's model list, so those lists only fill once the key works. The defaults are sensible starting points and you can leave them: Work Pulse classifier Haiku, Developer Pulse classifier Haiku, organisation briefings Sonnet, use case session judging Sonnet, department processes Sonnet, skill drafting Sonnet. Ask the data has no model setting: it always runs on Claude Haiku 5.5.
 
@@ -42,7 +42,7 @@ Before you start, in AWS:
 1. In the Amazon Bedrock console, switch on the Claude models you want, in the region you will use.
 2. Create a Bedrock API key in that region. A short-term key expires after 12 hours, so for everyday running use a long-term key.
 
-In Command Centre, go to **Admin → Access & Keys → AI features**, set **Connect to Claude through** to **Amazon Bedrock**, enter the **AWS region** and the **Bedrock API key**, select **Test**, and then **Save settings**. Every AI feature then uses Bedrock, and the model drop-downs list the Claude models Bedrock serves. The Hub signs in to Bedrock only with the key saved there, never with any other AWS sign-in on its machine. The environment variables `AI_PROVIDER=bedrock` and `BEDROCK_REGION` set the choice and region; a value saved on the page wins, and the key is always entered on the page.
+In Command Centre, go to **Admin → Access & Keys → AI features**, set **Connect to Claude through** to **Amazon Bedrock**, enter the **AWS region** and the **Bedrock API key**, select **Test**, and then **Save settings**. Every AI feature then uses Bedrock, and the model drop-downs list the Claude models Bedrock serves. The Hub signs in to Bedrock only with the key saved there, never with any other AWS sign-in on its machine. The environment variables `AI_PROVIDER=bedrock` and `BEDROCK_REGION` set the choice and region; a value saved on the page wins, and the key is always entered on the page. With Docker Compose, add these variables to the hub's `environment` in `docker-compose.yml`: a value in `.env` alone does not reach the Hub.
 
 **Check:** the **Test** button reports which region and model answered.
 
@@ -61,6 +61,15 @@ The same key also reads Claude Cowork and Claude Code sessions, with nothing mor
 The sync runs every two minutes, up to 200 changed chats per run. The first run reaches back 30 days, or less if your Chat retention period is shorter.
 
 **Check:** a **Last sync** line appears under the key within a few minutes, showing chats, prompts, connectors and activities, then, when the run read any, Cowork and Claude Code sessions with the prompts added, prompts filled in and replies. An error count is added only when a run has errors. The figures count what the run examined, so no error count means it is working. Claude Chat prompts then appear in the Audit Log with Anthropic Compliance API as their source.
+
+## Anthropic's reported cost, seats and spend limits
+
+Optional, on Claude for Enterprise. An Analytics API key brings in Anthropic's own cost figures for FinOps to check against, the number of seats, each person's daily activity and their spend limits.
+
+1. The Primary Owner creates the key at claude.ai/analytics/api-keys with the `read:analytics` scope. Add `read:spend_limits` to show people's spend limits in Spend Review.
+2. Paste it into **Admin → Access & Keys → Claude Enterprise APIs → Analytics API Key**, select **Test**, then **Save settings**.
+
+**Check:** the test succeeds, and the daily figures arrive within a day.
 
 ## Connect ChatGPT and Codex
 
@@ -88,7 +97,7 @@ Two switches on the same panel change what happens without removing the key. Sel
 - **Pause sync** stops collecting ChatGPT and Codex activity. The key stays saved and everything already collected stays on screen. Switching it back on carries on from where the sync stopped, so nothing is missed, as long as OpenAI still holds the files (it keeps them for a limited time: check its documentation). While paused, the panel says so above the last sync time.
 - **Show ChatGPT and Codex** decides whether ChatGPT and Codex appear on the dashboard, Work Pulse, Developer Pulse, FinOps, Spend Review, the S&C Board, use cases, reports and briefings. Switched off, those screens show Claude only, and their All figures cover Claude alone. Collection carries on, so switching it back on shows everything with no gap. The Audit Log always lists ChatGPT and Codex prompts, because it is the compliance record. A FinOps period closed while they were shown keeps its figures.
 
-To disconnect, select **Remove** beside the key. This also resets the sync position, so a key added later starts again from up to 30 days back. Prompts already stored stay until retention removes them. If the key was set in the `OPENAI_ADMIN_API_KEY` environment variable, Remove does not clear it: delete the variable and restart the Hub.
+To disconnect, select **Remove** beside the key. This also resets the sync position, so a key added later starts again from up to 30 days back. Prompts already stored stay until retention removes them. If the key was set in the `OPENAI_ADMIN_API_KEY` environment variable, Remove does not clear it: delete the variable where you set it and restart the Hub. With Docker Compose, that is the hub's `environment` in `docker-compose.yml`.
 
 **Check:** **Test** reports success. Within a few minutes a **Last sync** line appears under the fields, showing the files read and the ChatGPT Chat, ChatGPT Work and Codex prompts found, with an error count when a run had errors. The status line in **Admin → Ingestion → Connect ChatGPT and Codex** reads "Syncing, ChatGPT and Codex records arriving". ChatGPT and Codex prompts then appear in the Audit Log, each marked with its product and with OpenAI Compliance API as its source.
 
@@ -197,6 +206,8 @@ In **Admin → Data → Data retention**, set each period (minimum 7 days) and t
 
 **Strip content (keep metadata)**, the default, replaces prompt text past its period with a fixed marker and keeps the rows, so counts and trends survive. **Full purge (delete rows)** deletes them. Metadata-only records, such as those kept for Claude Chat and ChatGPT replies, are deleted in both modes, and so are the names of files attached in a session once the session is past its period. With archiving on, ChatGPT and Codex reply records, turns, actions, spend and conversation times are archived before they are deleted, like the prompts.
 
+FinOps and Spend Review offer only months that are still complete under the shorter of the Cowork and Code periods. Close a month in FinOps to keep it there after that.
+
 **Check:** select **Run cleanup now** once; the result line reports rows affected per area.
 
 ## Agent actions
@@ -239,7 +250,7 @@ Work Pulse shows the depth of everyday work people hand to Claude and ChatGPT, i
 3. Leave **Classifier health** open for the first day. Classifier health shows the queue awaiting classification and any failures, with a control to retry them; once ChatGPT prompts exist, a table shows classified, waiting and failed prompts for each product.
 4. In **Admin → System → General**, check the two department marks. **Department depth floor (%)** (33 if left blank, 0 for none) marks departments on Work Pulse where fewer tasks than this reach the top two tiers, and Work Pulse Team Coaching reads each team against it. **Department adoption target (%)** (50 if left blank, 0 for none) marks departments on the Dashboard where fewer people than this were active in the last 30 days. Three more targets, each blank or 0 for none, are read on Team Coaching and So What, which mark each figure on track or behind: **Multi-step work target (%)**, the smallest share of a team's Claude Code and Codex sessions that should be multi-step work (Work Pulse uses the department depth floor); **Used only once limit (%)**, the largest share of a team's AI users who should have used it only once in the last 30 days; and **Worked first time target (%)**, the smallest share of the AI's answers (Claude, ChatGPT and Codex) that should work first time, shown once 20 answers have been judged.
 
-Once a month, use **Admin → Work Pulse → Audit** to start an audit cycle with **Draw sample**: a reproducible sample of classifications for a person to score, giving you a measured agreement rate between the classifier and a human reviewer. When human time is on, the same tab carries the spot-check for human time estimates.
+Each month Command Centre draws a reproducible sample of the month before's classifications. Score it under **Admin → Work Pulse → Audit** to get a measured agreement rate between the classifier and a human reviewer. **Draw sample** draws one yourself. When human time is on, the same tab carries the spot-check for human time estimates.
 
 **Check:** within about ten minutes of the first prompts arriving, **Classifier health** shows classifications completed and none failing.
 
@@ -323,7 +334,7 @@ Alerts raised before you switch on are not posted, apart from any raised since t
 
 The **System health** card in **Admin → System** shows each scheduled job's last result, when each telemetry stream last arrived, recent ingest failures and the state of each integration.
 
-1. Switch on **Raise alerts for system health problems**. When it is on, any of these raises an alert: a scheduled job that fails twice in a row, a key rejected on its last use, a credential that cannot be decrypted, retention that has not succeeded in 26 hours, or telemetry silence. The alert also goes to Slack or Teams when high-priority alerts are on there.
+1. Switch on **Raise alerts for system health problems**. When it is on, any of these raises an alert: a scheduled job that fails twice in a row (once, for jobs that run less often, such as retention, briefings and GitHub sync), a key rejected on its last use, a credential that cannot be decrypted, retention that has not succeeded in 26 hours, or telemetry silence. The alert also goes to Slack or Teams when high-priority alerts are on there.
 2. Under **Telemetry received**, set **Working hours** of silence before an alert (default 3; 0 turns it off), **Working day** (default `08-18`) and **Time zone** (default `Europe/London`) to match your organisation, and select **Save**. Only Monday to Friday inside the working day counts. The same setting covers ChatGPT and Codex, each watched as its own source, and neither while the OpenAI sync is paused. An alert means nothing new has arrived from that product, so check the OpenAI sync on System health, the Admin API key and the workspace ID. A rejected OpenAI Admin API key raises its own alert. The three-hour default was measured on Claude telemetry; OpenAI's Compliance API delay has not yet been measured on a real workspace, so raise the hours if it alerts on a normal working day.
 
 **Check:** every job reads succeeded or not yet run, and the telemetry rows show recent arrivals once clients are connected.

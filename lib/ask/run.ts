@@ -194,7 +194,8 @@ export async function askQuestion(opts: {
     const allowed = allowedFrom(evidence);
     const bad = uncheckedNumbers(answer, allowed);
     if (bad.length === 0) return { outcome: 'answered', answer, sources, lookups, usage };
-    console.warn(`[ask] unchecked numbers (${bad.join(', ')}): ${answer.replace(/\s+/g, ' ').slice(0, 300)}`);
+    // Counts only: an answer can name people and their figures, and is never written down.
+    console.warn(`[ask] answer refused: ${bad.length} number(s) not in the lookups`);
     if (!corrected) {
       corrected = true;
       messages.push({ role: 'user', content: `Your answer used numbers that are not in the lookups: ${bad.join(', ')}. Write your whole answer to the original question again, from the start, using only figures exactly as the lookups give them (rounding is fine); use calculate for any change, share, sum or difference. Do not mention this correction or the numbers you removed.` });

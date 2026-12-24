@@ -53,7 +53,7 @@ Both collector files start the collector through `deploy/otel-slot-launcher.sh`,
     --build-arg BASE_IMAGE=ccc-hub-base:<tag> -t <registry>/ccc-hub:<tag> .
   ```
 
-- **If the collector's queue is on Amazon EFS:** give the collector an access point owned by user and group 10001 (the collector's user), mount it at `/var/otel-wal`, set `OTEL_QUEUE_ROOT=/var/otel-wal`, and set `OTEL_QUEUE_SLOTS` to the collector's task count. On Amazon ECS, replace collector tasks one at a time (deployment minimum 50%, maximum 100%).
+- **If the collector's queue is on Amazon EFS:** give the collector an access point owned by user and group 10001 (the collector's user), mount it at `/var/otel-wal`, set `OTEL_QUEUE_ROOT=/var/otel-wal`, and set `OTEL_QUEUE_SLOTS` to the collector's task count. On Amazon ECS, replace collector tasks one at a time (deployment minimum 50%, maximum 100%; with a single collector, minimum 0%).
 - **If you use an Application Load Balancer:** set the collector target group's health check to port 13133. `HUB_HOST` is then the Hub's hostname; the collector sends to `https://<HUB_HOST>/api/otel/ingest`.
 
 ## If you use Azure services

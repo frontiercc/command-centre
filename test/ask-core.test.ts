@@ -5,7 +5,7 @@
 // figures unchanged), the number check on answers, the calculate lookup, and the question loop
 // against a scripted model: a checked answer is shown, an unchecked one is corrected once, then
 // trimmed or refused, and "no lookup fits" is said plainly.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { compact, pickCompact } from '@/lib/ask/compact';
 import { calculate, matchPeople } from '@/lib/ask/lookups';
@@ -115,6 +115,16 @@ describe('askQuestion', () => {
     const r = await askQuestion({ client, question: 'What is spend?', ctx, today: '15 November 2026' });
     expect(r.outcome).toBe('refused');
     expect(r.answer).not.toContain('998');
+  });
+
+  it('never writes a refused answer to the log, only how many numbers it could not check', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { client } = scripted([text('Dana Reyes spent $987,654.'), text('Dana Reyes spent $987,653.')]);
+    await askQuestion({ client, question: 'Who spent the most?', ctx, today: '15 November 2026' });
+    const logged = JSON.stringify(warn.mock.calls);
+    warn.mockRestore();
+    expect(logged).toContain('answer refused');
+    expect(logged).not.toMatch(/Dana|987/);
   });
 
   it('says plainly when no lookup fits', async () => {

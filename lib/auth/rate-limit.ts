@@ -2,20 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // In-memory sliding window rate limiter
-type RateLimitStore = Map<string, { timestamps: number[] }>;
+type RateLimitStore = Map<string, { timestamps: number[]; windowMs: number }>;
 
 const store: RateLimitStore = new Map();
 
 // Cleanup stale entries every 5 minutes
 const CLEANUP_INTERVAL = 5 * 60 * 1000; // 5 minutes
-const STALE_THRESHOLD = 2 * 60 * 1000; // 2 minutes
 
 // unref() allows the process to exit cleanly (important for test runners)
 const cleanup = setInterval(() => {
   const now = Date.now();
   for (const [key, value] of Array.from(store.entries())) {
-    // Remove timestamps older than stale threshold
-    value.timestamps = value.timestamps.filter((ts) => now - ts < STALE_THRESHOLD);
+    // Keep every request its own limit still counts
+    value.timestamps = value.timestamps.filter((ts) => now - ts < value.windowMs);
     // Delete entry if no timestamps remain
     if (value.timestamps.length === 0) {
       store.delete(key);
@@ -40,10 +39,11 @@ export function isRateLimited(
 
   // Get or create entry for this key
   if (!store.has(key)) {
-    store.set(key, { timestamps: [] });
+    store.set(key, { timestamps: [], windowMs });
   }
 
   const entry = store.get(key)!;
+  entry.windowMs = windowMs;
 
   // Filter out timestamps outside the current window
   entry.timestamps = entry.timestamps.filter((ts) => now - ts < windowMs);
