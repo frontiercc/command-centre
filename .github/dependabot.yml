@@ -1,6 +1,8 @@
-# Dependabot: alerts, plus pull requests for security fixes only.
+# Dependabot: alerts, plus pull requests for package security fixes and newer
+# base images.
 #
-# open-pull-requests-limit: 0 turns off routine version-update pull requests.
+# open-pull-requests-limit: 0 turns off routine version-update pull requests
+# for packages.
 # "Dependabot security updates" is switched on in the repository's settings,
 # so a known advisory gets a pull request that must pass CI before it can be
 # merged.
@@ -19,4 +21,20 @@ updates:
       - dependency-name: tailwindcss
         update-types: ["version-update:semver-major"]
       - dependency-name: vitest
+        update-types: ["version-update:semver-major"]
+  # The ready-made images Command Centre builds on: the collector, Node.js and
+  # BusyBox. Opens a pull request when a newer one comes out.
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /deploy/aws
+      - /deploy/azure
+    schedule:
+      interval: weekly
+    groups:
+      images:
+        patterns: ['*']
+    ignore:
+      # A new major version of Node.js is planned as product work.
+      - dependency-name: node
         update-types: ["version-update:semver-major"]
