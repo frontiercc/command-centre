@@ -191,6 +191,7 @@ Each release is tagged, for example `v1.0.1`, and the [releases page](https://gi
 ```bash
 git fetch --tags
 git checkout v1.0.1
+docker compose pull postgres
 docker compose up -d --build
 ```
 

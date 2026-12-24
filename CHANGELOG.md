@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.13 (2026-12-24)
+
+- Cleaner Hub: unused tools removed and system packages updated.
+- The Hub and collector are now scanned for security issues every week.
+- No migrations.
+
 ## 1.8.12 (2026-12-24)
 
 - Newer collector (OpenTelemetry 0.167.0), with the latest security fixes.
