@@ -395,6 +395,7 @@ The **Last sync** line under the fields shows ChatGPT and Codex prompts, and the
 | Understand everything Command Centre does | [Product overview](docs/product-overview.md) |
 | Change how Claude is connected | [Connect Claude](docs/connect-claude.md) |
 | Connect ChatGPT and Codex | [Connect ChatGPT and Codex](docs/configure-command-centre.md#connect-chatgpt-and-codex) |
+| Choose a size, with example designs for each | [Sizing and architecture](docs/sizing-and-architecture.md) |
 | Run it on AWS or Azure | [Running in Azure or AWS](docs/running-in-azure-or-aws.md) |
 | Set up every feature, such as single sign-on | [Configure Command Centre](docs/configure-command-centre.md) |
 | Know what it costs to run | [Indicative costs](docs/costs.md) |
