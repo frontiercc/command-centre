@@ -23,6 +23,7 @@ New here? Start with the [README](../README.md): try Frontier Command Centre wit
 
 | I want to | Read |
 |---|---|
+| Choose a size, with example designs for each | [Sizing and architecture](sizing-and-architecture.md) |
 | Run it on AWS or Azure | [Running in Azure or AWS](running-in-azure-or-aws.md) |
 | Set up every feature, such as single sign-on | [Configure Command Centre](configure-command-centre.md) |
 | Know what it costs | [Indicative costs](costs.md) |

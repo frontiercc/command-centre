@@ -106,7 +106,7 @@ services:
       - hub
     restart: unless-stopped
 
-  # Sample data (optional): a fictional organisation with up to thirteen weeks of activity,
+  # Sample data (optional): a fictional organisation with about six months of activity,
   # for exploring Command Centre before connecting Claude. Runs only when asked:
   #   docker compose --profile demo run --rm demo-data
   # Run it after creating your admin account. See scripts/demo/load.cjs.

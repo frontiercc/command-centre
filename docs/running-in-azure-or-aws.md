@@ -25,7 +25,7 @@ Generate the secrets as long random values. Never change `CCC_ENCRYPTION_KEY` on
 
 The Hub encrypts its connection to any database other than the bundled one and verifies the certificate, so a managed database needs no extra setting, but the Hub must trust the database's certificate authority (see "If your database is Amazon RDS" below).
 
-For an evaluation, two Hub copies of 1 vCPU and 2 GB and two collector copies of 0.5 vCPU and 1 GB are a reasonable start. Size production for your telemetry volume, the number of people signing in and how long you keep data. Hub copies share the finished figures for the heavy organisation-wide pages through the database, so they do not each work them out.
+To choose how big to build it, and see example designs for each size, read [Sizing and architecture](sizing-and-architecture.md). Hub copies share the finished figures for the heavy organisation-wide pages through the database, so they do not each work them out.
 
 **The collector's queue.** Each running copy of the collector locks a queue slot of its own on the shared storage, so copies never write to the same queue, and a replacement takes over the slot its predecessor released and sends what was left in it. Set `OTEL_QUEUE_SLOTS` to at least the number of copies that can run at once, including during a deployment. With too few, a new copy waits up to five minutes for a slot and then fails to start.
 
@@ -53,7 +53,7 @@ Both collector files start the collector through `deploy/otel-slot-launcher.sh`,
     --build-arg BASE_IMAGE=ccc-hub-base:<tag> -t <registry>/ccc-hub:<tag> .
   ```
 
-- **If the collector's queue is on Amazon EFS:** give the collector an access point owned by user and group 10001 (the collector's user), mount it at `/var/otel-wal`, set `OTEL_QUEUE_ROOT=/var/otel-wal`, and set `OTEL_QUEUE_SLOTS` to the collector's task count. On Amazon ECS, replace collector tasks one at a time (deployment minimum 50%, maximum 100%).
+- **If the collector's queue is on Amazon EFS:** give the collector an access point owned by user and group 10001 (the collector's user), mount it at `/var/otel-wal`, set `OTEL_QUEUE_ROOT=/var/otel-wal`, and set `OTEL_QUEUE_SLOTS` to the collector's task count. On Amazon ECS, replace collector tasks one at a time (deployment minimum 50%, maximum 100%; with a single collector, minimum 0%).
 - **If you use an Application Load Balancer:** set the collector target group's health check to port 13133. `HUB_HOST` is then the Hub's hostname; the collector sends to `https://<HUB_HOST>/api/otel/ingest`.
 
 ## If you use Azure services

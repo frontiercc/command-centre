@@ -162,7 +162,7 @@ function parseAlertResponse(text: string): AnomalyAlert[] {
 
     return [];
   } catch {
-    console.error('[AI] Failed to parse anomaly response:', text.slice(0, 200));
+    console.error(`[AI] Failed to parse anomaly response (${text.length} characters)`);
     return [];
   }
 }

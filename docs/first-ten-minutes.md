@@ -2,7 +2,7 @@
 
 You have finished the [quick start](../README.md#1-quick-start-try-it-with-sample-data) and loaded the sample data. This is a short tour of Acme Corp, the fictional organisation it contains, in the order of the sidebar. You are signed in as an admin, so you see every page. Each step takes a minute or two.
 
-Work is graded on three tiers, named Administrative, Meaningful and Frontier unless an admin renames them. The pages use those names.
+Work is graded on three tiers. Work Pulse names them Administrative, Meaningful and Frontier. Developer Pulse names them Single-step / conversational, Delegated work and Frontier delegation. An admin can rename them, and the pages use those names.
 
 1. **Dashboard.** Start with the briefing: what changed this week and what to do next, written by AI from Acme's figures, with the recommendations and the organisation risk score. The briefing needs your Claude API key, or Claude through Amazon Bedrock: without either, the panel asks you to add a key under Admin → Access & Keys. Below it are this week's figures and the departments.
 2. **Alerts.** Personal data and risky intent flagged in Acme's prompts, each with the evidence.

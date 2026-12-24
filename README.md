@@ -40,7 +40,7 @@ Command Centre works with Claude for Teams, Claude for Enterprise, and ChatGPT E
 |---|---|
 | **Claude Chat** | Every conversation: people's prompts in full, the names of the files they attach, the model, the connectors used, and how many artifacts and files Claude made |
 | **ChatGPT Chat and ChatGPT Work** | Prompts, the names of files people attach, the skills ChatGPT used, the model, time and first 50 words of each reply, and spend from OpenAI's hourly cost records |
-| **Claude Cowork** | Prompts, models, tokens and cost, the tools, skills, connectors and subagents used, and the files people upload and Claude produces. On Claude for Enterprise, also the first 50 words of each reply. |
+| **Claude Cowork** | Prompts, models, tokens and cost, the tools, skills, connectors and subagents used, and the files people upload and Claude produces. Also the first 50 words of each reply, where telemetry or, on Claude for Enterprise, Anthropic's Compliance API carries it. |
 | **Claude in Office and Google apps** | Prompts in Excel, Word, PowerPoint, Outlook, Google Sheets, Docs and Slides, models and tokens, the tools Claude used, and the names of the documents it changed. Spend is estimated from published prices. |
 | **Claude Code** | Prompts, models, tokens and cost, the tools, skills, connectors and subagents used, active time, lines of code, commits, pull requests and accepted edits, and the first 50 words of each reply |
 | **Codex** | Prompts, models, tokens and cost for each turn, the connectors used, each action's outcome, including commits, and the first 50 words of each reply |
@@ -184,7 +184,7 @@ Run the commands below in PowerShell on Windows, or Terminal on macOS and Linux.
 
    If the log says a token was already printed, wait 10 minutes, run `docker compose restart hub`, then run the command again.
 
-5. **Load the sample data**: Acme Corp, with thirteen weeks of Claude Chat, ChatGPT and Codex activity and about two months of Claude Code, Claude Cowork and Claude in Office/Google activity, graded work, use cases, alerts and spend. Loading takes about six minutes. Create your admin account in step 4 first: once the sample data is loaded, the setup page closes.
+5. **Load the sample data**: Acme Corp, with about six months of Claude, ChatGPT and Codex activity, graded work, use cases, alerts and spend. Loading takes about six minutes. Create your admin account in step 4 first: once the sample data is loaded, the setup page closes.
 
    ```bash
    docker compose --profile demo run --rm demo-data
@@ -395,6 +395,7 @@ The **Last sync** line under the fields shows ChatGPT and Codex prompts, and the
 | Understand everything Command Centre does | [Product overview](docs/product-overview.md) |
 | Change how Claude is connected | [Connect Claude](docs/connect-claude.md) |
 | Connect ChatGPT and Codex | [Connect ChatGPT and Codex](docs/configure-command-centre.md#connect-chatgpt-and-codex) |
+| Choose a size, with example designs for each | [Sizing and architecture](docs/sizing-and-architecture.md) |
 | Run it on AWS or Azure | [Running in Azure or AWS](docs/running-in-azure-or-aws.md) |
 | Set up every feature, such as single sign-on | [Configure Command Centre](docs/configure-command-centre.md) |
 | Know what it costs to run | [Indicative costs](docs/costs.md) |
@@ -405,7 +406,7 @@ The **Last sync** line under the fields shows ChatGPT and Codex prompts, and the
 
 ## Roadmap
 
-- Integration with Anthropic's Analytics and Admin APIs, for Claude for Enterprise.
+- Integration with Anthropic's Admin API.
 - Signing in with SAML.
 - Department sync from Google Workspace, beside Microsoft Entra ID.
 - A benchmark kit, so you can test Command Centre's AI grading against your own examples.

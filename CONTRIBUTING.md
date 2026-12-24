@@ -63,12 +63,13 @@ Before you open a pull request, run the tests for what you changed, then:
 ```bash
 npx tsc --noEmit
 npm run lint
+npm run knip
 npm run build
 ```
 
 If you add, remove or update a dependency, also run `npm run notices` and commit the updated `THIRD-PARTY-NOTICES.md`.
 
-CI runs lint, the full test suite and the build (which includes the type check) on every pull request, and checks that `THIRD-PARTY-NOTICES.md` matches the dependencies.
+CI runs lint, the full test suite and the build (which includes the type check) on every pull request, and checks that `THIRD-PARTY-NOTICES.md` matches the dependencies. It also checks for unused files, packages and exports, and runs the quick start on a clean machine.
 
 ## The rules that keep the numbers honest
 
