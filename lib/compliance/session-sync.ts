@@ -29,6 +29,8 @@
  * most that can go wrong is a prompt counted twice, not one lost. A session is read once it has been quiet for SETTLE_S, so OTel's
  * rows for it are in.
  */
+import { specSignFromPrompt } from '@/lib/pulse/code/spec-steps';
+import { storeSpecSigns } from '@/lib/pulse/code/spec-store';
 import { and, asc, eq, gte, inArray, isNull, like, lte, or, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
@@ -421,6 +423,7 @@ export async function syncSession(
           if (f.pii.length > 0) pending.pii.push({ messageId: row.id, text: turn.text, matches: f.pii, via: 'the Compliance API' });
           if (f.intent.length > 0) pending.intent.push({ messageId: row.id, text: turn.text, matches: f.intent });
           out.filled++;
+          if (surface === 'code') await storeSpecSigns(tx, { userId, sessionId: row.session_id, product: 'claude', occurredAt: turn.occurredAt }, [specSignFromPrompt(turn.text)]);
         }
         await tx.update(cm).set(set).where(eq(cm.id, row.id));
         if (turn.reply && turn.reply.opening !== row.reply_opening) {
@@ -457,6 +460,7 @@ export async function syncSession(
         ...replyColumns(turn),
       }).onConflictDoNothing();
       out.prompts++;
+      if (surface === 'code') await storeSpecSigns(tx, { userId, sessionId, product: 'claude', occurredAt: turn.occurredAt }, [specSignFromPrompt(turn.text)]);
       if (turn.reply) { out.replies++; queueReplyAlert(pending, turn.messageId, turn.reply); }
       if (f.pii.length > 0) pending.pii.push({ messageId: turn.messageId, text: turn.text, matches: f.pii, via: 'the Compliance API' });
       if (f.intent.length > 0) pending.intent.push({ messageId: turn.messageId, text: turn.text, matches: f.intent });

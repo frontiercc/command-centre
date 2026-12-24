@@ -183,6 +183,8 @@ export interface AppConfig {
   coworkUsageDailyCursor: string;
   // Job-written: 'true' once each daily totals table has finished its first full build.
   codeUsageDailyReady: string;
+  /** 'true' once spec-driven steps have been read from what was already stored (job-written). */
+  specStepsBackfilled: string;
   coworkUsageDailyReady: string;
   pulseWeeklyBriefingLastRun: string;
   /** Job-written: the weekly briefing run under way, so a restart carries on with it. */
@@ -511,6 +513,7 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   codeUsageDailyCursor: 'code_usage_daily_cursor',
   coworkUsageDailyCursor: 'cowork_usage_daily_cursor',
   codeUsageDailyReady: 'code_usage_daily_ready',
+  specStepsBackfilled: 'spec_steps_backfilled',
   coworkUsageDailyReady: 'cowork_usage_daily_ready',
   pulseWeeklyBriefingLastRun: 'pulse_weekly_briefing_last_run',
   pulseWeeklyBriefingRun: 'pulse_weekly_briefing_run',
@@ -949,6 +952,7 @@ export async function getAllConfig(): Promise<AppConfig> {
     codeUsageDailyCursor: resolve('codeUsageDailyCursor'),
     coworkUsageDailyCursor: resolve('coworkUsageDailyCursor'),
     codeUsageDailyReady: resolve('codeUsageDailyReady'),
+    specStepsBackfilled: resolve('specStepsBackfilled'),
     coworkUsageDailyReady: resolve('coworkUsageDailyReady'),
     pulseWeeklyBriefingLastRun: resolve('pulseWeeklyBriefingLastRun'),
     pulseWeeklyBriefingRun: resolve('pulseWeeklyBriefingRun'),

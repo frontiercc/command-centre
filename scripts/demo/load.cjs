@@ -503,6 +503,11 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: proc
   try { run('npx', ['tsx', path.join(__dirname, '17-answers-prs-actions.ts'), SAMPLE_LIKE.map(p => p.slice(0, -1)).join(',')]); }
   catch { console.error('17-answers-prs-actions.ts failed; continuing with the rest.'); }
 
+  // Features built from a written spec, on the coding sessions above.
+  console.log('\nAdding spec-driven work...');
+  try { run('node', [path.join(__dirname, '18-spec-driven.cjs')]); }
+  catch { console.error('18-spec-driven.cjs failed; continuing with the rest.'); }
+
   // The all-products weekly history, worked out now that every prompt is in.
   // Run with tsx: the Claude Code weeks are priced with the Hub's own rates.
   console.log('\nWorking out the weekly history...');

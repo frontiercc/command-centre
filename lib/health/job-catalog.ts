@@ -25,6 +25,7 @@ export const JOB_CATALOG: readonly JobCatalogEntry[] = [
   { name: 'background_indexes', label: 'Background indexes', infrequent: true },
   { name: 'code_usage_daily', label: 'Claude Code daily totals' },
   { name: 'cowork_usage_daily', label: 'Cowork daily totals' },
+  { name: 'spec_steps_backfill', label: 'Spec-driven steps from stored activity', infrequent: true },
   { name: 'kept_figures_refresh', label: 'Page figures refresh' },
   { name: 'openai_sync', label: 'OpenAI sync' },
   { name: 'analytics_ingest', label: 'Analytics ingest', infrequent: true },

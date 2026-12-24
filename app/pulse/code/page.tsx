@@ -7,6 +7,7 @@ import { codeWorkTypeLabel } from '@/lib/pulse/code/work-type-labels';
 import { useEffect, useState } from 'react';
 import TopBar from '@/components/layout/TopBar';
 import { connectorLabel, skillLabel } from '@/components/dashboard/tool-names';
+import WaysPanels from '@/components/pulse/code/WaysPanels';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { type CodeMetricsRow, formatCurrency, formatTokens, FigureGrid } from '@/components/pulse/code/CodeStatStrip';
 import CodeProductivityStrip from '@/components/pulse/code/CodeProductivityStrip';
@@ -25,7 +26,7 @@ import { MIN_SPENDERS_FOR_CONCENTRATION } from '@/lib/pulse/code/concentration';
 import { useVendor, useOpenAiOnly, VendorSwitch, formatSplit } from '@/components/shared/VendorSwitch';
 import { DEVELOPER_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 import {
-  PageBody, Toolbar, Panel, PanelFoot, SubHead, Figure, BarRow, Bar, Tag, Pill, Notice, Muted,
+  PageBody, Toolbar, Panel, PanelFoot, Figure, BarRow, Bar, Tag, Pill, Notice, Muted,
 } from '@/components/precision/ui';
 
 interface WeeklyPoint {
@@ -57,7 +58,6 @@ interface OrgSummary {
   topSkills: Array<{ skill_name: string; uses: number; agent_chained: number }>;
   topConnectors: Array<{ mcp_server: string; uses: number }>;
   skillLeverage: Array<{ name: string; turns: number; tokens: number; spend_usd: number | null }>;
-  agentLeverage: Array<{ name: string; turns: number; tokens: number; spend_usd: number | null }>;
   subagentShare: number | null;
   spendConcentration: {
     spenderCount: number;
@@ -588,42 +588,18 @@ export default function CodePulseOverviewPage() {
               </div>
             </div>
 
-            {((data?.skillLeverage?.length ?? 0) > 0 || (data?.agentLeverage?.length ?? 0) > 0) ? (
-              <Panel
-                title={codexPresent ? 'Leverage: Claude Code spend by skill and subagent' : 'Leverage: spend by skill and subagent'}
-                subtitle="30 days"
-                right={data?.subagentShare != null
-                  ? <span className="text-[13px] text-[#666666] tabular-nums">{Math.round(data.subagentShare * 100)}% of steps run by helper agents</span>
-                  : undefined}
-                flush
-              >
-                <div className="px-4 pt-3">
-                  <Muted>What each skill and subagent costs, and how much work it does.</Muted>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 mt-2 border-t border-[#F2F2F2]">
-                  <div className="pt-3 pb-1">
-                    <div className="px-4"><SubHead>By skill</SubHead></div>
-                    {(data?.skillLeverage?.length ?? 0) === 0 ? (
-                      <div className="px-4 pb-3"><Muted>No skill-attributed turns yet.</Muted></div>
-                    ) : (
-                      data!.skillLeverage.map(s => (
-                        <LeverageRow key={s.name} item={s} max={data!.skillLeverage[0].spend_usd ?? data!.skillLeverage[0].turns} />
-                      ))
-                    )}
-                  </div>
-                  <div className="pt-3 pb-1 border-t md:border-t-0 md:border-l border-[#F2F2F2]">
-                    <div className="px-4"><SubHead>By subagent</SubHead></div>
-                    {(data?.agentLeverage?.length ?? 0) === 0 ? (
-                      <div className="px-4 pb-3"><Muted>No subagent-attributed turns yet.</Muted></div>
-                    ) : (
-                      data!.agentLeverage.map(a => (
-                        <LeverageRow key={a.name} item={a} max={data!.agentLeverage[0].spend_usd ?? data!.agentLeverage[0].turns} />
-                      ))
-                    )}
-                  </div>
-                </div>
-              </Panel>
-            ) : <Panel title={codexPresent ? 'Leverage: Claude Code spend by skill and subagent' : 'Leverage: spend by skill and subagent'} subtitle="30 days"><Muted>{view === 'openai' ? "Codex doesn't send this." : 'No spend on skills or subagents in the last 30 days yet.'}</Muted></Panel>}
+            <WaysPanels subject={{ kind: 'org' }} vendor={view} />
+
+            <Panel title={codexPresent ? 'Leverage: Claude Code spend by skill' : 'Leverage: spend by skill'} subtitle="30 days" flush={(data?.skillLeverage?.length ?? 0) > 0}>
+              {(data?.skillLeverage?.length ?? 0) > 0 ? (
+                <>
+                  <div className="px-4 pt-3 pb-2"><Muted>What each skill costs, and how much work it does.</Muted></div>
+                  {data!.skillLeverage.map(s => (
+                    <LeverageRow key={s.name} item={s} max={data!.skillLeverage[0].spend_usd ?? data!.skillLeverage[0].turns} />
+                  ))}
+                </>
+              ) : <Muted>{view === 'openai' ? "Codex doesn't send this." : 'No spend on skills in the last 30 days yet.'}</Muted>}
+            </Panel>
 
             <EfficiencyCard metrics={data!.metrics} claude={claudeRow} codexView={view === 'openai'} />
 

@@ -62,6 +62,7 @@ let anomalyRunInFlight = false;
 let codeUsageInFlight = false;
 // Background indexes (lib/db/background-indexes.ts) are checked once per scheduler start.
 let backgroundIndexesChecked = false;
+let specStepsChecked = false;
 let codeUsageLastAt = 0;
 const CODE_USAGE_EVERY_MS = 5 * 60 * 1000;
 let keptRefreshInFlight = false;
@@ -255,6 +256,12 @@ async function runCycle(): Promise<void> {
       .then(() => runJob('cowork_usage_daily', 'Cowork daily totals', async () => {
         const { runCoworkUsageDaily } = await import('@/lib/pulse/cowork/usage-daily');
         await runCoworkUsageDaily();
+      })))
+      // Once per hub: spec-driven steps from what was stored before 1.10.0.
+      .then(() => (specStepsChecked ? undefined : runJob('spec_steps_backfill', 'Spec-driven steps from stored activity', async () => {
+        const { backfillSpecSteps } = await import('@/lib/pulse/code/spec-store');
+        await backfillSpecSteps();
+        specStepsChecked = true;
       })))
       .finally(() => { codeUsageInFlight = false; });
   }

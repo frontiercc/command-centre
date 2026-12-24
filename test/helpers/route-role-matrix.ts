@@ -204,6 +204,7 @@ export const ROUTE_ROLE_MATRIX: Record<string, MatrixEntry> = {
   'pulse/code/github POST': ADMIN,
   'pulse/code/health GET': ADMIN_MANAGER,
   'pulse/code/me GET': CODE_PULSE,
+  'pulse/code/ways GET': CODE_PULSE, // the organisation needs org overview; own department and own-person checks inside
   'pulse/code/org-summary GET': ORG,
   'pulse/code/github/prs GET': ORG,
   'pulse/board-pack GET': ADMIN_MANAGER, // + Team coaching's own-department scope for managers

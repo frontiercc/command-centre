@@ -216,6 +216,14 @@ describe('Compliance API session sync (postgres)', () => {
     expect(byId['c-words'].reply_opening).toBe('All 42 pass.');
   });
 
+  it('a spec-driven command hidden in telemetry is recorded once the sync brings its words', async () => {
+    const sid = '3c9c6b7e-8f43-4f3e-9d0a-1b2c3d4e5f63';
+    const localId = 'clls_' + Buffer.from(JSON.stringify({ s: sid })).toString('base64url');
+    await otelPrompt('c-spec', 'code', T0 + 3, '<REDACTED>', sid);
+    await sync.syncSession(db, 'local', session(localId, 'claude_code'), 'code', [msg('user', T0, text('/speckit-plan Use Vite')), msg('assistant', T0 + 8, text('Planned.'), 'claude-opus-5-5')], FLOOR);
+    expect(await q(`SELECT session_id, approach, step, feature FROM code_spec_steps`)).toEqual([{ session_id: sid, approach: 'spec-kit', step: 'plan', feature: '' }]);
+  });
+
   it('a Claude Code session carried on weeks later with telemetry off: the same words on both sides are two prompts', async () => {
     const sid = '1d9c6b7e-8f43-4f3e-9d0a-1b2c3d4e5f61';
     const localId = 'clls_' + Buffer.from(JSON.stringify({ s: sid })).toString('base64url');

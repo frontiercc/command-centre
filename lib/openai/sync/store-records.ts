@@ -22,6 +22,8 @@ import type { OpenAiSyncStats } from './stats';
 import { type ReplyRow, interpretRecord, interpretActivity, interpretCodexAction, interpretReply } from './interpret';
 import { interpretSpend } from './interpret-spend';
 import type { CodexLogRecord } from './records';
+import { patchPaths, specSignFromPrompt, specSignsFromTool } from '@/lib/pulse/code/spec-steps';
+import { storeSpecSigns } from '@/lib/pulse/code/spec-store';
 
 function displayNameFromEmail(email: string): string {
   const local = email.split('@')[0];
@@ -128,7 +130,14 @@ export async function storeRecords(
               tool_name: action.toolName, failed: action.failed ? 1 : 0, commit_count: action.commits,
               occurred_at: action.occurredAt,
             }).onConflictDoNothing().returning({ id: schema.codexActions.id });
-            if (inserted.length > 0) stats.codexActions++;
+            if (inserted.length > 0) {
+              stats.codexActions++;
+              if (!action.failed) {
+                const input = (raw as CodexLogRecord).event_details?.tool_input;
+                await storeSpecSigns(tx, { userId: await personFor(action.email, 'code', openAiAccountOf(raw, action.email)), sessionId: action.sessionId, product: 'openai', occurredAt: action.occurredAt },
+                  specSignsFromTool('apply_patch', patchPaths(input)));
+              }
+            }
             if (recordActions && action.occurredAt >= actionsSince) {
               const log = raw as CodexLogRecord;
               // A connector's tool is named mcp__<connector>__<tool>, as Claude's are: its arguments are never kept.
@@ -175,6 +184,7 @@ export async function storeRecords(
 
       if (inserted.length === 0) { stats.repeats++; continue; }
       stats.prompts[row.source]++;
+      if (row.surface === 'code') await storeSpecSigns(tx, { userId, sessionId: row.sessionId, product: 'openai', occurredAt: row.occurredAt }, [specSignFromPrompt(row.text)]);
       await takeOverReply(tx, row.id, row.sessionId, row.occurredAt);
       lastSeen.set(userId, Math.max(lastSeen.get(userId) ?? 0, row.occurredAt));
 

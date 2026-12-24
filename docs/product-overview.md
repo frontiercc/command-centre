@@ -77,7 +77,7 @@ Two pages are for administrators and managers. **So What** compares the people w
 
 **Developer Pulse**
 
-Developer Pulse shows how Claude Code and Codex are changing engineering work. The Overview answers four questions for the last 30 days: what AI coding costs, whether developers are delegating, whether the work ships, and how much of the codebase it reaches. Engaged time, code output, pull requests and edit acceptance come from Claude Code's own telemetry; commits come from both tools and are checked against GitHub, which also shows the pull requests AI helped write, by team. Each person and each department has a page showing their coding work, their deepest session of the week and whether their work is getting deeper.
+Developer Pulse shows how Claude Code and Codex are changing engineering work. The Overview answers four questions for the last 30 days: what AI coding costs, whether developers are delegating, whether the work ships, and how much of the codebase it reaches. Engaged time, code output, pull requests and edit acceptance come from Claude Code's own telemetry; commits come from both tools and are checked against GitHub, which also shows the pull requests AI helped write, by team. Two panels show how the work is run: which subagents people use, and who starts with a written spec. Each person and each department has a page showing their coding work, their deepest session of the week and whether their work is getting deeper.
 
 **So What**, for administrators and managers, compares the people who hand whole pieces of work to AI with those who do not, prices the gap in commits, pull requests and accepted edits, and answers two questions a leader asks: should this team hire, and should we replace someone who left. It also finds choices on its own, and records what was decided so it can say 30 days later what happened since. **Team Coaching** gives a manager a plan for one team: where it is, what to work on, who to learn from, and actions to mark done, checked later against the organisation's own movement. **Value** sets an estimate of value, based on an industry benchmark, beside measured spend and the measured cost of each commit, pull request and session.
 
@@ -90,6 +90,8 @@ Tiers, kinds of work and the weekly summary are AI-judged; by-hand hours, the Va
 ![Developer Pulse Team Coaching for one team: where it is against the organisation, the kinds of work it spends sessions on, and the people to learn from](images/developer-team-coaching.png)
 
 ![Developer Pulse Overview: pull requests AI helped write, by team, beside the answers that worked first time](images/developer-pulse-pull-requests.png)
+
+![Developer Pulse Overview: which subagents people use and what they cost, beside who starts with a written spec and how far each feature got](images/developer-pulse-ways-of-working.png)
 
 ![Value: the industry benchmark estimate, time saved from pull requests and commits, the observed signal, and the measured figures behind them](images/developer-pulse-value.png)
 
@@ -620,12 +622,25 @@ Until Claude Code's metrics arrive, they read "Awaiting metrics", except Shippin
 
 **Model mix.** Which models carried the work, by share of input and output tokens, with turns and cache tokens beside each. Cache tokens are listed but not counted in the share. Models reached through a third-party provider are marked.
 
+**Which subagents are people using?** Measured, for Claude Code, over the last 30 days. How many people used a subagent, what subagents cost and their share of Claude Code spend, then each subagent with its people and spend, and whether it is built in, from a plugin or custom.
+
+**Who starts with a spec?** Measured, for Claude Code and Codex, over the last 30 days. In spec-driven development a developer writes down what to build, then a plan, then a task list, before the AI writes the code. The panel says how many people worked this way, on how many features, how many features got at least as far as each step, which approach they used, and each department's share. It recognises four approaches, from their commands and from the files they create:
+
+| Approach | Recognised from |
+|---|---|
+| GitHub Spec Kit | `/speckit-…` commands, and `spec.md`, `plan.md` and `tasks.md` in a folder under `specs/` |
+| OpenSpec | `/opsx:…` and `/openspec-…` commands, and files under `openspec/changes/` |
+| Kiro specs | `/kiro-…` commands, and files under `.kiro/specs/` |
+| BMAD Method | `/bmad-…` commands, and files under `_bmad-output/` |
+
+A feature counts once in a department, however many people and sessions work on it. Command Centre keeps the approach, the step and the feature's folder name, never what the files say.
+
 **Further down:**
 
 - Did the AI's answers work first time?, AI-judged, for Claude Code and Codex, following the switch: as on the Work Pulse Overview, from the reply openings that Claude Code's telemetry and the Compliance API syncs store. My Developer Pulse shows each developer's own figures and the answers that didn't work. Percentages show once 20 answers have been judged.
 - Repo coverage: active and quiet repositories. Where there is no repository data, Language mix shows edits by programming language instead.
 - Top skills in Code and Top connectors in Code.
-- Leverage: Claude Code spend and prompts by the skill or subagent active at the time.
+- Leverage: Claude Code spend and prompts by the skill active at the time.
 - Efficiency: lines per engaged hour and tokens per accepted edit, from Claude Code only. Cost per commit and per pull request are on Value.
 - Spend concentration: the share of spend held by the top 1, 5 and 10 spenders.
 
@@ -647,6 +662,7 @@ The panels, top to bottom:
 - **Work mix.** AI-judged. Sessions by kind of work over the last 30 days, and how many reached the top two tiers.
 - **By hand vs with Claude Code** (or Codex, or AI in the All view). AI estimate beside measured active time. Shown only to administrators, managers and the person themselves, and only when the estimate is switched on.
 - **Measured detail.** Spend over 30 days, automation (actions per instruction), repositories active in the last 30 days and cache efficiency. With GitHub connected, the repository count comes from GitHub commits matched to the person.
+- **Which subagents do you use?** and **Do you start with a spec?** Measured, over the last 30 days: the person's subagents with their sessions and spend, and the features they built from a spec, with how far each one got. Administrators, managers and the person see the features by name; anyone else sees the counts.
 - **Model mix** and the ten most recent **sessions**, each with its spend (or "not priced") and its source.
 
 My Developer Pulse also shows the productivity strip, 8-week trends for engaged time and code output, and whether the AI's answers worked first time. When FinOps is on, a link opens the person's Spend Review.
@@ -657,7 +673,7 @@ My Developer Pulse also shows the productivity strip, 8-week trends for engaged 
 
 ### Departments
 
-Departments shows the same panels for a whole department, chosen from a list that gives each department's head count: coding work for the period, "Is the work getting deeper?", Work mix, By hand vs with AI, and the measured detail. There is no Best work panel.
+Departments shows the same panels for a whole department, chosen from a list that gives each department's head count: coding work for the period, "Is the work getting deeper?", Work mix, By hand vs with AI, which subagents the department uses, whether it starts with a spec, and the measured detail. Features are listed by name for administrators and managers. There is no Best work panel.
 
 A Members table lists each person with their spend over 30 days, automation, sessions, commits, repositories, cache efficiency and tokens. It sorts by spend by default. Each person's spend is shown to administrators and managers, and to the person themself; anyone else sees "hidden" against a colleague. Pulse and Developer Pulse members see their own department only. For those who can open Users, a name opens that person.
 

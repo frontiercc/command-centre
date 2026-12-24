@@ -14,6 +14,7 @@ import { getAllConfig } from '@/lib/config';
 import { currentPeriod } from '@/lib/finance/period';
 import { buildDashboard } from '@/lib/dashboard/build';
 import { buildCodeOrgSummary } from '@/lib/pulse/code/org-summary';
+import { buildWays } from '@/lib/pulse/code/ways';
 import { buildOrgSummary, keepOrgSummary } from '@/lib/pulse/org-summary';
 import { buildStickinessView } from '@/lib/pulse/stickiness';
 import { buildUsersList } from '@/lib/pulse/users-list';
@@ -41,6 +42,7 @@ export async function warmViews(): Promise<WarmView[]> {
       { key: `stickiness:${vendor}`, build: () => buildStickinessView(vendor) },
       { key: `org-summary:${vendor}:30d`, build: () => buildOrgSummary(vendor, false), keep: v => keepOrgSummary(v as Awaited<ReturnType<typeof buildOrgSummary>>) },
       { key: `code-org-summary:${vendor}`, build: () => buildCodeOrgSummary(vendor) },
+      { key: `code-ways:${vendor}`, build: () => buildWays({ vendor }) },
       { key: `pulse-users::${vendor}`, build: () => buildUsersList(undefined, vendor) },
       { key: `code-users::${vendor}`, build: () => buildCodeUsersList(null, vendor) },
     );

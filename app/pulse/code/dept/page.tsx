@@ -7,6 +7,7 @@ import { Suspense, useEffect, useState, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
+import WaysPanels from '@/components/pulse/code/WaysPanels';
 import CodeStatStrip, { type CodeMetricsRow } from '@/components/pulse/code/CodeStatStrip';
 import CodeUserTable, { type CodeUserRow } from '@/components/pulse/code/CodeUserTable';
 import { DepthPanel, ByHandPanel, type ByHand, type Who } from '@/components/pulse/MyPulsePanels';
@@ -187,6 +188,8 @@ function DeptContent() {
               <CodeWorkMix rows={detail.workMix ?? []} who={who(detail.dept)} names={detail.tierNames ?? undefined} />
               <ByHandPanel h={detail.humanTime} who={who(detail.dept)} tool={openaiOnly || vendor === 'openai' ? 'Codex' : codexPresent && vendor === 'all' ? 'AI' : 'Claude Code'} />
             </div>
+
+            <WaysPanels subject={{ kind: 'dept', name: detail.dept }} vendor={codexView ? vendor : 'claude'} />
 
             <CodeStatStrip metrics={detail.metrics} githubRepos={detail.githubRepos} view={codexView ? vendor : 'claude'} split={detail.metricsSplit} />
 
