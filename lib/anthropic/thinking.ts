@@ -8,8 +8,9 @@
  * and cut replies off (measured on Sonnet 5, see skill-draft.ts). The model is
  * picked by an admin from the live model list, and the way to turn thinking
  * off differs by model:
- * - Opus 5.5 and the Fable/Mythos line: thinking is always on and
- *   `{type: 'disabled'}` is a 400, so leave `thinking` out and run at low effort.
+ * - Opus 5.5 and later, Sonnet 5.6 and later, and the Fable/Mythos line: thinking is
+ *   always on and `{type: 'disabled'}` is a 400, so leave `thinking` out and run at low
+ *   effort. Newer versions are treated the same: leaving the field out is never refused.
  * - Sonnet 5.5: `{type: 'disabled'}` is a 400; `{type: 'between_tools'}` is the
  *   thinking-off setting (no other thinking field, default effort).
  * - Every other model (Sonnet 5, Haiku 4.5 and 5.5, Opus 4.x and 5): `{type: 'disabled'}`.
@@ -24,7 +25,11 @@ export interface ThinkingOff {
 
 export function thinkingOff(model: string): ThinkingOff {
   const id = model.toLowerCase();
-  if (/opus-5-5|fable-5|mythos-5/.test(id)) return { effort: 'low' };
+  // 'claude-opus-5-6' is 5.6; in 'claude-sonnet-5-20260115' the last part is a date, so 5.0.
+  const m = /(opus|sonnet)-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?/.exec(id);
+  const version = m ? Number(m[2]) + Number(m[3] ?? 0) / 100 : 0;
+  const alwaysThinks = /fable|mythos/.test(id) || (m !== null && version >= (m[1] === 'opus' ? 5.05 : 5.06));
+  if (alwaysThinks) return { effort: 'low' };
   // The installed SDK types predate 'between_tools'.
   if (/sonnet-5-5/.test(id)) return { thinking: { type: 'between_tools' } as unknown as Anthropic.ThinkingConfigParam };
   return { thinking: { type: 'disabled' } };
