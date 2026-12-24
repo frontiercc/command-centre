@@ -4,7 +4,7 @@
 # date, sleep) is copied in. See deploy/otel-slot-launcher.sh.
 FROM busybox:1.38-musl AS shell
 
-FROM otel/opentelemetry-collector-contrib:0.157.0
+FROM otel/opentelemetry-collector-contrib:0.167.0
 COPY --from=shell /bin /bin
 COPY deploy/aws/otelcol-ecs-config.yaml /etc/otelcol-contrib/config.yaml
 COPY deploy/otel-slot-launcher.sh /otel-slot-launcher.sh

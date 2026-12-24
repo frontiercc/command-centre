@@ -50,7 +50,7 @@ docker compose --profile demo down -v --rmi local
 This stops Command Centre, deletes its data and removes the images it built. To also remove the images it downloaded:
 
 ```bash
-docker image rm postgres:16 node:22-alpine otel/opentelemetry-collector-contrib:0.157.0 busybox:1.38-musl
+docker image rm postgres:16 node:22-alpine otel/opentelemetry-collector-contrib:0.167.0 busybox:1.38-musl
 ```
 
 Then delete the `command-centre` folder, including `.env`.

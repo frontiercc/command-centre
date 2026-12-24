@@ -12,7 +12,7 @@
 #   HUB_HOST             — the Hub's own FQDN: internal Container Apps
 #                          ingress, not the public Application Gateway.
 #
-# Compared with otelcol-config.yaml, the Docker Compose collector (otelcol-contrib 0.157.0):
+# Compared with otelcol-config.yaml, the Docker Compose collector (otelcol-contrib 0.167.0):
 #   - Same exporter settings (compression: none, encoding: json), which the
 #     Hub's ingest endpoint expects.
 #   - Same pipelines: logs_endpoint AND metrics_endpoint both post to the

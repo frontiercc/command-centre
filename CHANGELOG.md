@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.12 (2026-12-24)
+
+- Newer collector (OpenTelemetry 0.167.0), with the latest security fixes.
+- Updating with Docker Compose now always fetches the latest Node.js too.
+- Activity waiting to be delivered is kept through the update.
+- No migrations.
+
 ## 1.8.11 (2026-12-24)
 
 - New sizing and architecture guide: example designs for small, medium and large organisations, with diagrams for AWS, Azure and a single server.
