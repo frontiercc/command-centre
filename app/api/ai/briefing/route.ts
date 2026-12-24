@@ -13,6 +13,7 @@ import { getCoreAiModel } from '@/lib/anthropic/model';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { getConfigValue, getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessCorePlatform } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { listUseCases } from '@/lib/usecases/queries';
 import { getTierNames } from '@/lib/pulse/tier-config';
 import { briefingCount, briefingUsd, largestTierLine, wholeShares } from '@/lib/pulse/briefings/format';
@@ -70,7 +71,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   // The org-wide briefing sits on the Dashboard — same roles as the Dashboard.
-  if (!canAccessCorePlatform(session.role)) {
+  if ((!grantPage(session, ['dashboard']) || !canAccessCorePlatform(session.role))) {
     await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'ai/briefing', action: 'READ', outcome: 'denied' });
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }

@@ -81,7 +81,7 @@ function Swatch({ colour, children }: { colour: string; children: string }) {
   );
 }
 
-export default function CodeClassifierHealthTab() {
+export default function CodeClassifierHealthTab({ readOnly = false }: { readOnly?: boolean }) {
   const [data, setData] = useState<ClassifierHealthData | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -206,7 +206,7 @@ export default function CodeClassifierHealthTab() {
       </Strip>
 
       {/* Actions */}
-      <Panel>
+      {!readOnly && <Panel>
         <div className="flex items-center gap-3 flex-wrap">
           <button
             type="button"
@@ -229,7 +229,7 @@ export default function CodeClassifierHealthTab() {
           {runMsg && <span className="text-[13px] text-[#666666]">{runMsg}</span>}
           {retryMsg && <span className="text-[13px] text-[#666666]">{retryMsg}</span>}
         </div>
-      </Panel>
+      </Panel>}
 
       {/* Per product, once Codex sessions exist */}
       {(data.byProduct?.length ?? 0) > 0 && (

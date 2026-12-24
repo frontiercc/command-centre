@@ -28,6 +28,7 @@ import {
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { requireAdmin, getAdminSession, canAccessCorePlatform } from '@/lib/auth/admin-auth';
+import { sessionCanAny } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { recordManualDepartment } from '@/lib/directory/department-sync';
 import { tidyDepartment } from '@/lib/directory/department-rules';
@@ -54,7 +55,8 @@ export async function GET(request: NextRequest) {
     }
     const includeAll = params.get('all') === 'true';
     const rows = await getUsers(includeAll);
-    if (canAccessCorePlatform(session.role)) {
+    // Pages that filter by person or name an owner, for a role given one of them.
+    if (canAccessCorePlatform(session.role) || sessionCanAny(session, ['audit', 'usecases.overview', 'reports'])) {
       return NextResponse.json(rows.map(u => ({
         id: u.id, display_name: u.display_name, email: u.email, department: u.department ?? null,
       })));

@@ -158,7 +158,7 @@ People appear in Command Centre automatically the first time their telemetry, Cl
 | Role | What it can see |
 |---|---|
 | Admin | Everything, including the Admin area and every person's prompts in the Audit Log |
-| Manager | Dashboard, Alerts, Reports, organisation overviews, FinOps, Spend Review, Use Cases, the Work Pulse admin page, the Board; the Audit Log, So What and Team Coaching for their own department |
+| Manager | Dashboard, Alerts, Reports, organisation overviews, FinOps, Spend Review, Use Cases, the Work Pulse and Developer Pulse admin pages, the Board; the Audit Log, So What and Team Coaching for their own department |
 | Viewer | Dashboard, Alerts, Reports, the Work Pulse and Developer Pulse overviews and department pages, Developer Pulse Value, Use Case Governance, the Board and their own Spend Review; never the Audit Log, FinOps, the Users pages, So What, Team Coaching or Ask the data |
 | Pulse (Work and Developer) | Their own and their department's Work Pulse and Developer Pulse pages, the Board and their own Spend Review |
 | Work Pulse | As above, Work Pulse only (Claude Chat, Claude Cowork, Claude in Office/Google and ChatGPT) |
@@ -171,6 +171,18 @@ People appear in Command Centre automatically the first time their telemetry, Cl
 If your Claude Code settings send a `department` attribute with telemetry, Command Centre uses it for a person it has not seen before; an existing department is never overwritten. With single sign-on through Microsoft Entra ID, [Department sync](#department-sync) can keep departments up to date from the directory instead. A department you set by hand stays as you set it.
 
 **Check:** the Users table on **Admin → Access & Keys** shows imported people with their departments.
+
+### Changing roles and adding your own
+
+In **Admin → Roles** you choose which pages each role can open, with a tick for each page and one for **See prompt text**. The table above is how the roles start.
+
+- **Change a role:** select **Edit**, tick or untick pages, then **Save**. Admin always has every page. Everyone with the role is affected within a minute.
+- **Add a role:** give it a name and choose the role it **Starts from**. It behaves like that role on the pages they share, with the same people's data and the same actions. A page you add beyond them works as it does for a Manager: whole-organisation figures and a Manager's actions on that page. My Pulse and My Developer Pulse only ever show the person their own work; seeing a colleague's needs **Users**. Pages a Manager sees for one department only stay limited to the person's own department.
+- **Hide what people typed:** untick **See prompt text**. The Audit Log still lists every row, but prompts, replies and commands are left out there, in Alerts and on every other page, and its search matches message IDs only. AI summaries, such as the one-sentence account of what someone worked on, still show.
+- **Give a department a role:** everyone who follows their department gets it. People Command Centre adds itself follow their department. Choosing a role for someone on **Admin → Access & Keys** replaces that, until you choose **Follow department** again. A department cannot be given Admin.
+- **Delete a role:** its people go back to the role it started from.
+
+Of the Admin pages, only **Work Pulse** and **Developer Pulse** can be given to another role. Both work as they do for a Manager, who sees the figures and can generate briefings. Their settings stay with administrators. The rest of the Admin area and Ask the data stay with administrators.
 
 ## Cost centres, licensed seats and seat price
 

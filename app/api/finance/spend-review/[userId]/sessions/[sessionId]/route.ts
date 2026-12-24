@@ -26,7 +26,7 @@ export async function GET(
   if ((await getAllConfig()).chargebackEnabled !== true) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
-  const gate = await gateContentRead(request, 'finance/spend-review/session');
+  const gate = await gateContentRead(request, 'finance/spend-review/session', { nav: ['finops.spendreview'] });
   if ('response' in gate) return gate.response;
   const p = await params;
   const userId = decodeURIComponent(p.userId);
@@ -51,9 +51,10 @@ export async function GET(
       prompts: visible.map(r => ({
         id: r.id,
         occurredAt: Number(r.occurred_at),
-        text: (r.text ?? r.preview ?? '').slice(0, MAX_PROMPT_CHARS),
+        text: gate.showText ? (r.text ?? r.preview ?? '').slice(0, MAX_PROMPT_CHARS) : '',
         flagged: Number(r.flagged) === 1,
       })),
+      ...(gate.showText ? {} : { textWithheld: true }),
     });
   } catch (err) {
     return errorResponse('api/finance/spend-review/session', err, { message: 'Could not load the session.' });

@@ -10,6 +10,7 @@ import { codeUsageIn, OPEN_END, readCodeUsage } from '@/lib/pulse/code/usage-dai
 import { NextRequest, NextResponse } from 'next/server';
 import { and, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { getAdminSession, canAccessOrgOverview } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getAllConfig, getConfigValue } from '@/lib/config';
@@ -27,7 +28,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!canAccessOrgOverview(session.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if ((!grantPage(session, ['code.value']) || !canAccessOrgOverview(session.role))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   const cfg = await getAllConfig();
   if (!cfg.codeValueEnabled) return NextResponse.json({ enabled: false }, { status: 200 });

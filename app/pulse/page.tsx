@@ -5,8 +5,8 @@
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { findValidSession } from '@/lib/db/admin-queries';
-import { SESSION_COOKIE_NAME, canAccessOrgOverview } from '@/lib/auth/admin-auth';
-import type { UserRole } from '@/lib/auth/admin-auth';
+import { SESSION_COOKIE_NAME } from '@/lib/auth/admin-auth';
+import { resolveAccess } from '@/lib/auth/roles';
 
 export default async function PulseIndexPage() {
   const cookieStore = await cookies();
@@ -14,11 +14,12 @@ export default async function PulseIndexPage() {
 
   if (sessionId) {
     const session = await findValidSession(sessionId);
-    if (canAccessOrgOverview(session?.user?.role as UserRole | undefined)) {
-      redirect('/pulse/cio');
+    if (session) {
+      // The first of these their role has (Admin → Roles).
+      const { pages = [] } = await resolveAccess(session.user);
+      const first = [['pulse.overview', '/pulse/cio'], ['pulse.me', '/pulse/me'], ['code.me', '/pulse/code/me']].find(([key]) => pages.includes(key));
+      if (first) redirect(first[1]);
     }
-    // The code role has Developer Pulse only, so its own page is there.
-    if (session?.user?.role === 'code') redirect('/pulse/code/me');
   }
 
   redirect('/pulse/me');

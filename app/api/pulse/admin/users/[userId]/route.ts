@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
 import { rawGet } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
@@ -22,7 +23,7 @@ export async function GET(
   { params }: { params: Promise<{ userId: string }> }
 ) {
   const session = await getAdminSession(request);
-  if (!session.authenticated || !canAccessPulseAdmin(session.role)) {
+  if (!session.authenticated || (!grantPage(session, ['admin.pulse']) || !canAccessPulseAdmin(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

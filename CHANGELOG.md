@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.0 (2026-12-24)
+
+- New Admin → Roles page: choose which pages each role can open, and whether it sees prompt text.
+- Add your own roles, and give a department a role.
+- Migration 0075.
+
 ## 1.8.14 (2026-12-24)
 
 - Prices for Claude Opus 5.6 and Sonnet 5.6.

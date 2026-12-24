@@ -179,7 +179,7 @@ Code works out every figure. Each number in an AI-written briefing must appear i
 
 **Admin**
 
-Admin holds Command Centre's settings: users and roles, integration keys, alert thresholds, intent categories, grading rubrics and models, cost centres, compliance declarations, retention and system health. The Claude Sub Agents page lists every subagent people ran in Claude Code and Claude Cowork in the last 30 days, built-in or custom, who runs it, the models it used and what it cost, with its share of Claude Code spend. The Ask the data page turns Ask the data on, sets its monthly spend cap and how long questions are kept, and lists the questions asked, never the answers. Command Centre's own AI features reach Claude with a Claude API key or through Amazon Bedrock in your own AWS account, chosen under **Admin → Access & Keys → AI features**. Anthropic's Compliance API integration, for Claude Chat and for Claude Cowork and Claude Code sessions, needs Claude for Enterprise, and OpenAI's for ChatGPT and Codex needs ChatGPT Enterprise or Edu. The Analytics API integration needs Claude for Enterprise, and the Admin API integration is on the roadmap. Measured data, AI judgements and estimates are identified separately, and unavailable measurements are not presented as zero.
+Admin holds Command Centre's settings: users, roles and what each role can open, integration keys, alert thresholds, intent categories, grading rubrics and models, cost centres, compliance declarations, retention and system health. The Claude Sub Agents page lists every subagent people ran in Claude Code and Claude Cowork in the last 30 days, built-in or custom, who runs it, the models it used and what it cost, with its share of Claude Code spend. The Ask the data page turns Ask the data on, sets its monthly spend cap and how long questions are kept, and lists the questions asked, never the answers. Command Centre's own AI features reach Claude with a Claude API key or through Amazon Bedrock in your own AWS account, chosen under **Admin → Access & Keys → AI features**. Anthropic's Compliance API integration, for Claude Chat and for Claude Cowork and Claude Code sessions, needs Claude for Enterprise, and OpenAI's for ChatGPT and Codex needs ChatGPT Enterprise or Edu. The Analytics API integration needs Claude for Enterprise, and the Admin API integration is on the roadmap. Measured data, AI judgements and estimates are identified separately, and unavailable measurements are not presented as zero.
 
 ![Admin: Claude Sub Agents, showing every subagent in use, who runs it, the models it used and what it costs](images/admin-claude-sub-agents.png)
 
@@ -563,6 +563,8 @@ A figure that is not measured reads "not measured", and a model with no price re
 
 ### Who sees which page
 
+This is how the roles start; an administrator can change it on **Admin → Roles**.
+
 | Page | Administrator | Manager | Viewer | Pulse and Developer Pulse roles |
 |---|---|---|---|---|
 | Overview | Yes | Yes | Yes | No |
@@ -838,7 +840,7 @@ Each entry's page shows its total uses, uses this week against last week, its pe
 
 ## FinOps
 
-FinOps is for administrators and managers. Any other role that opens it sees "FinOps is for admins and managers." and no figures; each person can still open their own Spend Review (see below). FinOps ships switched off, as does its Model Efficiency view; an administrator turns both on under **Admin → System**. FinOps attributes Claude Code, Claude Cowork, ChatGPT and Codex spend to people and rolls it up by cost centre for each calendar month. Claude in Office/Google spend is shown in its own section, app by app, as an estimate priced from the model rates, because Claude in Office/Google sends no cost; it is never part of the chargeback total, a closed month's snapshot or the CSV export. Developer Pulse carries its own Claude Code and Codex spend figures, and its department page lists each member's spend over 30 days to administrators and managers.
+FinOps is for administrators and managers, and any role given it on **Admin → Roles**. Someone whose role has had it switched off is told their role doesn't include the page. Any other role that opens it sees "FinOps is for admins and managers." and no figures; each person can still open their own Spend Review (see below). FinOps ships switched off, as does its Model Efficiency view; an administrator turns both on under **Admin → System**. FinOps attributes Claude Code, Claude Cowork, ChatGPT and Codex spend to people and rolls it up by cost centre for each calendar month. Claude in Office/Google spend is shown in its own section, app by app, as an estimate priced from the model rates, because Claude in Office/Google sends no cost; it is never part of the chargeback total, a closed month's snapshot or the CSV export. Developer Pulse carries its own Claude Code and Codex spend figures, and its department page lists each member's spend over 30 days to administrators and managers.
 
 ### The FinOps page
 
@@ -984,18 +986,22 @@ A report can cover one department, needs Claude to be connected, and can be prin
 
 ### Roles
 
-Command Centre has six roles, enforced on the server for every page and data request.
+Command Centre starts with six roles, enforced on the server for every page and data request. An administrator can change which pages each one opens, add roles, and give a department a role on **Admin → Roles** (see [Changing roles and adding your own](configure-command-centre.md#changing-roles-and-adding-your-own)). The table shows how they start.
 
 | Role | Intended for | Access |
 |---|---|---|
 | Administrator | The team running Command Centre | Everything, including all prompt text, configuration, users, alert resolution, cost centres, period close and, when it is turned on, Ask the data |
-| Manager | Department and functional leaders | Dashboard, Alerts (read), Reports, Audit Log for their department (none until a department is set), all Work Pulse and Developer Pulse views, So What and Team Coaching for their own department, FinOps and Spend Review, Use Cases (overview and governance), the Board, and the Work Pulse administration page; not Ask the data |
+| Manager | Department and functional leaders | Dashboard, Alerts (read), Reports, Audit Log for their department (none until a department is set), all Work Pulse and Developer Pulse views, So What and Team Coaching for their own department, FinOps and Spend Review, Use Cases (overview and governance), the Board, and the Work Pulse and Developer Pulse administration pages; not Ask the data |
 | Viewer | Executives and reviewers | Dashboard, Alerts (read), Reports, the Work Pulse and Developer Pulse overviews and department pages, Developer Pulse Value and Dev Framework Alignment, Use Case governance, the Board, their own Spend Review; not the Users pages, the Audit Log, FinOps, So What, Team Coaching or Ask the data |
 | Pulse (Work and Developer) | People whose work is observed | Their own and their department's Work Pulse and Developer Pulse views, the Board, their own Spend Review |
 | Work Pulse | As above, Work Pulse only (Claude Cowork, Claude Chat, Claude in Office/Google and ChatGPT) | Their own and their department's Work Pulse views, the Board, their own Spend Review |
 | Developer Pulse | As above, Developer Pulse only (Claude Code and Codex) | Their own and their department's Developer Pulse views, the Board, their own Spend Review |
 
 FinOps is for administrators and managers only. Anyone else who opens it is told so, and the page asks for no figures. A person who is not an administrator or manager reaches their own Spend Review from My Pulse or My Developer Pulse, when FinOps is switched on. A person's own spend, on Work Pulse and Developer Pulse alike, is shown to them, administrators and managers, never to a colleague or a viewer.
+
+![Admin → Roles: a role being edited, with a tick for each page and one for prompt text](images/admin-roles.png)
+
+*Sample data from Acme Corp, a fictional company.*
 
 When telemetry, Anthropic's Compliance API or OpenAI's Compliance API first shows a new person, Command Centre creates a record with the Pulse (Work and Developer) role so their work can be attributed. That record has no password and cannot be used to sign in until the account is activated.
 
@@ -1017,6 +1023,7 @@ Administrators reach these from **Admin** in the sidebar, listed here in the men
 | **User Insights** | Lists everyone whose Claude, ChatGPT or Codex activity has been seen, a page at a time, with a search by name or email. It shows each person's main product and how active they are, and lets administrators deactivate people who should no longer be monitored, reactivate them, or delete a person's records. | [How accounts come to exist](security-and-data-protection.md#how-accounts-come-to-exist) |
 | **Ingestion** | Connects each product and confirms its activity is arriving: the Claude collector's address, bearer token and settings to copy for Claude Code, Claude Cowork and Claude in Office/Google, and the sync status for ChatGPT and Codex. Recent users shows the product each person was first seen in, identity conflicts catch one Claude installation or one OpenAI account arriving under two emails, and people can be excluded from monitoring here, in every product. **Record what AI agents do** turns on the Audit Log's Agent actions tab. | [Connect Claude](connect-claude.md) · [Troubleshooting](troubleshooting.md#connecting-claude) |
 | **Access & Keys** | Sets how Command Centre's own AI features reach Claude: with a Claude API key, or through Amazon Bedrock in your own AWS account with a region and a Bedrock API key. It also holds the keys that connect Claude Chat, Claude Cowork and Claude Code sessions, Anthropic's cost figures, ChatGPT and Codex, with a switch to show or hide ChatGPT and Codex on the pages while collection carries on. It controls who can sign in: accounts, roles, departments, single sign-on, two-factor authentication and active sessions, so each person sees only what their role allows. With single sign-on through Microsoft Entra ID, department sync keeps everyone's department in step with the directory, at sign-in and in a daily lookup, after an administrator has previewed and applied it. It also holds the email (SMTP) settings that password resets and the Weekly Digest use. | [Roles](security-and-data-protection.md#roles) · [Sign-in methods](security-and-data-protection.md#sign-in-methods) |
+| **Roles** | Sets which pages each role can open and whether it sees prompt text, adds roles of your own, and gives departments a role. | |
 | **Risk Scoring** | Tunes how alerts are raised: anomaly detection sensitivity and thresholds, which alert types are on, daily spend limits for Claude Code and for Codex, alerts for unapproved models and sensitive repositories, file-name patterns for files uploaded to Claude Cowork or attached in ChatGPT, and the Slack and Teams channels that receive high-priority alerts. | [Alerts](#alerts) |
 | **Claude Sub Agents** | Shows every subagent people ran in Claude Code and Claude Cowork in the last 30 days, built-in or custom, who ran each one and what it cost, with new custom subagents marked. Hidden when only ChatGPT and Codex are connected. | |
 | **Intent Detection** | Controls which kinds of risky intent are flagged in prompts: twelve built-in categories that can be switched on or off, and your own categories written as plain phrases. | [Personal data, secrets and intent](#personal-data-secrets-and-intent) |

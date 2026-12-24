@@ -9,6 +9,7 @@
 // Developer Pulse's, with DECISION_PREFIX in front of the card id.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { errorResponse } from '@/lib/api/errors';
 import { OPEN_ROUTE_BODY_LIMIT, readJsonLimited } from '@/lib/api/body';
@@ -126,7 +127,7 @@ async function handle(request: NextRequest, session: Session, mode: 'decide' | '
 export async function POST(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!canAccessPulseAdmin(session.role)) {
+  if (!grantPage(session, ['pulse.sowhat']) || !canAccessPulseAdmin(session.role)) {
     await logger(request, session)('denied');
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
@@ -136,7 +137,7 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!canAccessPulseAdmin(session.role)) {
+  if (!grantPage(session, ['pulse.sowhat']) || !canAccessPulseAdmin(session.role)) {
     await logger(request, session)('denied');
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }

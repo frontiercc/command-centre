@@ -3,6 +3,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminSession, canAccessCorePlatform, isDeptScoped } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getOpenAlertCount } from '@/lib/db/queries';
 import { countAlertsByStatusAndType } from '../alert-counts';
 
@@ -19,7 +20,7 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCorePlatform(session.role)) {
+  if (!grantPage(session, ['alerts']) || !canAccessCorePlatform(session.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

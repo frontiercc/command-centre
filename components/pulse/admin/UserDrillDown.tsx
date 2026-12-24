@@ -54,6 +54,8 @@ const PAGE_SIZE = 20;
 
 export default function UserDrillDown({ userId }: { userId: string }) {
   const [meData, setMeData] = useState<MeData | null>(null);
+  /** The person's figures belong to Users, which this viewer's role may not have (Admin → Roles). */
+  const [figuresRefused, setFiguresRefused] = useState(false);
   const [detail, setDetail] = useState<AdminDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
@@ -64,7 +66,7 @@ export default function UserDrillDown({ userId }: { userId: string }) {
 
   useEffect(() => {
     Promise.all([
-      fetch(`/api/pulse/me?userId=${encodeURIComponent(userId)}`).then(r => r.json()),
+      fetch(`/api/pulse/me?userId=${encodeURIComponent(userId)}`).then(r => { setFiguresRefused(r.status === 403); return r.ok ? r.json() : null; }),
       fetch(`/api/pulse/admin/users/${encodeURIComponent(userId)}`).then(r => r.json()),
     ]).then(([me, adm]) => {
       setMeData(me);
@@ -168,7 +170,7 @@ export default function UserDrillDown({ userId }: { userId: string }) {
             </p>
           </Panel>
         );
-      })() : <Panel title="Their work"><Muted>No activity recorded for this person yet.</Muted></Panel>}
+      })() : <Panel title="Their work"><Muted>{figuresRefused ? 'Their figures are on Work Pulse → Users, which your role does not include.' : 'No activity recorded for this person yet.'}</Muted></Panel>}
 
       {/* Classification history */}
       <Panel

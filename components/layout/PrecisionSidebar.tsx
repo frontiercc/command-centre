@@ -36,11 +36,19 @@ export interface NavVisibility {
   ask: boolean;           // Ask the data: admins, when it is turned on
   admin: boolean;
   adminHref: string;
+  /** Features switched on for the hub (a page shows only when its feature is on). */
+  flags?: { useCases: boolean; chargeback: boolean; openaiOnly: boolean };
 }
 
 export interface PrecisionSidebarProps {
   pathname: string;
   userRole: string;
+  /** The role's name, shown under the person's name (Admin → Roles). */
+  roleName?: string | null;
+  /** Pages switched off for this person's role (lib/auth/nav-catalogue.ts). */
+  navOff?: string[];
+  /** Every page this person's role can open, when the hub sends it. */
+  navPages?: string[] | null;
   vis: NavVisibility;
   openAlerts: number;
   pulsePending: number;
@@ -90,62 +98,69 @@ const ROLE_LABEL: Record<string, string> = {
 
 export default function PrecisionSidebar(p: PrecisionSidebarProps) {
   const { pathname, userRole: role, vis } = p;
+  const flags = vis.flags ?? { useCases: true, chargeback: true, openaiOnly: false };
+  // With the role's page list (Admin → Roles) an item shows when the role has
+  // it and its feature is on. Without one (an older session), the starting
+  // role's rule applies, minus pages switched off.
+  const pages = role === 'admin' ? null : p.navPages ?? null;
+  const off = new Set(role === 'admin' ? [] : p.navOff ?? []);
+  const has = (key: string, starting: boolean, feature = true) =>
+    feature && (role === 'admin' ? starting : pages ? pages.includes(key) : starting && !off.has(key));
 
   const top: Group[] = [];
-  if (vis.core) top.push({ key: 'dash', label: 'Dashboard', icon: 'grid', href: '/', activeWhen: x => x === '/' });
-  if (vis.core) top.push({ key: 'alerts', label: 'Alerts', icon: 'bell', href: '/alerts', badge: p.openAlerts, activeWhen: x => x.startsWith('/alerts') });
+  if (has('dashboard', vis.core)) top.push({ key: 'dash', label: 'Dashboard', icon: 'grid', href: '/', activeWhen: x => x === '/' });
+  if (has('alerts', vis.core)) top.push({ key: 'alerts', label: 'Alerts', icon: 'bell', href: '/alerts', badge: p.openAlerts, activeWhen: x => x.startsWith('/alerts') });
   if (vis.ask) top.push({ key: 'ask', label: 'Ask the data', icon: 'chat', href: '/ask', tag: 'Preview', activeWhen: x => x === '/ask' });
 
   const productivity: Group[] = [];
-  if (vis.cowork) {
+  {
     const items: Item[] = [];
-    if (vis.coworkOverview) items.push({ href: '/pulse/cio', label: 'Overview' });
-    items.push({ href: '/pulse/me', label: 'My Pulse' });
-    if (vis.coworkUsers) items.push({ href: '/pulse/users', label: 'Users' });
-    items.push({ href: '/pulse/dept', label: 'Departments' });
-    if (vis.coworkCoaching) {
-      items.push({ href: '/pulse/so-what', label: 'So What' });
-      items.push({ href: '/pulse/coaching', label: 'Team Coaching' });
-    }
-    productivity.push({ key: 'cowork', label: 'Work Pulse', icon: 'pulse', items, badge: p.pulsePending,
+    if (has('pulse.overview', vis.cowork && vis.coworkOverview)) items.push({ href: '/pulse/cio', label: 'Overview' });
+    if (has('pulse.me', vis.cowork)) items.push({ href: '/pulse/me', label: 'My Pulse' });
+    if (has('pulse.users', vis.cowork && vis.coworkUsers)) items.push({ href: '/pulse/users', label: 'Users' });
+    if (has('pulse.dept', vis.cowork)) items.push({ href: '/pulse/dept', label: 'Departments' });
+    if (has('pulse.sowhat', vis.cowork && vis.coworkCoaching)) items.push({ href: '/pulse/so-what', label: 'So What' });
+    if (has('pulse.coaching', vis.cowork && vis.coworkCoaching)) items.push({ href: '/pulse/coaching', label: 'Team Coaching' });
+    if (items.length > 0) productivity.push({ key: 'cowork', label: 'Work Pulse', icon: 'pulse', items, badge: p.pulsePending,
       activeWhen: x => x.startsWith('/pulse') && !x.startsWith('/pulse/code') && !x.startsWith('/pulse/use-cases') });
   }
-  if (vis.code) {
+  {
     const items: Item[] = [];
-    if (vis.codeOverview) items.push({ href: '/pulse/code', label: 'Overview', exact: true });
-    items.push({ href: '/pulse/code/me', label: 'My Developer Pulse' });
-    if (vis.codeTeam) {
-      if (vis.codeUsers) items.push({ href: '/pulse/code/users', label: 'Users' });
-      items.push({ href: '/pulse/code/dept', label: 'Departments' });
-    }
-    if (vis.codeCoaching) {
-      items.push({ href: '/pulse/code/so-what', label: 'So What' });
-      items.push({ href: '/pulse/code/coaching', label: 'Team Coaching' });
-    }
-    if (vis.codeOrg) {
-      items.push({ href: '/pulse/code/framework', label: 'Dev Framework Alignment' });
-      items.push({ href: '/pulse/code/value', label: 'Value' });
-    }
-    productivity.push({ key: 'code', label: 'Developer Pulse', icon: 'code', items, activeWhen: x => x.startsWith('/pulse/code') });
+    if (has('code.overview', vis.code && vis.codeOverview)) items.push({ href: '/pulse/code', label: 'Overview', exact: true });
+    if (has('code.me', vis.code)) items.push({ href: '/pulse/code/me', label: 'My Developer Pulse' });
+    if (has('code.users', vis.code && vis.codeTeam && vis.codeUsers)) items.push({ href: '/pulse/code/users', label: 'Users' });
+    if (has('code.dept', vis.code && vis.codeTeam)) items.push({ href: '/pulse/code/dept', label: 'Departments' });
+    if (has('code.sowhat', vis.code && vis.codeCoaching)) items.push({ href: '/pulse/code/so-what', label: 'So What' });
+    if (has('code.coaching', vis.code && vis.codeCoaching)) items.push({ href: '/pulse/code/coaching', label: 'Team Coaching' });
+    if (has('code.framework', vis.code && vis.codeOrg, !flags.openaiOnly)) items.push({ href: '/pulse/code/framework', label: 'Dev Framework Alignment' });
+    if (has('code.value', vis.code && vis.codeOrg, !flags.openaiOnly)) items.push({ href: '/pulse/code/value', label: 'Value' });
+    if (items.length > 0) productivity.push({ key: 'code', label: 'Developer Pulse', icon: 'code', items, activeWhen: x => x.startsWith('/pulse/code') });
   }
-  if (vis.useCases) {
+  {
     const items: Item[] = [];
-    if (vis.useCasesOverview) items.push({ href: '/use-cases', label: 'Overview' });
-    items.push({ href: '/pulse/use-cases', label: 'Governance' });
-    productivity.push({ key: 'usecases', label: 'Use Cases', icon: 'target', items,
+    if (has('usecases.overview', vis.useCases && vis.useCasesOverview, flags.useCases)) items.push({ href: '/use-cases', label: 'Overview' });
+    if (has('usecases.governance', vis.useCases, flags.useCases)) items.push({ href: '/pulse/use-cases', label: 'Governance' });
+    if (items.length > 0) productivity.push({ key: 'usecases', label: 'Use Cases', icon: 'target', items,
       activeWhen: x => x.startsWith('/use-cases') || x.startsWith('/pulse/use-cases') });
   }
-  if (vis.library) productivity.push({ key: 'library', label: 'S&C Board', icon: 'layers', href: '/library', activeWhen: x => x.startsWith('/library') });
+  if (has('library', vis.library)) productivity.push({ key: 'library', label: 'S&C Board', icon: 'layers', href: '/library', activeWhen: x => x.startsWith('/library') });
 
   const spend: Group[] = [];
-  if (vis.finops) {
-    spend.push({ key: 'finops', label: 'FinOps', icon: 'currency', activeWhen: x => x.startsWith('/finops'),
-      items: [{ href: '/finops', label: 'Overview', exact: true }, { href: '/finops/spend-review', label: 'Spend Review' }] });
+  {
+    const items: Item[] = [];
+    if (has('finops.overview', vis.finops, flags.chargeback)) items.push({ href: '/finops', label: 'Overview', exact: true });
+    if (has('finops.spendreview', vis.finops, flags.chargeback)) items.push({ href: '/finops/spend-review', label: 'Spend Review' });
+    if (items.length > 0) spend.push({ key: 'finops', label: 'FinOps', icon: 'currency', activeWhen: x => x.startsWith('/finops'), items });
   }
 
   const governance: Group[] = [];
-  if (vis.audit) governance.push({ key: 'audit', label: 'Audit Log', icon: 'shield', href: '/audit', activeWhen: x => x.startsWith('/audit') });
-  if (vis.core) governance.push({ key: 'reports', label: 'Reports', icon: 'file', href: '/reports', activeWhen: x => x.startsWith('/reports') });
+  if (has('audit', vis.audit)) governance.push({ key: 'audit', label: 'Audit Log', icon: 'shield', href: '/audit', activeWhen: x => x.startsWith('/audit') });
+  if (has('reports', vis.core)) governance.push({ key: 'reports', label: 'Reports', icon: 'file', href: '/reports', activeWhen: x => x.startsWith('/reports') });
+
+  // Admin is everything for an admin; for anyone else, Admin → Work Pulse or Developer Pulse.
+  const adminPulse = has('admin.pulse', vis.admin);
+  const showAdmin = role === 'admin' ? vis.admin : adminPulse || has('admin.code', vis.admin);
+  const adminHref = role === 'admin' ? vis.adminHref : adminPulse ? '/admin/pulse' : '/admin/code-pulse';
 
   const sections: { label: string | null; groups: Group[] }[] = [
     { label: null, groups: top },
@@ -166,7 +181,7 @@ export default function PrecisionSidebar(p: PrecisionSidebarProps) {
       if (g.href) out.push({ href: g.href, label: g.label });
       for (const it of g.items ?? []) out.push({ href: it.href, label: `${g.label} · ${it.label}` });
     }
-    if (vis.admin) out.push({ href: vis.adminHref, label: 'Admin' });
+    if (showAdmin) out.push({ href: adminHref, label: 'Admin' });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vis]);
@@ -234,8 +249,8 @@ export default function PrecisionSidebar(p: PrecisionSidebarProps) {
       </nav>
 
       <div className="ccc-psb-foot">
-        {vis.admin && (
-          <Link href={vis.adminHref} className={`ccc-psb-link${pathname.startsWith('/admin') ? ' is-active' : ''}`}>
+        {showAdmin && (
+          <Link href={adminHref} className={`ccc-psb-link${pathname.startsWith('/admin') ? ' is-active' : ''}`}>
             <Icon name="settings" /><span>Admin</span>
           </Link>
         )}
@@ -243,7 +258,7 @@ export default function PrecisionSidebar(p: PrecisionSidebarProps) {
           <span className="ccc-psb-avatar">{initialsOf(p.displayName, p.email)}</span>
           <span className="ccc-psb-who">
             <span className="ccc-psb-name">{p.displayName || p.email}</span>
-            <span className="ccc-psb-role">{ROLE_LABEL[role] ?? role}</span>
+            <span className="ccc-psb-role">{p.roleName || ROLE_LABEL[role] || role}</span>
           </span>
           <button type="button" className="ccc-psb-logout" aria-label="Log out" onClick={p.onLogout}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5" /><path d="M21 12H9" /></svg>

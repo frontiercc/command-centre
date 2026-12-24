@@ -103,7 +103,8 @@ export function groupActions(rows: ActionRow[]): ActionSession[] {
   return [...by.values()].sort((a, b) => b.lastAt - a.lastAt);
 }
 
-export async function searchAgentActions(f: ActionFilters): Promise<{ sessions: ActionSession[]; truncated: boolean }> {
+/** `hideText`: prompt text is switched off for the caller's role, so commands, reasons and prompts are left out and never searched. */
+export async function searchAgentActions(f: ActionFilters & { hideText?: boolean }): Promise<{ sessions: ActionSession[]; truncated: boolean }> {
   const db = await getTypedClient();
   const text = (v: string | null | undefined) => v?.trim() || null;
   const person = text(f.person), machine = text(f.machine), command = text(f.command);
@@ -116,8 +117,8 @@ export async function searchAgentActions(f: ActionFilters): Promise<{ sessions: 
         LEFT JOIN LATERAL (SELECT display_name, department FROM admin_users WHERE linked_cowork_user_id = a.user_id LIMIT 1) au ON true
        WHERE a.occurred_at >= ${f.fromS} AND a.occurred_at < ${f.toS}
          ${person ? sql`AND (u.email ILIKE ${like(person)} OR u.display_name ILIKE ${like(person)} OR au.display_name ILIKE ${like(person)})` : sql``}
-         ${machine ? sql`AND (a.machine_name ILIKE ${like(machine)} OR a.machine_id ILIKE ${like(machine)} OR a.command ILIKE ${like(machine)})` : sql``}
-         ${command ? sql`AND (a.command ILIKE ${like(command)} OR a.connector ILIKE ${like(command)} OR a.tool_name ILIKE ${like(command)})` : sql``}
+         ${machine ? sql`AND (a.machine_name ILIKE ${like(machine)} OR a.machine_id ILIKE ${like(machine)} ${f.hideText ? sql`` : sql`OR a.command ILIKE ${like(machine)}`})` : sql``}
+         ${command ? sql`AND (${f.hideText ? sql`` : sql`a.command ILIKE ${like(command)} OR`} a.connector ILIKE ${like(command)} OR a.tool_name ILIKE ${like(command)})` : sql``}
          ${f.problemsOnly ? sql`AND a.outcome IN ('failed', 'refused')` : sql``}
          ${f.tool === 'codex' ? sql`AND a.source = 'codex'` : f.tool === 'claude_code' ? sql`AND a.source = 'otel' AND a.surface = 'code'` : f.tool === 'claude_cowork' ? sql`AND a.surface = 'cowork'` : sql``}
          ${f.department ? sql`AND COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) = ${f.department}` : sql``}
@@ -138,5 +139,6 @@ export async function searchAgentActions(f: ActionFilters): Promise<{ sessions: 
       ) p ON true
      ORDER BY a.occurred_at DESC, a.id
   `);
-  return { sessions: groupActions(rows.slice(0, MAX_STEPS)), truncated: rows.length > MAX_STEPS };
+  const shown = f.hideText ? rows.map(r => ({ ...r, command: null, reason: null, prompt: null })) : rows;
+  return { sessions: groupActions(shown.slice(0, MAX_STEPS)), truncated: rows.length > MAX_STEPS };
 }

@@ -19,6 +19,10 @@ export interface AdminUser {
   email: string;
   displayName: string | null;
   role: 'admin' | 'viewer' | 'manager' | 'cowork' | 'code' | 'pulse';
+  /** What the role picker shows: a role key, or 'department'. */
+  roleChoice?: string;
+  /** The role the account has right now, its department's included. */
+  roleName?: string;
   department: string | null;
   linkedCoworkUserId: string | null;
   createdAt: string;
@@ -89,8 +93,32 @@ const ROLE_LABEL: Record<AdminUser['role'], string> = {
   pulse: 'Pulse',
 };
 
-export function RolePill({ role }: { role: AdminUser['role'] }) {
-  return <Pill tone={role === 'admin' ? 'info' : 'neutral'}>{ROLE_LABEL[role] ?? 'Viewer'}</Pill>;
+export function RolePill({ role, label }: { role: AdminUser['role']; label?: string }) {
+  return <Pill tone={role === 'admin' ? 'info' : 'neutral'}>{label ?? ROLE_LABEL[role] ?? 'Viewer'}</Pill>;
+}
+
+/** A role an admin added on Admin → Roles. */
+export interface CustomRole { key: string; name: string }
+
+/** The role picker's choices: the built-in roles, added roles (Admin → Roles), and following the department. */
+export function RoleOptions({ customRoles }: { customRoles: CustomRole[] }) {
+  return (
+    <>
+      <option value="admin">Admin</option>
+      <option value="manager">Manager</option>
+      <option value="viewer">Viewer</option>
+      <option value="cowork">Work Pulse</option>
+      <option value="code">Developer Pulse</option>
+      <option value="pulse">Pulse (Work and Developer)</option>
+      {customRoles.map(r => <option key={r.key} value={r.key}>{r.name}</option>)}
+      <option value="department">Follow department</option>
+    </>
+  );
+}
+
+export function roleChoiceLabel(choice: string, customRoles: CustomRole[]): string {
+  if (choice === 'department') return 'Follows department';
+  return customRoles.find(r => r.key === choice)?.name ?? ROLE_LABEL[choice as AdminUser['role']] ?? choice;
 }
 
 /** Form field: label above the control, optional 12px grey hint below. */

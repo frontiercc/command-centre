@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAlerts, getAlertById, updateAlertStatus, bulkUpdateAlertStatus, deleteClosedAlerts } from '@/lib/db/queries';
 import { requireAdmin, getAdminSession, canAccessCorePlatform, isDeptScoped } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { typesForCategoryParam } from './alert-counts';
 import { applyAlertEvidenceRule } from '@/lib/alerts/evidence-visibility';
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCorePlatform(session.role)) {
+  if ((!grantPage(session, ['alerts']) || !canAccessCorePlatform(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   const params = request.nextUrl.searchParams;

@@ -10,6 +10,7 @@
 // left out; only the figure it aimed at is shown. Admin and manager, scoped as Team coaching is.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { errorResponse } from '@/lib/api/errors';
 import { keptFigures } from '@/lib/kept-figures';
@@ -48,7 +49,7 @@ export async function GET(request: NextRequest) {
     actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined,
     resource: 'pulse/board-pack', action: 'READ', outcome, detail,
   });
-  if (!canAccessPulseAdmin(session.role)) {
+  if (!grantPage(session, ['boardpack']) || !canAccessPulseAdmin(session.role)) {
     await log('denied');
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }

@@ -10,7 +10,8 @@
 // the Audit Log (promptTextVisibleFor), and those reads are access-logged.
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
-import { getAdminSession, canAccessCodePulse, canAccessCoworkPulse, canAccessOrgOverview, isDeptScoped } from '@/lib/auth/admin-auth';
+import { getAdminSession, canAccessOrgOverview, isDeptScoped } from '@/lib/auth/admin-auth';
+import { grantPage, personPage } from '@/lib/auth/nav-access';
 import { logPromptRead, promptTextVisibleFor } from '@/lib/auth/content-access';
 import { ownUserId } from '@/lib/auth/own-user';
 import { getConfigValue } from '@/lib/config';
@@ -33,8 +34,15 @@ export async function GET(request: NextRequest) {
   if ((surface !== 'code' && surface !== 'cowork') || (scope !== 'org' && scope !== 'me')) {
     return NextResponse.json({ error: 'surface must be code or cowork, scope org or me' }, { status: 400 });
   }
-  const pageAllowed = surface === 'code' ? canAccessCodePulse(session.role) : canAccessCoworkPulse(session.role);
-  if (!pageAllowed || (scope === 'org' && !canAccessOrgOverview(session.role))) {
+  const asked = params.get('userId');
+  const mine = await ownUserId(session);
+  const own = !asked || asked === mine;
+  // The organisation's panel is on the Overview, a person's on their own page and Users.
+  const hasPage = scope === 'org'
+    ? (surface === 'code' ? grantPage(session, ['code.overview']) : grantPage(session, ['pulse.overview']))
+    : (surface === 'code' ? personPage(session, own, 'code.me', 'code.users') : personPage(session, own, 'pulse.me', 'pulse.users'));
+  if (!hasPage) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (scope === 'org' && !canAccessOrgOverview(session.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   try {
@@ -53,9 +61,7 @@ export async function GET(request: NextRequest) {
     const client = await getTypedClient();
     const au = schema.adminUsers;
     const u = schema.users;
-    const mine = await ownUserId(session);
     let userId = mine;
-    const asked = params.get('userId');
     if (asked && asked !== mine) {
       if (session.role === 'admin' || session.role === 'manager') {
         userId = asked;
@@ -75,7 +81,6 @@ export async function GET(request: NextRequest) {
 
     const outcomes = await getReplyOutcomes({ surface, sinceS, userIds: [userId], vendor });
     const misses = await getPersonMisses({ surface, sinceS, userIds: [userId], vendor });
-    const own = userId === mine;
     const visible = own ? new Set([userId]) : await promptTextVisibleFor(session, [userId]);
     // The note is drawn from the prompt, so it follows the prompt.
     const shown = misses.map(m => (visible.has(m.userId) ? m : { ...m, prompt: null, note: null }));

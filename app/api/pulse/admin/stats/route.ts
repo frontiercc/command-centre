@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, gte, ne, sql } from 'drizzle-orm';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 
@@ -15,7 +16,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
-  if (!session.authenticated || !canAccessPulseAdmin(session.role)) {
+  if (!session.authenticated || (!grantPage(session, ['admin.pulse']) || !canAccessPulseAdmin(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

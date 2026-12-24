@@ -18,6 +18,7 @@ import { useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { labelForUseCaseSurface } from '@/lib/usecases/dept-boxes';
 import { sharedGet } from '@/components/shared/shared-get';
 import { sortByLabel } from '@/lib/ui/alphabetical';
+import { pageRole } from '@/lib/auth/nav-catalogue';
 
 interface WeekActivity {
   weekStart: number;
@@ -148,7 +149,7 @@ export default function UseCaseDetailPage() {
       .then(r => r.json())
       .then(data => {
         if (!data.authenticated) { router.replace('/'); return; }
-        const role = data.user?.role ?? '';
+        const role = pageRole(data.user, 'usecases.overview');
         if (role !== 'admin' && role !== 'manager') { router.replace('/'); return; }
         setChecked(true);
       })

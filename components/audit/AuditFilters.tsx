@@ -9,10 +9,12 @@ import { B } from '@/components/precision/ui';
 import { FAMILY_LABEL, FAMILY_ORDER, productFullName, productsIn } from '@/lib/pulse/cowork/products';
 
 export default function AuditFilters({
-  searchQuery, setSearchQuery, product, setProduct, sourceFilter, setSourceFilter, userFilter, setUserFilter,
+  searchQuery, setSearchQuery, promptsHidden, product, setProduct, sourceFilter, setSourceFilter, userFilter, setUserFilter,
   departmentFilter, setDepartmentFilter, flaggedOnly, setFlaggedOnly, dateFrom, setDateFrom, dateTo, setDateTo,
   openaiOnly, openaiConnected, sortedUsers, departments, fetchEvents,
 }: {
+  /** Prompt text is switched off for the viewer's role: the search matches message IDs only. */
+  promptsHidden: boolean;
   searchQuery: string;
   setSearchQuery: (v: string) => void;
   product: string;
@@ -43,7 +45,7 @@ export default function AuditFilters({
           type="text"
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
-          placeholder="Search by message ID, user or content"
+          placeholder={promptsHidden ? 'Search by message ID' : 'Search by message ID, user or content'}
           aria-label="Search events"
           className="flex-grow min-w-0 bg-transparent border-0 outline-none text-[14px] text-[#0A0A0A] placeholder:text-[#8F8F8F]"
         />

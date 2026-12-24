@@ -14,6 +14,7 @@ import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { and, desc, eq, gte, isNotNull, lt, sql } from 'drizzle-orm';
 import { getAdminSession, canAccessOrgOverview } from '@/lib/auth/admin-auth';
 import { getConfigValue } from '@/lib/config';
+import { grantPage, roleCacheKey, sessionCan } from '@/lib/auth/nav-access';
 import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
@@ -36,7 +37,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
-  if (!session.authenticated || !canAccessOrgOverview(session.role)) {
+  if (!session.authenticated || (!grantPage(session, ['pulse.overview']) || !canAccessOrgOverview(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   try {
@@ -45,7 +46,7 @@ export async function GET(request: NextRequest) {
     // act-next list follows the role, and the capability log's prompt text follows the viewer's
     // role and department (gateContentRead). ?fresh=1 after an action on the page. A result with
     // a part that failed is not kept.
-    const key = ['cio', sp.get('vendor') ?? '', sp.get('weeks') ?? '', session.role ?? '', session.department ?? '', session.email ?? ''].join('\u0000');
+    const key = ['cio', sp.get('vendor') ?? '', sp.get('weeks') ?? '', roleCacheKey(session), session.department ?? '', session.email ?? ''].join('\u0000');
     const { promptRead, ...body } = await keptFigures(key, () => buildCio(session, sp), { keep: b => b.failed.length === 0, force: sp.get('fresh') === '1' });
     // Every visit that shows prompt text is recorded, whether the figures were kept or built.
     if (promptRead) await logPromptRead(request, session, 'pulse/cio/capability-log');
@@ -352,7 +353,7 @@ async function buildCio(session: Awaited<ReturnType<typeof getAdminSession>>, se
   const failed: string[] = [];
   let actNext: ActNextRow[] = [];
   try {
-    actNext = await buildActNext(session.role ?? 'viewer', now);
+    actNext = await buildActNext(session.role ?? 'viewer', now, { modelReview: sessionCan(session, 'finops.overview') });
   } catch (e) {
     console.error('[pulse/cio] act-next failed', e);
     actNext = [];

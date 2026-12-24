@@ -4,13 +4,13 @@
 'use client';
 
 // Sign-in accounts: add, role, department, linked person, single sign-on, password, MFA reset and delete.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useToast } from '@/components/shared/ToastProvider';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
 import { Panel, Tag, Muted, T, B, cx } from '@/components/precision/ui';
 import { sortByLabel, sortLabels } from '@/lib/ui/alphabetical';
 import PersonSelect from '@/components/shared/PersonSelect';
-import { CHECKBOX, ROW_LINK, FormField, Modal, RolePill, Switch, relativeTime, type AdminUser, type AgentRow } from './parts';
+import { CHECKBOX, ROW_LINK, FormField, Modal, RoleOptions, RolePill, Switch, roleChoiceLabel, type CustomRole, relativeTime, type AdminUser, type AgentRow } from './parts';
 
 export default function UsersPanel({ initialUsers, agents, currentUserId, departments }: {
   initialUsers: AdminUser[];
@@ -26,7 +26,15 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
   const [newEmail, setNewEmail] = useState('');
   const [newDisplayName, setNewDisplayName] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [newRole, setNewRole] = useState<'admin' | 'viewer' | 'manager' | 'cowork' | 'code' | 'pulse'>('admin');
+  const [newRole, setNewRole] = useState<string>('admin');
+  // Roles added on Admin → Roles, for the role pickers.
+  const [customRoles, setCustomRoles] = useState<CustomRole[]>([]);
+  useEffect(() => {
+    fetch('/api/admin/roles')
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { roles?: Array<CustomRole & { builtIn: boolean }> } | null) => setCustomRoles((d?.roles ?? []).filter(r => !r.builtIn).map(r => ({ key: r.key, name: r.name }))))
+      .catch(() => {});
+  }, []);
   const [newDepartment, setNewDepartment] = useState('');
   const [creatingUser, setCreatingUser] = useState(false);
 
@@ -68,7 +76,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
 
   const { showToast } = useToast();
 
-  const handleChangeRole = async (user: AdminUser, newRole: AdminUser['role']) => {
+  const handleChangeRole = async (user: AdminUser, newRole: string) => {
     try {
       const res = await fetch(`/api/admin/users/${user.id}`, {
         method: 'PATCH',
@@ -76,13 +84,15 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
         body: JSON.stringify({ role: newRole }),
       });
       if (res.ok) {
-        setAdminUsers(prev =>
-          prev.map(u => (u.id === user.id ? { ...u, role: newRole } : u))
-        );
-        showToast(`Role updated to ${newRole}`, 'success');
+        // The starting role stored can differ from the choice (an added role, following the
+        // department), so take the account as saved.
+        const saved: { user?: AdminUser } = await res.json().catch(() => ({}));
+        const fresh = saved.user;
+        if (fresh) setAdminUsers(prev => prev.map(u => (u.id === user.id ? { ...u, role: fresh.role, roleChoice: fresh.roleChoice, roleName: fresh.roleName } : u)));
+        showToast(`Role updated to ${roleChoiceLabel(newRole, customRoles)}`, 'success');
       } else {
         const data = await res.json();
-        showToast(data.error || 'Failed to update role', 'error');
+        showToast(data.message || data.error || 'Failed to update role', 'error');
       }
     } catch {
       showToast('Failed to update role', 'error');
@@ -350,18 +360,13 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
               <FormField label="Role">
                 <select
                   value={newRole}
-                  onChange={e => { setNewRole(e.target.value as 'admin' | 'viewer' | 'manager' | 'cowork' | 'code' | 'pulse'); setNewDepartment(''); }}
+                  onChange={e => { setNewRole(e.target.value); setNewDepartment(''); }}
                   className={cx(B.select, 'w-full text-[14px]')}
                 >
-                  <option value="admin">Admin</option>
-                  <option value="manager">Manager</option>
-                  <option value="viewer">Viewer</option>
-                  <option value="cowork">Work Pulse</option>
-                  <option value="code">Developer Pulse</option>
-                  <option value="pulse">Pulse (Work and Developer)</option>
+                  <RoleOptions customRoles={customRoles} />
                 </select>
               </FormField>
-              {(newRole === 'viewer' || newRole === 'cowork') && (
+              {(newRole === 'viewer' || newRole === 'cowork' || newRole === 'department' || customRoles.some(r => r.key === newRole)) && (
                 <FormField
                   label={<>Department restriction <span className="text-[#8F8F8F] font-normal">(optional, leave blank for all departments)</span></>}
                   hint={newRole === 'cowork' ? (
@@ -492,7 +497,8 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                           {user.displayName || <span className="text-[#B3B3B3]">not set</span>}
                         </td>
                         <td className={T.td}>
-                          <RolePill role={user.role} />
+                          <RolePill role={user.role} label={user.roleName ?? roleChoiceLabel(user.roleChoice ?? user.role, customRoles)} />
+                          {user.roleChoice === 'department' && <span className="block mt-1 text-[12px] text-[#8F8F8F]">Follows department</span>}
                         </td>
                         <td className={cx(T.tdMute, 'text-[13px]')}>
                           {user.role !== 'admin'
@@ -556,7 +562,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                               </button>
                             )}
                             <select
-                              value={user.role}
+                              value={user.roleChoice ?? user.role}
                               disabled={actionsDisabled}
                               title={
                                 isSelf
@@ -566,15 +572,10 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                                   : undefined
                               }
                               aria-label={`Role for ${user.email}`}
-                              onChange={e => handleChangeRole(user, e.target.value as AdminUser['role'])}
+                              onChange={e => handleChangeRole(user, e.target.value)}
                               className={cx(B.select, 'py-1 disabled:text-[#B3B3B3] disabled:cursor-not-allowed')}
                             >
-                              <option value="admin">Admin</option>
-                              <option value="manager">Manager</option>
-                              <option value="viewer">Viewer</option>
-                              <option value="cowork">Work Pulse</option>
-                              <option value="code">Developer Pulse</option>
-                              <option value="pulse">Pulse (Work and Developer)</option>
+                              <RoleOptions customRoles={customRoles} />
                             </select>
                             <button
                               type="button"

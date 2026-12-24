@@ -23,7 +23,7 @@ import type { Vendor } from '@/lib/dashboard/vendor';
 import { deepWords, DeepWords, tierList, tierNamesOr, type TierNames } from '@/lib/pulse/tier-names';
 import { NEW_WAYS_OF_WORKING } from '@/lib/pulse/cowork/coaching-words';
 import { humanTimeKindLabel } from '@/components/pulse/HumanTimeCard';
-import { useSessionRole } from '@/components/shared/useSessionRole';
+import { useSessionAccess } from '@/components/shared/useSessionRole';
 import { skillLabel, connectorLabel } from '@/components/dashboard/tool-names';
 
 const words = (v: number) => (v < 0.15 ? `${Math.round(v * 100)}%` : shareWords(v));
@@ -372,8 +372,7 @@ export function PeoplePanel({ rows, dept, names, thenVsNow }: {
   thenVsNow?: Map<string, { then: number; now: number; arrow: 'up' | 'flat' | 'down' }>;
 }) {
   // Users refuses viewers, so a viewer sees names without a link.
-  const role = useSessionRole();
-  const canOpen = role !== '' && role !== 'viewer';
+  const canOpen = useSessionAccess().can('pulse.users');
   if (rows.length === 0) return (
     <Frame title={`Who is in ${dept}`}>
       <Muted>No one in {dept} has any activity yet.</Muted>

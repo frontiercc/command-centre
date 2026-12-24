@@ -16,6 +16,7 @@ import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCodePulse, isDeptScoped } from '@/lib/auth/admin-auth';
 import { rawAll } from '@/lib/db/raw';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { hasCodexData, pickCodeMetricsSource } from '@/lib/pulse/code/vendor-view';
 
@@ -41,7 +42,7 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCodePulse(session.role)) {
+  if ((!grantPage(session, ['code.dept']) || !canAccessCodePulse(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

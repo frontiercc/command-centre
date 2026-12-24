@@ -7,7 +7,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { getAdminSession, isDeptScoped, canAccessCoworkPulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { canViewSpendReview } from '@/lib/finance/spend-review-access';
 import { ownUserId } from '@/lib/auth/own-user';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getPerson360 } from '@/lib/pulse/person';
@@ -32,7 +34,11 @@ export async function GET(
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCoworkPulse(session.role)) {
+  // Person 360 belongs to Users. A viewer has never had Users, and reaches it from Departments.
+  const hasPage = session.access?.base === 'viewer' || (!session.access && session.role === 'viewer')
+    ? grantPage(session, ['pulse.users', 'pulse.dept'])
+    : grantPage(session, ['pulse.users']);
+  if (!hasPage || !canAccessCoworkPulse(session.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -72,9 +78,9 @@ export async function GET(
     const humanTime = seesPerson
       ? { cowork: await readHumanTime('cowork', [userId]), code: await readHumanTime('code', [userId]) }
       : null;
-    // The same people may open this person's Spend Review (lib/finance/spend-review-access.ts),
-    // which lives under FinOps and is hidden with it.
-    const canSeeSpendReview = seesPerson && (await getAllConfig()).chargebackEnabled === true;
+    // Who may open this person's Spend Review (lib/finance/spend-review-access.ts), which lives
+    // under FinOps and is hidden with it.
+    const canSeeSpendReview = (await getAllConfig()).chargebackEnabled === true && await canViewSpendReview(session, userId);
     return NextResponse.json({ ...data, humanTime, canSeeSpendReview });
   } catch (err) {
     console.error('[Person360] Failed to load Person 360 for', userId, err);

@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { getUserById } from '@/lib/db/queries';
 import { getUseCase } from '@/lib/usecases/queries';
@@ -51,7 +52,7 @@ export async function POST(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessPulseAdmin(session.role)) {
+  if ((!grantPage(session, ['pulse.dept']) || !canAccessPulseAdmin(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -89,7 +90,7 @@ export async function DELETE(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessPulseAdmin(session.role)) {
+  if ((!grantPage(session, ['pulse.dept']) || !canAccessPulseAdmin(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

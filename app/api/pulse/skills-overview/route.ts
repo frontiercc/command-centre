@@ -11,6 +11,7 @@ import { notBoardHiddenConnector, entryNotBoardHidden } from '@/lib/library/buil
 import { and, eq, gte, notInArray, sql } from 'drizzle-orm';
 import { canAccessOrgOverview, getAdminSession } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
+import { navForbidden } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
@@ -34,6 +35,8 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  const navDenied = navForbidden(session, ['library']);
+  if (navDenied) return navDenied;
 
   const client = await getTypedClient();
   const now = Math.floor(Date.now() / 1000);

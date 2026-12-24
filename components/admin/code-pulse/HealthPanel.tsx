@@ -37,7 +37,7 @@ function StalenessChip({ timestamp, warnAfterHours }: { timestamp: number | stri
   );
 }
 
-export default function HealthPanel({ onAddRate }: { onAddRate: (model: string) => void }) {
+export default function HealthPanel({ onAddRate }: { /** Absent for a viewer who cannot change rates. */ onAddRate?: (model: string) => void }) {
   const [health, setHealth] = useState<CodeHealth | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -87,9 +87,9 @@ export default function HealthPanel({ onAddRate }: { onAddRate: (model: string) 
                 {m.sessions} session{m.sessions === 1 ? '' : 's'} · {tokensText(m.totalTokens, m.cachedTokens, n => n.toLocaleString('en-GB'))} · unpriced
               </span>
             </div>
-            <button type="button" onClick={() => onAddRate(m.model)} className={cx(B.secondary, 'shrink-0')}>
+            {onAddRate && <button type="button" onClick={() => onAddRate(m.model)} className={cx(B.secondary, 'shrink-0')}>
               Add rate
-            </button>
+            </button>}
           </div>
         ))}
         {health.estimatedModels.map((m, i) => (
@@ -106,9 +106,9 @@ export default function HealthPanel({ onAddRate }: { onAddRate: (model: string) 
                 {m.sessions} session{m.sessions === 1 ? '' : 's'} · estimated at Anthropic list rate: add exact provider ID for real cost
               </span>
             </div>
-            <button type="button" onClick={() => onAddRate(m.model)} className={cx(B.secondary, 'shrink-0')}>
+            {onAddRate && <button type="button" onClick={() => onAddRate(m.model)} className={cx(B.secondary, 'shrink-0')}>
               Add rate
-            </button>
+            </button>}
           </div>
         ))}
       </Panel>

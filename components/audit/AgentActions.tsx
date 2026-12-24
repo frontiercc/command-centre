@@ -13,7 +13,7 @@ import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { isShellTool, toolWords } from '@/lib/agent-actions/describe';
 import type { ActionSession, ActionStep } from '@/lib/agent-actions/search';
 
-interface Result { recording: boolean; sessions: ActionSession[]; truncated: boolean }
+interface Result { recording: boolean; textWithheld?: boolean; sessions: ActionSession[]; truncated: boolean }
 
 /** A datetime-local value in the viewer's own time. */
 function localInput(d: Date): string {
@@ -87,6 +87,9 @@ export default function AgentActions({ isAdmin }: { isAdmin: boolean }) {
   const steps = result?.sessions.reduce((n, s) => n + s.steps.length, 0) ?? 0;
   return (
     <>
+      {result?.textWithheld && (
+        <Notice tone="info">Commands, reasons and prompts are not shown for your role.</Notice>
+      )}
       {result && !result.recording && (
         <Notice tone="info" title="Recording is switched off.">
           Nothing new is being added here.{' '}
@@ -103,8 +106,8 @@ export default function AgentActions({ isAdmin }: { isAdmin: boolean }) {
             <input value={person} onChange={e => setPerson(e.target.value)} placeholder="Name or email" maxLength={200} className={cx(B.input, box, 'w-full')} /></label>
           <label className="flex flex-col gap-1 flex-1 min-w-[150px]"><span className={label}>Machine or server</span>
             <input value={machine} onChange={e => setMachine(e.target.value)} placeholder="e.g. 10.0.1.5" maxLength={200} className={cx(B.input, box, 'w-full')} /></label>
-          <label className="flex flex-col gap-1 flex-1 min-w-[150px]"><span className={label}>Command contains</span>
-            <input value={command} onChange={e => setCommand(e.target.value)} placeholder="e.g. DROP, kubectl" maxLength={200} className={cx(B.input, box, 'w-full')} /></label>
+          {!result?.textWithheld && <label className="flex flex-col gap-1 flex-1 min-w-[150px]"><span className={label}>Command contains</span>
+            <input value={command} onChange={e => setCommand(e.target.value)} placeholder="e.g. DROP, kubectl" maxLength={200} className={cx(B.input, box, 'w-full')} /></label>}
           <label className="flex flex-col gap-1"><span className={label}>AI</span>
             <select value={tool} onChange={e => setTool(e.target.value)} className={cx(B.select, box)}>
               <option value="">All</option><option value="claude_code">Claude Code</option><option value="claude_cowork">Claude Cowork</option><option value="codex">Codex</option>

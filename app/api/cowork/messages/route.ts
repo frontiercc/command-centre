@@ -3,7 +3,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getCoworkMessages, getRecentCoworkSessions } from '@/lib/db/queries';
-import { gateContentRead, scopedDepartment, filterRowsToDepartment } from '@/lib/auth/content-access';
+import { gateContentRead, scopedDepartment, filterRowsToDepartment, withholdText } from '@/lib/auth/content-access';
 
 // Disable Next.js route caching — all API routes read live data from the database
 export const dynamic = 'force-dynamic';
@@ -32,5 +32,12 @@ export async function GET(request: NextRequest) {
     scopedDepartment(gate.session),
   );
 
-  return NextResponse.json({ messages, sessionId });
+  if (gate.showText) return NextResponse.json({ messages, sessionId });
+  // Prompt text switched off for this role (Admin → Roles): the conversation keeps its shape and
+  // tool activity, without what anyone typed or what came back. A tool activity row's preview is
+  // the tool's name, not text.
+  const withheld = messages.map(m => (m.message_type === 'cowork_tool_metadata'
+    ? m
+    : withholdText(m as typeof m & { pii_verdict_reason?: string | null }, ['content_preview', 'content_full', 'tool_input_preview', 'tool_output_preview', 'pii_verdict_reason'])));
+  return NextResponse.json({ messages: withheld, sessionId });
 }

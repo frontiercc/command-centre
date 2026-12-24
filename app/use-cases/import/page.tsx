@@ -10,6 +10,7 @@ import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { PageBody, Toolbar, Panel, Tag, Pill, B, Notice, Empty, cx } from '@/components/precision/ui';
 import { sharedGet } from '@/components/shared/shared-get';
+import { pageRole } from '@/lib/auth/nav-catalogue';
 
 interface Candidate {
   title: string;
@@ -76,7 +77,7 @@ export default function ImportTranscriptPage() {
       .then(r => r.json())
       .then(data => {
         if (!data.authenticated) { router.replace('/'); return; }
-        const role = data.user?.role ?? '';
+        const role = pageRole(data.user, 'usecases.overview');
         if (role !== 'admin' && role !== 'manager') { router.replace('/'); return; }
         setChecked(true);
       })

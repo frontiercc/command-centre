@@ -115,6 +115,8 @@ export interface Review {
   anthropic: { status: LimitsStatus; fetchedAt: number | null; matched: boolean; limit: LimitRow | null; pendingRequestAt: string | null };
   nearLimitShare: number;
   canSeePrompts: boolean;
+  /** Whether the viewer's role has the Spend Review list, for the link back to it. */
+  canSeeIndex?: boolean;
   /** Claude in Office, estimated from tokens, kept out of every figure above. null without Office activity. */
   office?: OfficeSpendData | null;
   /** Admin → Work Pulse "Show Claude in Office and Google": off hides the panel. */

@@ -10,6 +10,7 @@ import { and, desc, eq, gte, inArray, ne } from 'drizzle-orm';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import { getAdminSession, isDeptScoped, canAccessCodePulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getCodeDeptMembers } from '@/lib/pulse/code/dept';
@@ -32,7 +33,7 @@ export async function GET(
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCodePulse(session.role)) {
+  if ((!grantPage(session, ['code.dept']) || !canAccessCodePulse(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

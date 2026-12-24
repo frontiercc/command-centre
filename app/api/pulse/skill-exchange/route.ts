@@ -9,8 +9,9 @@
 // both, coerced anyway for consistency with the rest of this file).
 import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
-import { getAdminSession, canAccessCoworkPulse, canAccessCorePlatform, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { getAdminSession, canAccessCorePlatform, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
+import { grantPage, personPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 
@@ -22,14 +23,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  // Role first, then input: a caller outside the role set is refused (403)
-  // whatever the query string says.
-  if (!canAccessCoworkPulse(session.role)) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
-
   const dept = request.nextUrl.searchParams.get('dept');
   const userId = request.nextUrl.searchParams.get('userId');
+
+  // Page first, then input: a caller without the page is refused (403) whatever the query string says.
+  const allowed = dept
+    ? grantPage(session, ['pulse.dept'])
+    : personPage(session, !userId || userId === (await ownUserId(session)), 'pulse.me', 'pulse.users');
+  if (!allowed) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   if (!dept && !userId) {
     return NextResponse.json({ error: 'dept or userId required' }, { status: 400 });
@@ -44,8 +45,8 @@ export async function GET(request: NextRequest) {
   if (!canAccessPulseAdmin(session.role)) {
     if (dept) {
       const ownDept = session.department || null;
-      const allowed = ownDept ? dept === ownDept : canAccessCorePlatform(session.role);
-      if (!allowed) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      const inScope = ownDept ? dept === ownDept : canAccessCorePlatform(session.role);
+      if (!inScope) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     } else {
       const me = await ownUserId(session);
       if (!me || me !== userId) {

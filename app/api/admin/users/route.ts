@@ -16,15 +16,20 @@ import { schema } from '@/lib/db/schema';
 import { logAuthEvent } from '@/lib/db/auth-events';
 import { logAccess } from '@/lib/audit/log';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
+import { FOLLOW_DEPARTMENT, getRole, resolveAccess, roleChoiceOf } from '@/lib/auth/roles';
 
 // ─── Safe user shape (no password_hash) ──────────────────────────────────────
 
-function toSafeUser(user: AdminUserRow) {
+async function toSafeUser(user: AdminUserRow) {
   return {
     id: user.id,
     email: user.email,
     displayName: user.display_name,
     role: user.role,
+    /** What the account's role picker shows: a role key, or 'department'. */
+    roleChoice: roleChoiceOf(user),
+    /** The role the account has right now, its department's included. */
+    roleName: (await resolveAccess(user)).name,
     department: user.department ?? null,
     linkedCoworkUserId: user.linked_cowork_user_id ?? null,
     createdAt: user.created_at,
@@ -67,7 +72,7 @@ export async function GET(request: NextRequest) {
     .select({ id: schema.users.id, display_name: schema.users.display_name })
     .from(schema.users)
     .orderBy(sql`${schema.users.display_name} ASC NULLS FIRST`, asc(schema.users.id));
-  return NextResponse.json({ users: users.map(toSafeUser), agents });
+  return NextResponse.json({ users: await Promise.all(users.map(toSafeUser)), agents });
 }
 
 // ─── POST /api/admin/users ────────────────────────────────────────────────────
@@ -107,12 +112,23 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // A built-in role, a custom role's key (lib/auth/roles.ts), or following the department.
   const VALID_ROLES: UserRole[] = ['admin', 'viewer', 'manager', 'cowork', 'code', 'pulse'];
-  if (!role || !VALID_ROLES.includes(role as UserRole)) {
-    return NextResponse.json(
-      { error: 'invalid_role', message: "Role must be 'admin', 'viewer', 'manager', 'cowork', 'code', or 'pulse'" },
-      { status: 400 }
-    );
+  let baseRole: UserRole;
+  let customRole: string | null = null;
+  let followDepartment = false;
+  if (role && VALID_ROLES.includes(role as UserRole)) {
+    baseRole = role as UserRole;
+  } else if (role === FOLLOW_DEPARTMENT) {
+    baseRole = 'pulse';
+    followDepartment = true;
+  } else {
+    const custom = typeof role === 'string' && role ? await getRole(role) : null;
+    if (!custom || custom.builtIn) {
+      return NextResponse.json({ error: 'invalid_role', message: 'Pick a role.' }, { status: 400 });
+    }
+    baseRole = custom.base as UserRole;
+    customRole = custom.key;
   }
 
   const existing = await findAdminByEmail(email);
@@ -128,8 +144,10 @@ export async function POST(request: NextRequest) {
     email,
     passwordHash,
     displayName: displayName ?? null,
-    role: role as UserRole,
-    department: role !== 'admin' ? (department ?? null) : null,
+    role: baseRole,
+    department: baseRole !== 'admin' ? (department ?? null) : null,
+    customRole,
+    followDepartment,
   });
 
   await logAuthEvent({
@@ -137,5 +155,5 @@ export async function POST(request: NextRequest) {
     details: JSON.stringify({ email, role, createdBy: session.email }),
   });
 
-  return NextResponse.json({ user: toSafeUser(created) }, { status: 201 });
+  return NextResponse.json({ user: await toSafeUser(created) }, { status: 201 });
 }

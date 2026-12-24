@@ -85,12 +85,12 @@ An auto-enrolled account becomes usable when an administrator sets a password or
 
 ### Roles
 
-Every account has one of six roles. Signing in establishes identity only; each page and API route makes its own role decision on the server.
+Every account has one role. Signing in establishes identity only; each page and API route makes its own role decision on the server. Command Centre starts with the six below. An administrator can switch pages on or off for each role except `admin`, add roles that start from one of them, and give a department a role (never `admin`), on **Admin → Roles**.
 
 | Role | Intended for | Can see | Cannot see |
 |---|---|---|---|
 | `admin` | Platform owners | Everything, including settings, security, the access audit log, all prompt text and, when it is on, Ask the data | Nothing withheld |
-| `manager` | Department and AI programme leads | Dashboards, alerts, reports, Work Pulse and Developer Pulse, So What and Team Coaching for their own department, Pulse administration, FinOps and Spend Review, Use Cases, prompt text for their own department (none until a department is set on their account) | System settings, security, the access audit log, Ask the data |
+| `manager` | Department and AI programme leads | Dashboards, alerts, reports, Work Pulse and Developer Pulse, So What and Team Coaching for their own department, Work Pulse and Developer Pulse administration (not their settings), FinOps and Spend Review, Use Cases, prompt text for their own department (none until a department is set on their account) | System settings, security, the access audit log, Ask the data |
 | `viewer` | Executives and analysts | Dashboards, alerts, reports, the Work Pulse and Developer Pulse overviews and department pages, Developer Pulse Value, Use Case Governance, the Board, their own Spend Review | The Audit Log, FinOps, the Users pages, So What, Team Coaching, Ask the data, administration |
 | `pulse` | Individual contributors | Their own figures; Work Pulse and Developer Pulse for their department | Other departments, other people's prompt text, administration |
 | `cowork` | Individual contributors | As `pulse`, Work Pulse only | As `pulse` |
@@ -100,7 +100,7 @@ The contributor roles are scoped to the department on their account, which the s
 
 ### A role decision on every API route
 
-Because every person seen in Claude or ChatGPT activity can hold a session, a valid session is never treated as permission. Each API route handler calls an explicit role check. A test in the build pipeline fails the build if any handler lacks one and is not on a short list of exceptions, each recorded with its reason:
+Because every person seen in Claude or ChatGPT activity can hold a session, a valid session is never treated as permission. Each API route handler calls an explicit role check, and each route behind a page also checks that the caller's role has that page, so a page switched off is refused on the server and not only hidden from the menu. A test in the build pipeline fails the build if any handler lacks one and is not on a short list of exceptions, each recorded with its reason:
 
 - token-authenticated machine endpoints;
 - the sign-in, setup and reset flows;
@@ -111,7 +111,7 @@ Because every person seen in Claude or ChatGPT activity can hold a session, a va
 
 ### Who can read prompt text
 
-Prompt text is shown in full in the Audit Log and in Spend Review's session view, both restricted to administrators (all departments) and managers (their own department; none until a department is set on their account). Every read of prompt content there, allowed or refused, is written to the access audit log.
+Prompt text is shown in full in the Audit Log and in Spend Review's session view, both restricted to administrators (all departments) and managers (their own department; none until a department is set on their account). Every read of prompt content there, allowed or refused, is written to the access audit log. **See prompt text** is its own setting on each role: with it off, the server leaves out prompts, replies, agent commands and the quotes and AI reasoning on alerts, and the Audit Log search matches message IDs only. AI-written summaries of sessions, Use Cases suggestions and skill drafts are not prompt text and still follow the page they are on.
 
 Four other views show short prompt extracts beside other data: the capability log on the Work Pulse Overview page, a person's pending capability candidates, the Pulse administration view of an individual, and the evidence on personal-data alerts. On these the server applies the same rule: administrators see every extract, managers those for their own department, and a person sees their own candidates; everyone else receives the row with the text removed, so text a caller may not see never reaches the browser. Reads of another person's prompt text on these views are access-logged. AI-written session descriptions and the names of files people produced go to administrators and managers, and to each person for their own work; other roles receive counts only.
 

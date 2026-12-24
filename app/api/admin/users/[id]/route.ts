@@ -20,17 +20,22 @@ import { logAuthEvent } from '@/lib/db/auth-events';
 import { recordManualDepartment } from '@/lib/directory/department-sync';
 import { tidyDepartment } from '@/lib/directory/department-rules';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
+import { FOLLOW_DEPARTMENT, RoleError, roleChoiceOf, resolveAccess, setAccountRole } from '@/lib/auth/roles';
 
 export const dynamic = 'force-dynamic';
 
 // ─── Safe user shape (no password_hash) ──────────────────────────────────────
 
-function toSafeUser(user: AdminUserRow) {
+async function toSafeUser(user: AdminUserRow) {
   return {
     id: user.id,
     email: user.email,
     displayName: user.display_name,
     role: user.role,
+    /** What the account's role picker shows: a role key, or 'department'. */
+    roleChoice: roleChoiceOf(user),
+    /** The role the account has right now, its department's included. */
+    roleName: (await resolveAccess(user)).name,
     department: user.department ?? null,
     linkedCoworkUserId: user.linked_cowork_user_id ?? null,
     createdAt: user.created_at,
@@ -93,11 +98,10 @@ export async function PATCH(
 
   if (role !== undefined) {
     const VALID_ROLES: UserRole[] = ['admin', 'viewer', 'manager', 'cowork', 'code', 'pulse'];
-    if (!VALID_ROLES.includes(role as UserRole)) {
-      return NextResponse.json(
-        { error: 'invalid_role', message: "Role must be 'admin', 'viewer', 'manager', 'cowork', 'code', or 'pulse'" },
-        { status: 400 }
-      );
+    // A built-in role, a custom role's key (lib/auth/roles.ts), or following the department.
+    const builtIn = VALID_ROLES.includes(role as UserRole);
+    if (!builtIn && (typeof role !== 'string' || !role)) {
+      return NextResponse.json({ error: 'invalid_role', message: 'Pick a role.' }, { status: 400 });
     }
     // Protect last admin from being demoted to any non-admin role
     if (role !== 'admin' && target.role === 'admin') {
@@ -109,7 +113,16 @@ export async function PATCH(
         );
       }
     }
-    await updateAdminRole(id, role as UserRole);
+    if (builtIn) {
+      await updateAdminRole(id, role as UserRole);
+    } else {
+      try {
+        await setAccountRole(id, role === FOLLOW_DEPARTMENT ? FOLLOW_DEPARTMENT : role);
+      } catch (e) {
+        if (e instanceof RoleError) return NextResponse.json(e.responseBody(), { status: e.status });
+        throw e;
+      }
+    }
     await logAuthEvent({
       eventType: 'admin_role_updated',
       details: JSON.stringify({ targetUserId: id, targetEmail: target.email, newRole: role, updatedBy: session.email }),
@@ -160,7 +173,7 @@ export async function PATCH(
   }
 
   const updated = (await findAdminById(id)) as AdminUserRow;
-  return NextResponse.json({ user: toSafeUser(updated) });
+  return NextResponse.json({ user: await toSafeUser(updated) });
 }
 
 // ─── DELETE /api/admin/users/[id] ────────────────────────────────────────────

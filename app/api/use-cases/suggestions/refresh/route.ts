@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig, getConfigValue } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { runProcessMiningJob } from '@/lib/usecases/process-mining';
 
 export const dynamic = 'force-dynamic';
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessPulseAdmin(session.role)) {
+  if ((!grantPage(session, ['usecases.overview']) || !canAccessPulseAdmin(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

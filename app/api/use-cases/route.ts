@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
+import { grantPage } from '@/lib/auth/nav-access';
 import { createUseCase, listUseCases } from '@/lib/usecases/queries';
 import { keptFigures } from '@/lib/kept-figures';
 import { getUseCaseSessions, getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity } from '@/lib/usecases/platform-sessions';
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessPulseAdmin(session.role)) {
+  if ((!grantPage(session, ['usecases.overview']) || !canAccessPulseAdmin(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -77,7 +78,7 @@ export async function POST(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessPulseAdmin(session.role)) {
+  if ((!grantPage(session, ['usecases.overview']) || !canAccessPulseAdmin(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

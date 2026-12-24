@@ -19,7 +19,8 @@ import path from 'path';
 const API_ROOT = path.join(__dirname, '..', 'app', 'api');
 
 // A handler that calls any of these has made an explicit role decision.
-const GATE_RE = /\b(requireAdmin|requirePulseAdmin|canAccess\w+|isDeptScoped|gateContentRead|isAdmin|gate|requireRole)\s*\(|\bsession\.role\b|\.session\.role\b|\bg\.session\b/;
+// The page checks (lib/auth/nav-access.ts) and canViewSpendReview count too.
+const GATE_RE = /\b(requireAdmin|requirePulseAdmin|canAccess\w+|canView\w+|isDeptScoped|gateContentRead|isAdmin|gate|requireRole|grantPage|navForbidden|sessionCan\w*)\s*\(|\bsession\.role\b|\.session\.role\b|\bg\.session\b/;
 
 // Routes that never use a user session at all: token-authenticated machine
 // endpoints, public-by-design auth flows, and the liveness check. Matched by

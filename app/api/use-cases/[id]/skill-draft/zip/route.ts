@@ -10,7 +10,7 @@ import { applyFirstDownloadEffects, buildSkillZip, BoardNameTakenError } from '@
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const g = await gate(request, params);
+  const g = await gate(request, params, ['usecases.overview', 'library']);
   if (!g.ok) return g.res;
   const audit = (outcome: 'success' | 'denied' | 'failure', detail: string) =>
     logAccess({ actorId: g.session.userId, actorEmail: g.session.email, resource: 'use-cases/skill-draft', action: 'EXPORT', outcome, detail });

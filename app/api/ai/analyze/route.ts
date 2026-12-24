@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError } from '@/lib/api/errors';
 import { runAnomalyDetection, generateAdoptionInsights } from '@/lib/anthropic/ai';
 import { getAdminSession, canAccessCorePlatform } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +17,7 @@ export async function POST(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCorePlatform(session.role)) {
+  if ((!grantPage(session, ['dashboard']) || !canAccessCorePlatform(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

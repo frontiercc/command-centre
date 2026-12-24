@@ -20,6 +20,8 @@ interface ChatThreadMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  /** The prompt's text is withheld for this caller's role. */
+  text_withheld?: boolean;
   occurred_at: number;
   flagged: number;
   flag_reason: string | null;
@@ -75,7 +77,8 @@ export async function GET(request: NextRequest) {
     ...promptRows.map((r): ChatThreadMessage => ({
       id: r.id,
       role: 'user',
-      content: r.prompt_text ?? '',
+      content: gate.showText ? (r.prompt_text ?? '') : '',
+      ...(gate.showText ? {} : { text_withheld: true }),
       occurred_at: Number(r.occurred_at),
       flagged: Number(r.flagged ?? 0),
       flag_reason: r.flag_reason ?? null,

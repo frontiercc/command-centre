@@ -20,7 +20,7 @@ import type { TierNames } from '@/lib/pulse/tier-names';
 import { PageBody, Toolbar, Panel, Tag, Empty, Muted, Notice, B, cx, LOAD_FAILED } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
 import { DEVELOPER_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
-import { useSessionRole } from '@/components/shared/useSessionRole';
+import { useSessionAccess } from '@/components/shared/useSessionRole';
 import { sortByLabel } from '@/lib/ui/alphabetical';
 
 interface SessionRow {
@@ -107,10 +107,11 @@ function CodeUsersContent() {
   const openaiOnly = useOpenAiOnly();
   const codexView = codexPresent || openaiOnly;
 
-  // As on Work Pulse Users: a viewer cannot open another person's page (the API returns their own),
-  // so they go to their own.
-  const role = useSessionRole();
-  useEffect(() => { if (role === 'viewer') router.replace('/pulse/code/me'); }, [role, router]);
+  // As on Work Pulse Users: a viewer cannot open another person's page unless their role has
+  // been given Users, so they go to their own.
+  const { role, can } = useSessionAccess();
+  const refused = role !== '' && !can('code.users');
+  useEffect(() => { if (refused) router.replace('/pulse/code/me'); }, [refused, router]);
 
   const selectedUserId = searchParams.get('userId') ?? '';
   // What the switch's view covers, for the empty states.
@@ -199,7 +200,7 @@ function CodeUsersContent() {
                 </select>
               )}
               {/* Person 360 is a Work Pulse page: the Developer Pulse role cannot open it. */}
-              {selectedUserId && role !== '' && role !== 'code' && (
+              {selectedUserId && can('pulse.users') && (
                 <Link href={`/pulse/person/${encodeURIComponent(selectedUserId)}`} className={B.link}>
                   Person 360
                 </Link>

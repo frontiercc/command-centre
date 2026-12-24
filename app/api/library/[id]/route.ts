@@ -25,6 +25,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { notBoardHiddenConnector } from '@/lib/library/built-in-connectors';
 import { canAccessOrgOverview, canAccessPulseAdmin, getAdminSession } from '@/lib/auth/admin-auth';
 import { rawAll } from '@/lib/db/raw';
+import { grantPage, navForbidden } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getAllConfig } from '@/lib/config';
@@ -40,6 +41,8 @@ export async function GET(
 ) {
   const session = await getAdminSession(req);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const navDenied = navForbidden(session, ['library']);
+  if (navDenied) return navDenied;
 
   const { id: idStr } = await params;
   const id = parseInt(idStr, 10);
@@ -260,7 +263,7 @@ export async function DELETE(
   const audit = (outcome: 'success' | 'denied' | 'failure', detail: string) =>
     logAccess({ actorId: session.userId ?? '', actorEmail: session.email ?? '', resource: 'library', action: 'DELETE', outcome, detail });
 
-  if (!canAccessPulseAdmin(session.role)) {
+  if ((!grantPage(session, ['library']) || !canAccessPulseAdmin(session.role))) {
     await audit('denied', `${idStr}: role ${session.role ?? 'none'}`);
     return NextResponse.json({ error: 'Only an admin or manager can delete a Board entry' }, { status: 403 });
   }
@@ -293,6 +296,8 @@ export async function PATCH(
 ) {
   const session = await getAdminSession(req);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const navDenied = navForbidden(session, ['library']);
+  if (navDenied) return navDenied;
 
   const { id: idStr } = await params;
   const id = parseInt(idStr, 10);

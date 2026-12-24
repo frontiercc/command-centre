@@ -7,7 +7,8 @@
 // API key with read:spend_limits is saved.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig } from '@/lib/config';
-import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { getAdminSession } from '@/lib/auth/admin-auth';
+import { sessionCan } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { promptTextVisibleFor } from '@/lib/auth/content-access';
 import { errorResponse } from '@/lib/api/errors';
@@ -88,7 +89,8 @@ export async function GET(
       tierNames: { cowork: await getTierNames(), code: await getCodeTierNames() },
       // The session click-through shows prompts, which follow the Audit Log
       // rule: admins for anyone, managers for their own department.
-      canSeePrompts: canAccessPulseAdmin(session.role) && (await promptTextVisibleFor(session, [userId])).has(userId),
+      canSeePrompts: sessionCan(session, 'finops.spendreview') && (await promptTextVisibleFor(session, [userId])).has(userId),
+      canSeeIndex: sessionCan(session, 'finops.spendreview'),
     });
   } catch (err) {
     return errorResponse('api/finance/spend-review/[userId]', err, { message: 'Could not build the spend review.' });

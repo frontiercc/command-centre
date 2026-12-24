@@ -12,6 +12,7 @@ import { PageBody, Toolbar, Panel, B, Notice, cx } from '@/components/precision/
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { labelForUseCaseSurface } from '@/lib/usecases/dept-boxes';
 import { sharedGet } from '@/components/shared/shared-get';
+import { pageRole } from '@/lib/auth/nav-catalogue';
 
 // Labelled by what is connected: with OpenAI, Work and Code take in ChatGPT and Codex.
 const SURFACE_VALUES = ['cowork', 'code', 'chat'] as const;
@@ -47,7 +48,7 @@ export default function NewUseCasePage() {
       .then(r => r.json())
       .then(data => {
         if (!data.authenticated) { router.replace('/'); return; }
-        const role = data.user?.role ?? '';
+        const role = pageRole(data.user, 'usecases.overview');
         if (role !== 'admin' && role !== 'manager') { router.replace('/'); return; }
         setChecked(true);
       })

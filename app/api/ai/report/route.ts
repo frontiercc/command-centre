@@ -6,7 +6,8 @@ import { errorResponse } from '@/lib/api/errors';
 import { generateGovernanceReport } from '@/lib/anthropic/ai';
 import { insertReport, getReports, getReportById } from '@/lib/db/queries';
 import { v4 as uuidv4 } from 'uuid';
-import { getAdminSession, canAccessCorePlatform, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { getAdminSession, canAccessCorePlatform, type AdminSessionResult } from '@/lib/auth/admin-auth';
+import { grantPage, sessionCan, sessionCanAny } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { getAllConfig } from '@/lib/config';
 import { availableSections, REPORT_SECTIONS } from '@/lib/reports/section-catalog';
@@ -16,12 +17,17 @@ import { effectiveCodeHumanTime } from '@/lib/pulse/human-time';
 // Disable Next.js route caching — all API routes read live data from the database
 export const dynamic = 'force-dynamic';
 
+/** Cost sections name people's spend: roles with FinOps or Spend Review on. */
+function seesCostReports(session: AdminSessionResult): boolean {
+  return sessionCanAny(session, ['finops.overview', 'finops.spendreview']);
+}
+
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCorePlatform(session.role)) {
+  if ((!grantPage(session, ['reports']) || !canAccessCorePlatform(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   const params = request.nextUrl.searchParams;
@@ -29,7 +35,7 @@ export async function GET(request: NextRequest) {
   // Reports holding a cost section name people's spend: admins and managers
   // only, the same rule that limits who can generate them. Anyone else gets
   // the rest of the list; a direct read 404s.
-  const includeManagerOnly = canAccessPulseAdmin(session.role);
+  const includeManagerOnly = seesCostReports(session);
 
   if (id) {
     const report = await getReportById(id, { includeManagerOnly });
@@ -46,7 +52,7 @@ export async function POST(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCorePlatform(session.role)) {
+  if ((!grantPage(session, ['reports']) || !canAccessCorePlatform(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -78,8 +84,11 @@ export async function POST(request: NextRequest) {
           lgpdApplicable: Boolean(cfg.lgpdApplicable),
           humanTimeEnabled: String(cfg.humanTimeEnabled) === 'true' || effectiveCodeHumanTime(cfg.humanTimeCodeEnabled as string, cfg.humanTimeEnabled as string),
         },
-        canAccessPulseAdmin(session.role),
-      ).map(s => s.id),
+        seesCostReports(session),
+      ).map(s => s.id)
+        // Each cost section follows its own page.
+        .filter(id => (id !== 'finops' || sessionCan(session, 'finops.overview'))
+          && (id !== 'spend_review' || sessionCan(session, 'finops.spendreview'))),
     );
     const sections = requested
       ? requested.filter((id: unknown): id is string => typeof id === 'string' && allowed.has(id))

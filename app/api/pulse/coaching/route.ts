@@ -9,6 +9,7 @@
 // manager only, and every read is access-logged.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { errorResponse } from '@/lib/api/errors';
 import { getCoworkCoachingFigures } from '@/lib/pulse/cowork/coaching-figures';
@@ -32,7 +33,7 @@ export async function GET(request: NextRequest) {
   const actorIp = request.headers.get('x-forwarded-for') || undefined;
   const log = (outcome: 'success' | 'denied', detail?: string) =>
     logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp, resource: 'pulse/coaching', action: 'READ', outcome, detail });
-  if (!canAccessPulseAdmin(session.role)) {
+  if (!grantPage(session, ['pulse.coaching']) || !canAccessPulseAdmin(session.role)) {
     await log('denied');
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }

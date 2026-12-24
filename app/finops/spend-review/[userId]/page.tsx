@@ -86,7 +86,7 @@ function SpendReviewContent() {
         <Toolbar
           left={
             <span className="flex gap-4">
-              {data?.canSeePrompts && <Link href="/finops/spend-review" className={B.link}>← Spend Review</Link>}
+              {(data?.canSeeIndex ?? data?.canSeePrompts) && <Link href="/finops/spend-review" className={B.link}>← Spend Review</Link>}
               <Link href={`/pulse/person/${encodeURIComponent(userId)}`} className={B.link}>Person 360 →</Link>
             </span>
           }
