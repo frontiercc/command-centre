@@ -6,11 +6,12 @@
 // Developer Pulse admin, Overview tab: module settings, intended shares and module status.
 import { DEFAULT_CODE_CLASSIFIER_CONFIG } from '@/lib/pulse/code/classifier-prompt';
 import { codeWorkTypeLabel } from '@/lib/pulse/code/work-type-labels';
-import { Panel, Figure, Muted, B, cx, LOAD_FAILED } from '@/components/precision/ui';
+import { Panel, Muted, B, cx } from '@/components/precision/ui';
 import { ToggleRow, Field } from '@/components/admin/precision-admin';
 import { LoadFailed } from '@/components/admin/load-settings';
 import ModelSelect from './ModelSelect';
-import { PanelActions, PanelFigures } from './parts';
+import ModuleStatus from './ModuleStatus';
+import { PanelActions } from './parts';
 import type { GithubData } from './useGithubOverlay';
 import type { useOverviewSettings } from './useOverviewSettings';
 
@@ -148,23 +149,7 @@ export default function OverviewTab({ settings, data, models, modelsLoading, ret
         );
       })()}
 
-      {/* Module status */}
-      {clf && data ? (
-        <Panel title="Module status" flush>
-          <PanelFigures cols={3}>
-            <Figure label="Briefings generated" value={String(clf.briefings)} />
-            <Figure label="Repos mapped to GitHub" value={String(data.mappings.length)} />
-            <Figure
-              label="Last GitHub sync"
-              value={
-                <span className="text-[14px] leading-5 font-medium tracking-normal">
-                  {data.lastSync ? new Date(data.lastSync).toLocaleString() : 'Never'}
-                </span>
-              }
-            />
-          </PanelFigures>
-        </Panel>
-      ) : <Panel title="Module status"><Muted>{LOAD_FAILED}</Muted></Panel>}
+      <ModuleStatus briefings={clf?.briefings ?? null} data={data} />
     </div>
   );
 }

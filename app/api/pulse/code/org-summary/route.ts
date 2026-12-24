@@ -10,6 +10,7 @@ import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { keptFigures } from '@/lib/kept-figures';
 import { buildCodeOrgSummary } from '@/lib/pulse/code/org-summary';
 import { errorResponse } from '@/lib/api/errors';
+import { grantPage } from '@/lib/auth/nav-access';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessOrgOverview(session.role)) {
+  if ((!grantPage(session, ['code.overview']) || !canAccessOrgOverview(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   try {

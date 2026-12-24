@@ -20,6 +20,9 @@ vi.mock('@/lib/auth/admin-auth', () => ({
   requireAdmin: vi.fn(async () => null),
   isDeptScoped: (role: string | undefined) => role === 'cowork' || role === 'pulse' || role === 'code',
 }));
+// Same reason as canAccessCorePlatform above: the page check (Admin → Roles) is
+// not what this file tests, so it lets every role through too.
+vi.mock('@/lib/auth/nav-access', () => ({ sessionCanAny: () => true, grantPage: () => true }));
 vi.mock('@/lib/audit/log', () => ({
   logAccess: vi.fn(async () => {}),
 }));

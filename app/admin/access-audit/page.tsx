@@ -83,6 +83,7 @@ export default function AccessAuditPage() {
             <option value="alerts">Alerts</option>
             <option value="reports">Reports</option>
             <option value="admin/users">Admin users</option>
+            <option value="admin/roles">Roles</option>
             <option value="users">Users (GDPR/LGPD erasure)</option>
             <option value="ai/briefing">AI briefing</option>
             <option value="auth">Auth (SSO)</option>

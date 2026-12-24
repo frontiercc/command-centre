@@ -14,13 +14,20 @@ import { fetchConfigOnce } from '@/lib/client/config-once';
 export default function MobileTabBar() {
   const pathname = usePathname();
   const [role, setRole] = useState('');
+  const [navOff, setNavOff] = useState<string[]>([]);
+  const [navPages, setNavPages] = useState<string[] | null>(null);
   const [flags, setFlags] = useState<NavFlags>({ useCasesEnabled: false, chargebackEnabled: false });
   const [openAlerts, setOpenAlerts] = useState(0);
 
   useEffect(() => {
     sharedGet('/api/admin/session')
       .then(r => r.json())
-      .then(data => { if (data.authenticated) setRole(data.user?.role ?? ''); })
+      .then(data => {
+        if (!data.authenticated) return;
+        setRole(data.user?.role ?? '');
+        setNavOff(Array.isArray(data.user?.navOff) ? data.user.navOff : []);
+        setNavPages(Array.isArray(data.user?.navPages) ? data.user.navPages : null);
+      })
       .catch(() => {});
 
     fetchConfigOnce()
@@ -33,7 +40,7 @@ export default function MobileTabBar() {
 
   // The open-alert count, only for roles that can see Alerts: anyone else would be refused.
   useEffect(() => {
-    if (!isCorePlatformRole(role)) return;
+    if (role === '' || !(navPages ? navPages.includes('alerts') : isCorePlatformRole(role))) return;
     const refreshAlertCount = () => {
       sharedGet('/api/alerts/count')
         .then(r => (r.ok ? r.json() : Promise.reject()))
@@ -43,9 +50,9 @@ export default function MobileTabBar() {
     refreshAlertCount();
     window.addEventListener('alertsChanged', refreshAlertCount);
     return () => window.removeEventListener('alertsChanged', refreshAlertCount);
-  }, [role]);
+  }, [role, navPages]);
 
-  const items = visibleMobileNavItems(role, flags);
+  const items = visibleMobileNavItems(role, flags, navOff, navPages);
   if (items.length === 0) return null;
 
   const isActive = (href: string) => {

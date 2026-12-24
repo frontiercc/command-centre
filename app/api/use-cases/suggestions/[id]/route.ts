@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getSuggestionById, setSuggestionStatus } from '@/lib/usecases/suggestion-store';
 import { createUseCase } from '@/lib/usecases/queries';
 import { bootstrapUseCase } from '@/lib/usecases/tracker';
@@ -22,7 +23,7 @@ export async function PATCH(
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessPulseAdmin(session.role)) {
+  if ((!grantPage(session, ['usecases.overview']) || !canAccessPulseAdmin(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

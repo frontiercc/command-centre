@@ -77,10 +77,36 @@ export const adminUsers = pgTable('admin_users', {
     /** 'directory' | 'manual' | NULL (migration 0049). */
     department_source: text(),
     department_synced_at: bigint({ mode: 'number' }),
+    /** A custom role built on `role` (migration 0075; lib/auth/roles.ts). */
+    custom_role: text().references((): AnyPgColumn => roles.key, { onDelete: 'set null' }),
+    /** 1 = follows the department's role when the department has one. */
+    role_from_department: integer().notNull().default(1),
 }, (t) => [
     foreignKey({ columns: [t.linked_cowork_user_id], foreignColumns: [users.id], name: 'admin_users_linked_cowork_user_id_fk' }).onDelete('set null'),
     unique('admin_users_email_uq').on(t.email),
 ]);
+
+// Editable roles and department roles (migration 0075; lib/auth/roles.ts,
+// lib/auth/nav-catalogue.ts).
+export const roles = pgTable('roles', {
+    key: text().primaryKey(),
+    name: text().notNull(),
+    base: text().notNull(),
+    built_in: integer().notNull().default(0),
+    nav_off: jsonb().notNull().default(sql`'[]'::jsonb`),
+    /** Pages beyond the starting role's (migration 0075). */
+    nav_extra: jsonb().notNull().default(sql`'[]'::jsonb`),
+    created_at: bigint({ mode: 'number' }).notNull().default(sql`extract(epoch from now())`),
+    updated_at: bigint({ mode: 'number' }).notNull().default(sql`extract(epoch from now())`),
+}, (t) => [
+    uniqueIndex('roles_name_lower_uq').on(sql`lower(${t.name})`),
+]);
+
+export const departmentRoles = pgTable('department_roles', {
+    department: text().primaryKey(),
+    role_key: text().notNull().references(() => roles.key, { onDelete: 'cascade' }),
+    updated_at: bigint({ mode: 'number' }).notNull().default(sql`extract(epoch from now())`),
+});
 
 export const agents = pgTable('agents', {
     id: text().primaryKey(),
@@ -1712,6 +1738,8 @@ export const users = pgTable('users', {
 export const pgSchema = {
   adminSessions,
   adminUsers,
+  roles,
+  departmentRoles,
   agents,
   alerts,
   analyticsSnapshots,

@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getUseCase, type UseCase } from '@/lib/usecases/queries';
@@ -51,11 +52,12 @@ export async function resolveSkillDraftModel(): Promise<string | undefined> {
   return m || undefined;
 }
 
-export async function gate(request: NextRequest, params: Promise<{ id: string }>): Promise<Gate> {
+/** `nav`: the pages the route serves; the zip is also the Board card's download. */
+export async function gate(request: NextRequest, params: Promise<{ id: string }>, nav: readonly string[] = ['usecases.overview']): Promise<Gate> {
   if ((await getAllConfig()).useCasesEnabled !== true) return { ok: false, res: NextResponse.json({ error: 'Not found' }, { status: 404 }) };
   const session = await getAdminSession(request);
   if (!session.authenticated) return { ok: false, res: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
-  if (!canAccessPulseAdmin(session.role)) return { ok: false, res: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) };
+  if (!grantPage(session, nav) || !canAccessPulseAdmin(session.role)) return { ok: false, res: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) };
   const { id } = await params;
   const uc = await getUseCase(decodeURIComponent(id));
   if (!uc) return { ok: false, res: NextResponse.json({ error: 'Not found' }, { status: 404 }) };

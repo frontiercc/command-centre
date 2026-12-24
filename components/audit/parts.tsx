@@ -59,3 +59,8 @@ export function SectionHead({ title, count }: { title: string; count?: ReactNode
 export function Mono({ children, title }: { children: ReactNode; title?: string }) {
   return <span title={title} className="font-mono text-[12px] text-[#4D4D4D] bg-white border border-[#EAEAEA] rounded-[6px] px-1.5 py-px break-all">{children}</span>;
 }
+
+/** Shown where text is withheld for the viewer's role (Admin → Roles). */
+export function WithheldText() {
+  return <span className="text-[13px] text-[#8F8F8F]">Prompt text not shown for your role</span>;
+}

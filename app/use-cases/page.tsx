@@ -15,6 +15,7 @@ import { surfaceLabels, surfaceOf } from '@/lib/usecases/dept-boxes';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { PageBody, Toolbar, Panel, PanelFoot, T, Tag, Pill, B, Notice, Empty, Bar, cx, Muted, LOAD_FAILED } from '@/components/precision/ui';
 import { sharedGet } from '@/components/shared/shared-get';
+import { pageRole } from '@/lib/auth/nav-catalogue';
 
 interface UseCase {
   id: string;
@@ -148,7 +149,7 @@ export default function UseCasesRegisterPage() {
       .then(r => r.json())
       .then(data => {
         if (!data.authenticated) { router.replace('/'); return; }
-        const role = data.user?.role ?? '';
+        const role = pageRole(data.user, 'usecases.overview');
         if (role !== 'admin' && role !== 'manager') { router.replace('/'); return; }
         setChecked(true);
       })

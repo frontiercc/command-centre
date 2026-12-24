@@ -9,11 +9,14 @@
 // This rule covers FinOps and Spend Review only. Code and Work Pulse show a
 // person's spend under their own visibility rules (viewers organisation-wide,
 // contributors their own department), and that is deliberate.
-import { canAccessPulseAdmin, type AdminSessionResult } from '@/lib/auth/admin-auth';
+import type { AdminSessionResult } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
+import { sessionCan } from '@/lib/auth/nav-access';
 
 export async function canViewSpendReview(session: AdminSessionResult, userId: string): Promise<boolean> {
   if (!session.authenticated) return false;
-  if (canAccessPulseAdmin(session.role)) return true;
+  // Anyone's review needs Spend Review on the caller's role; a person's own
+  // review is always theirs to read.
+  if (sessionCan(session, 'finops.spendreview')) return true;
   return (await ownUserId(session)) === userId;
 }

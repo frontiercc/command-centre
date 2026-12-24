@@ -12,6 +12,7 @@ import { ToastProvider } from "@/components/shared/ToastProvider";
 import DbStatusBanner from "@/components/shared/DbStatusBanner";
 import MobileTopBar from "@/components/layout/MobileTopBar";
 import MobileTabBar from "@/components/layout/MobileTabBar";
+import NavGuard from "@/components/layout/NavGuard";
 import { getTheme } from "@/lib/theme";
 import { ThemeProvider } from "@/components/layout/ThemeContext";
 import AskDrawer from "@/components/ask/AskDrawer";
@@ -58,7 +59,7 @@ export default async function RootLayout({
           <Sidebar theme={theme} />
           <MobileTopBar theme={theme} />
           <main className="ccc-main ml-0 lg:ml-64 min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0">
-            <ToastProvider>{children}</ToastProvider>
+            <ToastProvider><NavGuard>{children}</NavGuard></ToastProvider>
           </main>
           <MobileTabBar />
           <AskDrawer />

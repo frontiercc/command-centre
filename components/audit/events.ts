@@ -19,6 +19,8 @@ export interface AuditEvent {
   flagged: number;
   flag_reason: string | null;
   pii_verdict_reason?: string | null;
+  /** The text is withheld for this viewer's role (Admin → Roles). */
+  text_withheld?: boolean;
   occurred_at: number;
   ingested_at: number;
   session_id?: string;
@@ -93,6 +95,7 @@ export interface CoworkMessage {
   prompt_id: string | null;
   content_preview: string | null;
   content_full: string | null;
+  text_withheld?: boolean;
   tool_name: string | null;
   tool_input_preview: string | null;
   tool_output_preview: string | null;
@@ -113,6 +116,7 @@ export interface CoworkMessage {
 export const answeredBy = (source: string | null | undefined) => (source === 'codex' ? 'Codex' : source === 'chatgpt_chat' || source === 'chatgpt_work' ? 'ChatGPT' : 'Claude');
 
 export interface ChatThreadMessage {
+  text_withheld?: boolean;
   id: string;
   role: 'user' | 'assistant';
   content: string;

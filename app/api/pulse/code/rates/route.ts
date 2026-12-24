@@ -8,6 +8,7 @@ import { codeUsageIn, OPEN_END, readCodeUsage } from '@/lib/pulse/code/usage-dai
 import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { setConfigValue } from '@/lib/config';
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!['admin', 'manager'].includes(session.role ?? '')) {
+  if ((!grantPage(session, ['code.overview', 'admin.code']) || !['admin', 'manager'].includes(session.role ?? ''))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

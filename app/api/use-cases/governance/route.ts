@@ -6,6 +6,7 @@ import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessOrgOverview } from '@/lib/auth/admin-auth';
 import { governanceView } from '@/lib/usecases/governance';
 import { keptFigures } from '@/lib/kept-figures';
+import { grantPage } from '@/lib/auth/nav-access';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +22,7 @@ export async function GET(request: NextRequest) {
   }
   // Deliberately looser than sibling /api/use-cases/* routes (canAccessPulseAdmin,
   // admin|manager): this read-only rollup opens to viewer-role CIOs as well.
-  if (!canAccessOrgOverview(session.role)) {
+  if ((!grantPage(session, ['usecases.governance']) || !canAccessOrgOverview(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

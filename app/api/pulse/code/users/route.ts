@@ -8,6 +8,7 @@ import { getAdminSession, canAccessCodePulse, isDeptScoped, canAccessPulseAdmin 
 import { ownUserId } from '@/lib/auth/own-user';
 import { keptFigures } from '@/lib/kept-figures';
 import { buildCodeUsersList } from '@/lib/pulse/code/users-list';
+import { grantPage } from '@/lib/auth/nav-access';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCodePulse(session.role)) {
+  if ((!grantPage(session, ['code.users', 'code.dept']) || !canAccessCodePulse(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

@@ -84,6 +84,8 @@ export default function AuditPage() {
   // Filters — department
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [, setSessionDepartment] = useState<string | null>(null);
+  // A role with prompt text switched off searches by message ID only (the API ignores other text).
+  const [promptsHidden, setPromptsHidden] = useState(false);
 
   // Load user list for the filter dropdown
   const [users, setUsers] = useState<Array<{ id: string; display_name: string | null; email: string; department?: string | null }>>([]);
@@ -95,6 +97,9 @@ export default function AuditPage() {
       .catch(() => {});
     sharedGet('/api/admin/session').then(r => r.json()).then(data => {
       setSessionDepartment(data?.user?.department ?? null);
+      // Prompt text needs its own tick (Admin → Roles); without it the search matches message IDs only.
+      const pages: string[] | null = Array.isArray(data?.user?.navPages) ? data.user.navPages : null;
+      setPromptsHidden(data?.user?.role !== 'admin' && (pages ? !pages.includes('prompts') : Array.isArray(data?.user?.navOff) && data.user.navOff.includes('prompts')));
     }).catch(() => {});
   }, []);
 
@@ -276,7 +281,7 @@ export default function AuditPage() {
 
         {/* Search and filters */}
         <AuditFilters
-          searchQuery={searchQuery} setSearchQuery={setSearchQuery}
+          searchQuery={searchQuery} setSearchQuery={setSearchQuery} promptsHidden={promptsHidden}
           product={product} setProduct={setProduct}
           sourceFilter={sourceFilter} setSourceFilter={setSourceFilter}
           userFilter={userFilter} setUserFilter={setUserFilter}

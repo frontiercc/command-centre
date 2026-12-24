@@ -8,6 +8,7 @@ import { errorResponse } from '@/lib/api/errors';
 import { aiFailureOptions } from '@/lib/anthropic/grounded-json';
 import { and, eq, gte } from 'drizzle-orm';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue, setConfigValue } from '@/lib/config';
@@ -65,17 +66,20 @@ export async function POST(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
-  const pulseAdmin = canAccessPulseAdmin(session.role);
-
   let body: { type: string; userId?: string; dept?: string };
   try {
     body = await request.json();
   } catch {
-    return pulseAdmin
+    return canAccessPulseAdmin(session.role)
       ? NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
       : NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
-  if (!pulseAdmin) {
+  // Each kind belongs to the page that shows it: one person's to Users, a department's to
+  // Departments, the organisation's and everyone's to the Overview.
+  const page = body?.type === 'user' ? grantPage(session, ['pulse.users', 'admin.pulse'])
+    : body?.type === 'dept' ? grantPage(session, ['pulse.dept', 'admin.pulse'])
+    : grantPage(session, ['pulse.overview', 'admin.pulse']);
+  if (!page || !canAccessPulseAdmin(session.role)) {
     const own = body?.type === 'user' && typeof body.userId === 'string' && body.userId !== ''
       && (await ownUserId(session)) === body.userId;
     if (!own) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });

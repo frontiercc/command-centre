@@ -46,22 +46,26 @@ export function canSeeUseCasesOverview(role: string, useCasesEnabled: boolean): 
   return useCasesEnabled && isAdminOrManager(role);
 }
 
-export function visibleMobileNavItems(role: string, flags: NavFlags): MobileNavItem[] {
+/**
+ * `navPages`: every page the role can open (Admin → Roles), when the hub sends
+ * it; otherwise the starting role's rule, minus `navOff`.
+ */
+export function visibleMobileNavItems(role: string, flags: NavFlags, navOff: readonly string[] = [], navPages?: readonly string[] | null): MobileNavItem[] {
+  const has = (key: string, starting: boolean) =>
+    role === 'admin' ? starting : navPages ? navPages.includes(key) : starting && !navOff.includes(key);
   const items: MobileNavItem[] = [];
-  if (isCorePlatformRole(role)) {
-    items.push({ href: '/', label: 'Home', icon: 'grid' });
-    items.push({ href: '/alerts', label: 'Alerts', icon: 'bell' });
-  }
-  if (canSeeFinOps(role, flags.chargebackEnabled)) {
+  if (has('dashboard', isCorePlatformRole(role))) items.push({ href: '/', label: 'Home', icon: 'grid' });
+  if (has('alerts', isCorePlatformRole(role))) items.push({ href: '/alerts', label: 'Alerts', icon: 'bell' });
+  if (flags.chargebackEnabled && has('finops.overview', canSeeFinOps(role, true))) {
     items.push({ href: '/finops', label: 'FinOps', icon: 'currency' });
   }
-  if (canSeeCoworkOverview(role)) {
+  if (has('pulse.overview', canSeeCoworkOverview(role))) {
     items.push({ href: '/pulse/cio', label: 'Work', icon: 'pulse' });
   }
-  if (canSeeCodeOverview(role)) {
+  if (has('code.overview', canSeeCodeOverview(role))) {
     items.push({ href: '/pulse/code', label: 'Developer', icon: 'code' });
   }
-  if (canSeeUseCasesOverview(role, flags.useCasesEnabled)) {
+  if (flags.useCasesEnabled && has('usecases.overview', canSeeUseCasesOverview(role, true))) {
     items.push({ href: '/use-cases', label: 'Use Cases', icon: 'file-text' });
   }
   return items;

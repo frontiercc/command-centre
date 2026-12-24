@@ -31,9 +31,9 @@ export async function GET(request: NextRequest) {
   try {
     const found = await searchAgentActions({
       fromS: Math.floor(fromS), toS: Math.floor(toS), person: field('person'), machine: field('machine'), command: field('command'),
-      tool: field('tool'), problemsOnly: q.get('problems') === '1', department: scopedDepartment(gate.session),
+      tool: field('tool'), hideText: !gate.showText, problemsOnly: q.get('problems') === '1', department: scopedDepartment(gate.session),
     });
-    return NextResponse.json({ recording: await agentActionsOn(), ...found });
+    return NextResponse.json({ recording: await agentActionsOn(), textWithheld: !gate.showText, ...found });
   } catch (err) {
     return errorResponse('audit/agent-actions', err);
   }

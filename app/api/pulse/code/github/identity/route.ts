@@ -10,6 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 
@@ -30,7 +31,7 @@ function normaliseIdentity(raw: string): string | null {
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['admin', 'manager'].includes(session.role ?? '')) {
+  if ((!grantPage(session, ['code.overview']) || !['admin', 'manager'].includes(session.role ?? ''))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   const client = await getTypedClient();

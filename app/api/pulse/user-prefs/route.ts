@@ -10,19 +10,25 @@
 // call with no withTx.
 import { NextRequest, NextResponse } from 'next/server';
 import { eq, sql } from 'drizzle-orm';
-import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { getAdminSession, canAccessPulseAdmin, type AdminSessionResult } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
+import { grantPage, sessionCanAny } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 
 export const dynamic = 'force-dynamic';
 
-async function resolveUserId(request: NextRequest, session: Awaited<ReturnType<typeof getAdminSession>>): Promise<string | null> {
-  const queryUserId = request.nextUrl.searchParams.get('userId');
-  if (queryUserId && canAccessPulseAdmin(session.role)) {
-    return queryUserId;
+/**
+ * Whose preferences: the caller's own, which need their own page or Users, or (?userId=) someone
+ * else's, which need Users or Admin → Work Pulse and an admin's or manager's rights.
+ */
+async function resolveUserId(request: NextRequest, session: AdminSessionResult): Promise<{ userId: string | null } | 'refused'> {
+  const asked = request.nextUrl.searchParams.get('userId');
+  const mine = await ownUserId(session);
+  if (asked && asked !== mine) {
+    return grantPage(session, ['pulse.users', 'admin.pulse']) && canAccessPulseAdmin(session.role) ? { userId: asked } : 'refused';
   }
-  return ownUserId(session);
+  return sessionCanAny(session, ['pulse.me', 'pulse.users', 'admin.pulse']) ? { userId: mine } : 'refused';
 }
 
 export async function GET(request: NextRequest) {
@@ -30,8 +36,9 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-
-  const userId = await resolveUserId(request, session);
+  const who = await resolveUserId(request, session);
+  if (who === 'refused') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const userId = who.userId;
   if (!userId) {
     return NextResponse.json({ target_dds: null, pulse_start_at: null });
   }
@@ -55,8 +62,9 @@ export async function POST(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-
-  const userId = await resolveUserId(request, session);
+  const who = await resolveUserId(request, session);
+  if (who === 'refused') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const userId = who.userId;
   if (!userId) {
     return NextResponse.json({ error: 'User not found' }, { status: 404 });
   }

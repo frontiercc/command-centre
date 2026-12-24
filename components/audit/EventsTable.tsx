@@ -10,6 +10,7 @@ import { PRODUCT_LABEL, productFullName, type WorkProduct } from '@/lib/pulse/co
 import { isOpenAiSource } from '@/lib/openai/sources';
 import { productLabel, productOf } from '@/lib/dashboard/vendor';
 import { RETENTION_MARKER, cleanUserName, formatEventType, type AuditEvent } from './events';
+import { WithheldText } from './parts';
 
 function SourceCell({ event }: { event: AuditEvent }) {
   if (isOpenAiSource(event._source)) return <>OpenAI Compliance API</>;
@@ -99,7 +100,7 @@ export default function EventsTable({ events, selectedEvent, handleEventClick, h
                     </td>
                     <td className={`${T.td} whitespace-nowrap`}>{formatEventType(event.event_type)}</td>
                     <td className={`${T.tdMute} hidden lg:table-cell max-w-[280px] truncate`}>
-                      {event.content_preview === RETENTION_MARKER ? (
+                      {event.text_withheld ? <WithheldText /> : event.content_preview === RETENTION_MARKER ? (
                         <span className="text-[#8F8F8F]">Content removed under the retention policy</span>
                       ) : (
                         event.content_preview || 'none'

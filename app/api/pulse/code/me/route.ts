@@ -11,8 +11,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
-import { getAdminSession, isDeptScoped, canAccessCodePulse } from '@/lib/auth/admin-auth';
+import { getAdminSession, isDeptScoped } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
+import { personPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getCodeModelRates, priceTokens } from '@/lib/pulse/code/rates';
@@ -36,7 +37,10 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCodePulse(session.role)) {
+  const queryUserId = request.nextUrl.searchParams.get('userId');
+  const mine = await ownUserId(session);
+  const own = !queryUserId || queryUserId === mine;
+  if (!personPage(session, own, 'code.me', 'code.users')) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -48,8 +52,7 @@ export async function GET(request: NextRequest) {
   const csc = schema.codeSessionClassifications;
 
   let userId: string | null = null;
-  const queryUserId = request.nextUrl.searchParams.get('userId');
-  if (queryUserId) {
+  if (!own && queryUserId) {
     if (session.role === 'admin' || session.role === 'manager') {
       userId = queryUserId;
     } else if (isDeptScoped(session.role) && session.department) {
@@ -71,9 +74,10 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
     }
-    if (!userId) userId = await ownUserId(session);
+    // Refused outright: falling back to the caller would show their figures under a colleague's name.
+    if (!userId) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   } else {
-    userId = await ownUserId(session);
+    userId = mine;
   }
 
   if (!userId) {
@@ -379,7 +383,7 @@ export async function GET(request: NextRequest) {
   };
 
   // Person-level human time: admins and managers for anyone, everyone else for themselves only.
-  const seesPerson = session.role === 'admin' || session.role === 'manager' || userId === (await ownUserId(session));
+  const seesPerson = session.role === 'admin' || session.role === 'manager' || userId === mine;
   const humanTime = seesPerson ? await readHumanTime('code', [userId], vendor) : null;
   // Link to this person's Spend Review, for whoever may open it
   // (lib/finance/spend-review-access.ts); it lives under FinOps and is hidden with it.

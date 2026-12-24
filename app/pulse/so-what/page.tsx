@@ -12,6 +12,7 @@ import Link from 'next/link';
 import TargetsBlock from '@/components/pulse/TargetsBlock';
 import type { TargetRow } from '@/lib/pulse/targets-core';
 import { useSearchParams } from 'next/navigation';
+import { useSessionAccess } from '@/components/shared/useSessionRole';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { PageBody, Panel, Notice, Tag, B, cx } from '@/components/precision/ui';
@@ -88,6 +89,7 @@ export default function WorkSoWhatPage() {
 
 function SoWhatBody() {
   const params = useSearchParams();
+  const { can } = useSessionAccess();
   const [data, setData] = useState<(SoWhat & { department: string | null; targets?: TargetRow[] }) | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -198,7 +200,7 @@ function SoWhatBody() {
           </div>
         </Panel>
 
-        <div className="flex justify-end -mb-2"><Link href="/pulse/board-pack" className={B.link}>Print a board pack</Link></div>
+        {can('boardpack') && <div className="flex justify-end -mb-2"><Link href="/pulse/board-pack" className={B.link}>Print a board pack</Link></div>}
         {loading && <LoadingSpinner />}
         {error && <Notice tone="warn" title="Not available.">{error}</Notice>}
         {failed && <Notice tone="warn" title="Not saved.">{failed}</Notice>}

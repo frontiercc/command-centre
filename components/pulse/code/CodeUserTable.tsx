@@ -7,7 +7,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { T, cx } from '@/components/precision/ui';
 import { formatTokens, formatCurrency } from '@/components/pulse/code/CodeStatStrip';
-import { useSessionRole } from '@/components/shared/useSessionRole';
+import { useSessionAccess } from '@/components/shared/useSessionRole';
 
 export interface CodeUserRow {
   user_id: string;
@@ -44,8 +44,7 @@ export default function CodeUserTable({ users, showDepartment = true, githubBasi
   const [sortKey, setSortKey] = useState<SortKey>('spend_usd');
   const [asc, setAsc] = useState(false);
   // Developer Pulse Users refuses viewers, so a viewer sees names without a link.
-  const role = useSessionRole();
-  const canOpen = role !== '' && role !== 'viewer';
+  const canOpen = useSessionAccess().can('code.users');
 
   const sorted = [...users].sort((a, b) => {
     const av = a[sortKey] ?? -1;

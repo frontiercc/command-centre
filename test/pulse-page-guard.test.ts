@@ -5,6 +5,7 @@
 // not on one that cannot load. The menu is the list of what each role may open.
 import { describe, it, expect } from 'vitest';
 import { pulsePageRedirect } from '@/lib/nav/pulse-pages';
+import { rolePages } from '@/lib/auth/nav-catalogue';
 
 describe('Pulse pages outside the menu', () => {
   it('sends the code role from Work Pulse to My Developer Pulse', () => {
@@ -46,5 +47,21 @@ describe('Pulse pages outside the menu', () => {
     expect(pulsePageRedirect('code', '/pulse/use-cases')).toBeNull();
     expect(pulsePageRedirect('code', '/library')).toBeNull();
     expect(pulsePageRedirect('', '/pulse/cio')).toBeNull();
+  });
+
+  it('opens a page an admin has added to the role, and leaves the others as they were', () => {
+    const pages = rolePages('pulse', [], ['code.overview', 'pulse.sowhat']);
+    expect(pulsePageRedirect('pulse', '/pulse/code', pages)).toBeNull();
+    expect(pulsePageRedirect('pulse', '/pulse/so-what', pages)).toBeNull();
+    expect(pulsePageRedirect('pulse', '/pulse/cio', pages)).toBe('/pulse/me');
+    expect(pulsePageRedirect('pulse', '/pulse/person/u1', pages)).toBeNull();
+    // Switched off from the role's own: the page guard says so, without a redirect.
+    expect(pulsePageRedirect('pulse', '/pulse/me', rolePages('pulse', ['pulse.me']))).toBeNull();
+  });
+
+  it('sends each unchanged role exactly where it went before', () => {
+    const paths = ['/pulse/me', '/pulse/cio', '/pulse/dept', '/pulse/people', '/pulse/person/u1', '/pulse/code', '/pulse/code/me', '/pulse/code/dept', '/pulse/code/value', '/pulse/code/framework'];
+    for (const role of ['admin', 'manager', 'viewer', 'pulse', 'cowork', 'code'])
+      for (const p of paths) expect(pulsePageRedirect(role, p, rolePages(role)), `${role} ${p}`).toBe(pulsePageRedirect(role, p));
   });
 });

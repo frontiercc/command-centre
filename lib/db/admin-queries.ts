@@ -45,6 +45,10 @@ export interface AdminUserRow {
   last_login_at: number | null;
   totp_enabled: number;
   sso_enabled: number;
+  /** A custom role built on `role` (migration 0075). */
+  custom_role?: string | null;
+  /** 1 = follows the department's role when the department has one. */
+  role_from_department?: number | null;
 }
 
 export interface AdminSessionRow {
@@ -95,12 +99,18 @@ export async function createAdminUser({
   displayName,
   role,
   department,
+  customRole,
+  followDepartment,
 }: {
   email: string;
   passwordHash: string;
   displayName?: string | null;
   role?: UserRole;
   department?: string | null;
+  /** A custom role built on `role` (lib/auth/roles.ts). */
+  customRole?: string | null;
+  /** Follow the department's role; an admin choosing a role sets false. */
+  followDepartment?: boolean;
 }): Promise<AdminUserRow> {
   const id = uuidv4();
   const normalizedEmail = email.toLowerCase().trim();
@@ -116,6 +126,8 @@ export async function createAdminUser({
     role: role ?? 'viewer',
     department: department ?? null,
     sso_enabled: 1,
+    custom_role: customRole ?? null,
+    role_from_department: followDepartment && role !== 'admin' ? 1 : 0,
   });
 
   return (await findAdminById(id)) as AdminUserRow;
@@ -192,7 +204,9 @@ export async function updateAdminRole(id: string, role: UserRole): Promise<boole
   const nowS = Math.floor(Date.now() / 1000);
   const result = await db
     .update(schema.adminUsers)
-    .set({ role, updated_at: nowS })
+    // Choosing a built-in role is a deliberate choice: it replaces any custom
+    // role and stops the account following its department.
+    .set({ role, custom_role: null, role_from_department: 0, updated_at: nowS })
     .where(eq(schema.adminUsers.id, id));
   return rowsAffected(result) > 0;
 }
@@ -352,6 +366,8 @@ export async function findValidSession(
       u_last_login_at: schema.adminUsers.last_login_at,
       u_totp_enabled: schema.adminUsers.totp_enabled,
       u_sso_enabled: schema.adminUsers.sso_enabled,
+      u_custom_role: schema.adminUsers.custom_role,
+      u_role_from_department: schema.adminUsers.role_from_department,
     })
     .from(schema.adminSessions)
     .innerJoin(schema.adminUsers, eq(schema.adminUsers.id, schema.adminSessions.user_id))
@@ -394,6 +410,8 @@ export async function findValidSession(
     last_login_at: row.u_last_login_at,
     totp_enabled: row.u_totp_enabled ?? 0,
     sso_enabled: row.u_sso_enabled ?? 0,
+    custom_role: row.u_custom_role ?? null,
+    role_from_department: row.u_role_from_department ?? 0,
   };
 
   return { ...session, user };

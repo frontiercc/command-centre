@@ -8,7 +8,7 @@
 import { Notice, Tag } from '@/components/precision/ui';
 import { shownContent } from '@/lib/retention/marker';
 import { formatEventType, timeOf, type AuditEvent } from './events';
-import { Bubble, FlaggedMark, NoteBox, SectionHead } from './parts';
+import { Bubble, FlaggedMark, NoteBox, SectionHead, WithheldText } from './parts';
 
 export function ChatPromptPanel({ selectedEvent }: { selectedEvent: AuditEvent }) {
   return (
@@ -19,7 +19,7 @@ export function ChatPromptPanel({ selectedEvent }: { selectedEvent: AuditEvent }
         header={<>User · <span className="tabular-nums">{timeOf(selectedEvent.occurred_at)}</span>{selectedEvent.flagged ? <FlaggedMark /> : null}</>}
       >
         <div className="text-[14px] leading-[1.5] text-[#0A0A0A] whitespace-pre-wrap break-words">
-          {shownContent(selectedEvent.content_preview) || 'No content captured'}
+          {selectedEvent.text_withheld ? <WithheldText /> : shownContent(selectedEvent.content_preview) || 'No content captured'}
         </div>
       </Bubble>
 
@@ -70,7 +70,7 @@ export function CodeEventPanel({ selectedEvent }: { selectedEvent: AuditEvent })
         header={<>{formatEventType(selectedEvent.event_type)} ·<span className="tabular-nums">{timeOf(selectedEvent.occurred_at)}</span>{selectedEvent.flagged ? <FlaggedMark /> : null}</>}
       >
         <div className="text-[14px] leading-[1.5] text-[#0A0A0A] whitespace-pre-wrap break-words">
-          {shownContent(selectedEvent.content_preview) || 'No content captured'}
+          {selectedEvent.text_withheld ? <WithheldText /> : shownContent(selectedEvent.content_preview) || 'No content captured'}
         </div>
       </Bubble>
 

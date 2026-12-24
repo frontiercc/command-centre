@@ -27,6 +27,7 @@ import { vendorClause } from '@/lib/dashboard/product-sql';
 import { monthSpend } from '@/lib/finance/month-spend';
 import { humanTimeOn } from '@/lib/pulse/human-time-flags';
 import { buildFrontierView } from '@/lib/pulse/frontier-view';
+import { grantPage, roleCacheKey, sessionCan } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getDocSessions } from '@/lib/pulse/cowork/doc-sessions';
@@ -56,7 +57,7 @@ export async function GET(
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCoworkPulse(session.role)) {
+  if ((!grantPage(session, ['pulse.dept']) || !canAccessCoworkPulse(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -77,7 +78,7 @@ export async function GET(
     // Built once per team, view, window and viewer (the best-work boxes show admins and managers
     // more, and mark the viewer's own work), then kept for five minutes and refreshed in the
     // background (lib/kept-figures.ts). A result with a part that failed is not kept.
-    const key = ['dept', dept, sp.get('vendor') ?? '', sp.get('weeks') ?? '', sp.get('period') ?? '', session.role ?? '', session.email ?? ''].join('\u0000');
+    const key = ['dept', dept, sp.get('vendor') ?? '', sp.get('weeks') ?? '', sp.get('period') ?? '', roleCacheKey(session), session.email ?? ''].join('\u0000');
     const body = await keptFigures(key, () => buildDept(dept, request, session), { keep: b => b.failed.length === 0, force: sp.get('fresh') === '1' });
     return NextResponse.json(body);
   } catch (err) {
@@ -535,7 +536,7 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
     concentrationDetail,
     skillConcentration,
     frontier,
-    frontierAccess: { canReview: session.role === 'admin', canOpenUseCases: canAccessPulseAdmin(session.role) },
+    frontierAccess: { canReview: session.role === 'admin', canOpenUseCases: sessionCan(session, 'usecases.overview') },
     deptBriefing: deptBriefing ?? null,
     vendor,
     openaiPresent,

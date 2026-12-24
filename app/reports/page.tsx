@@ -56,6 +56,9 @@ export default function ReportsPage() {
   // offering something that would generate nothing.
   const [flags, setFlags] = useState<{ chargebackEnabled?: boolean; useCasesEnabled?: boolean; gdprApplicable?: boolean; lgpdApplicable?: boolean; humanTimeEnabled?: boolean }>({});
   const [role, setRole] = useState<string | null>(null);
+  // Pages switched off for the role (Admin → Roles): each cost section follows its FinOps page.
+  const [navOff, setNavOff] = useState<string[]>([]);
+  const [navPages, setNavPages] = useState<string[] | null>(null);
   useEffect(() => {
     fetchConfigOnce()
       .then(cfg => {
@@ -70,13 +73,22 @@ export default function ReportsPage() {
       .catch(() => {});
     sharedGet('/api/admin/session')
       .then(r => (r.ok ? r.json() : null))
-      .then(s => { if (s?.user?.role) setRole(String(s.user.role)); })
+      .then(s => {
+        if (s?.user?.role) setRole(String(s.user.role));
+        if (Array.isArray(s?.user?.navOff)) setNavOff(s.user.navOff);
+        if (Array.isArray(s?.user?.navPages)) setNavPages(s.user.navPages);
+      })
       .catch(() => {});
   }, []);
 
   const visibleSections = useMemo(
-    () => availableSections(flags, role === 'admin' || role === 'manager'),
-    [flags, role],
+    () => {
+      // Each cost section follows its FinOps page on the role (Admin → Roles).
+      const has = (key: string) => role === 'admin' || (navPages ? navPages.includes(key) : role === 'manager' && !navOff.includes(key));
+      return availableSections(flags, has('finops.overview') || has('finops.spendreview'))
+        .filter(s => (s.id !== 'finops' || has('finops.overview')) && (s.id !== 'spend_review' || has('finops.spendreview')));
+    },
+    [flags, role, navOff, navPages],
   );
   const selectedVisibleIds = useMemo(
     () => visibleSections.filter(s => selectedSections.has(s.id)).map(s => s.id),

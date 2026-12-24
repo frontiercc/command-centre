@@ -9,7 +9,7 @@ import { Fragment } from 'react';
 import { Tag } from '@/components/precision/ui';
 import { shownContent } from '@/lib/retention/marker';
 import { RETENTION_MARKER, timeOf, type ChatThreadMessage, type CoworkMessage } from './events';
-import { Bubble, FlagLine, FlaggedMark, MetaRow } from './parts';
+import { Bubble, FlagLine, FlaggedMark, MetaRow, WithheldText } from './parts';
 
 /** The opening of the AI's reply under the prompt it answers: at most the first 50 words are kept. */
 function ReplyOpening({ msg, by }: { msg: CoworkMessage; by: string }) {
@@ -74,7 +74,7 @@ export function ChatThread({ messages }: { messages: ChatThreadMessage[] }) {
             header={<>User · <span className="tabular-nums">{timeOf(msg.occurred_at)}</span>{msg.flagged ? <FlaggedMark /> : null}</>}
           >
             <div className="text-[14px] leading-[1.5] text-[#0A0A0A] whitespace-pre-wrap break-words">
-              {msg.content === RETENTION_MARKER ? (
+              {msg.text_withheld ? <WithheldText /> : msg.content === RETENTION_MARKER ? (
                 <span className="text-[13px] text-[#8F8F8F]">Content removed under the retention policy</span>
               ) : (
                 msg.content || <span className="text-[#8F8F8F]">No content captured</span>
@@ -146,7 +146,7 @@ export function CoworkThread({ messages, by }: { messages: CoworkMessage[]; by: 
               >
                 {/* Content — show preview with expandable full text for long messages */}
                 <div className={`text-[14px] leading-[1.5] whitespace-pre-wrap break-words ${isUser ? 'text-[#0A0A0A]' : 'text-[#333333]'}`}>
-                  {msg.content_preview === RETENTION_MARKER ? (
+                  {msg.text_withheld ? <WithheldText /> : msg.content_preview === RETENTION_MARKER ? (
                     <span className="text-[13px] text-[#8F8F8F]">Content removed under the retention policy</span>
                   ) : msg.content_full && msg.content_full.length > 300 ? (
                     <details>

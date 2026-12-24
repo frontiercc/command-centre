@@ -128,6 +128,14 @@ docker compose exec -T postgres pg_dump -U ccc -d ccc > command-centre-backup.sq
 
 On Windows, run the backup and restore commands in Command Prompt, not PowerShell.
 
+### Upgrading from 1.8.14 to 1.9.0
+
+- **Back up first.** The first start adds two tables and two columns to the database (migration 0075). Updates go forward only, so going back means restoring the backup.
+- **Managers can now open Admin → Developer Pulse**, as they can Admin → Work Pulse: the figures and Generate briefing, not the settings. Untick it for Manager on **Admin → Roles** if you don't want this.
+- **Everyone else keeps the access they have** until an administrator changes a role.
+- **Everyone who has the Pulse role now follows their department**, along with people added automatically. That changes nothing until you give a department a role.
+- **The weekly digest preview is for administrators only**, like the page it is on.
+
 ### Upgrading from 1.8.11 to 1.8.12
 
 - **Rebuild the Hub and the collector** to pick up the latest security fixes. `docker compose up -d --build` now fetches the newest Node.js each time; on AWS or Azure, build with `--pull`.

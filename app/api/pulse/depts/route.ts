@@ -14,6 +14,7 @@ import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/admin-auth';
 import { rawAll } from '@/lib/db/raw';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 
 
@@ -31,7 +32,7 @@ interface RawDeptRow {
 
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
-  if (!session.authenticated || !canAccessCoworkPulse(session.role)) {
+  if (!session.authenticated || (!grantPage(session, ['pulse.dept', 'admin.pulse']) || !canAccessCoworkPulse(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

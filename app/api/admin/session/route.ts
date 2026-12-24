@@ -28,6 +28,13 @@ export async function GET(request: NextRequest) {
         role: session.role,
         department: session.department ?? null,
         totpEnabled,
+        // The account's role right now (lib/auth/nav-catalogue.ts): the pages
+        // it can open, and of those its starting role's that are switched off.
+        // role above is its starting role.
+        roleKey: session.access?.key ?? session.role,
+        roleName: session.access?.name ?? null,
+        navOff: session.access?.off ?? [],
+        navPages: session.access?.pages ?? null,
       },
     });
   }

@@ -9,12 +9,14 @@ import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
+import { useSessionRole } from '@/components/shared/useSessionRole';
 import CodeClassifierTab from '@/components/pulse/admin/CodeClassifierTab';
 import CodeClassifierHealthTab from '@/components/pulse/admin/CodeClassifierHealthTab';
 import { PageBody, Tabs } from '@/components/precision/ui';
 import FrameworkAdminPanel from '@/components/admin/code-pulse/FrameworkAdminPanel';
 import GithubTab from '@/components/admin/code-pulse/GithubTab';
 import HealthPanel from '@/components/admin/code-pulse/HealthPanel';
+import ManagerOverview from '@/components/admin/code-pulse/ManagerOverview';
 import OverviewTab from '@/components/admin/code-pulse/OverviewTab';
 import RatesPanel from '@/components/admin/code-pulse/RatesPanel';
 import ValueCalibrationsPanel from '@/components/admin/code-pulse/ValueCalibrationsPanel';
@@ -34,7 +36,39 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'classifier-health', label: 'Classifier health' },
 ];
 
+/** What a role other than Admin sees here, as on Admin → Work Pulse: the figures and Generate briefing, not the settings. */
+const VIEW_TABS: Tab[] = ['overview', 'classifier-health', 'data-quality', 'rates'];
+
 function CodePulseAdminContent() {
+  const role = useSessionRole();
+  return role === '' ? <LoadingSpinner /> : role === 'admin' ? <CodePulseSettings /> : <CodePulseView />;
+}
+
+function CodePulseView() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const asked = searchParams.get('tab') as Tab | null;
+  const tab = asked && VIEW_TABS.includes(asked) ? asked : VIEW_TABS[0];
+  return (
+    <>
+      <TopBar title="Developer Pulse admin" subtitle="Briefing, grading, data quality and model rates" />
+      <PageBody>
+        <Tabs
+          label="Developer Pulse admin"
+          tabs={VIEW_TABS.map(id => ({ value: id, label: TABS.find(t => t.id === id)!.label }))}
+          value={tab}
+          onChange={(next: Tab) => router.push(`/admin/code-pulse?tab=${next}`)}
+        />
+        {tab === 'overview' && <ManagerOverview />}
+        {tab === 'classifier-health' && <CodeClassifierHealthTab readOnly />}
+        {tab === 'data-quality' && <HealthPanel />}
+        {tab === 'rates' && <RatesPanel prefillModel={null} readOnly />}
+      </PageBody>
+    </>
+  );
+}
+
+function CodePulseSettings() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const rawTab = searchParams.get('tab');

@@ -19,6 +19,7 @@ import { getTypedClient } from '@/lib/db/client';
 import { getAdminSession, canAccessAuditLog } from '@/lib/auth/admin-auth';
 import { lacksDepartment, noDepartmentResponse } from '@/lib/auth/content-access';
 import { rawAll } from '@/lib/db/raw';
+import { canSeePromptText, grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { getCodeModelRates, priceModelsJson, priceTokens } from '@/lib/pulse/code/rates';
 import { isOpenAiSource, type OpenAiSource } from '@/lib/openai/sources';
@@ -612,6 +613,22 @@ async function getChatEventsForAudit(filters: {
   }
 }
 
+// Rows whose content is only the name of a skill or connector. Every other row's content is what a
+// person typed or what came back, so a new kind of row is withheld until it is listed here.
+const NAME_ONLY_EVENTS = new Set(['cowork_skill_event', 'cowork_mcp_event']);
+function isPromptRow(row: { event_type?: unknown }): boolean {
+  return !NAME_ONLY_EVENTS.has(typeof row.event_type === 'string' ? row.event_type : '');
+}
+
+/** Audit rows with prompt text taken out, for a role with prompt text switched off. */
+function withholdPromptRows(rows: unknown): unknown {
+  const strip = (r: unknown) => {
+    if (!r || typeof r !== 'object' || !isPromptRow(r as { event_type?: unknown })) return r;
+    return { ...(r as object), content_preview: null, pii_verdict_reason: null, text_withheld: true };
+  };
+  return Array.isArray(rows) ? rows.map(strip) : strip(rows);
+}
+
 // Disable Next.js route caching — all API routes read live data from the database
 export const dynamic = 'force-dynamic';
 
@@ -621,8 +638,9 @@ export async function GET(request: NextRequest) {
     await logAccess({ actorId: 'unauthenticated', actorEmail: 'unknown', actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'events', action: 'READ', outcome: 'denied' });
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  // The Audit Log shows people's prompt text: admin and manager only.
-  if (!canAccessAuditLog(session.role)) {
+  // The Audit Log shows people's prompt text: admin and manager only, and only
+  // while their role has the Audit Log switched on.
+  if (!grantPage(session, ['audit']) || !canAccessAuditLog(session.role)) {
     await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'events', action: 'READ', outcome: 'denied' });
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
@@ -634,11 +652,17 @@ export async function GET(request: NextRequest) {
   await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'events', action: 'READ', outcome: 'success', detail: request.nextUrl.search || undefined });
   const params = request.nextUrl.searchParams;
 
+  // A role with prompt text switched off sees every row with the text taken
+  // out. Its search matches ids only: matching on content would reveal text a
+  // word at a time.
+  const showText = canSeePromptText(session);
+  const out = (rows: unknown) => NextResponse.json(showText ? rows : withholdPromptRows(rows));
+
   const id = params.get('id');
   if (id) {
     const event = await getComplianceEventById(id);
     if (!event) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    return NextResponse.json(event);
+    return out(event);
   }
 
   const source = params.get('source'); // 'otel' | 'compliance' | 'openai', or an older value below
@@ -651,7 +675,8 @@ export async function GET(request: NextRequest) {
   const flaggedOnly = params.get('flagged') === 'true';
   const dateFrom = params.get('dateFrom') ? parseInt(params.get('dateFrom')!) : undefined;
   const dateTo = params.get('dateTo') ? parseInt(params.get('dateTo')!) : undefined;
-  const search = params.get('search') || undefined;
+  const rawSearch = params.get('search') || undefined;
+  const search = rawSearch && (showText || UUID_RE.test(rawSearch)) ? rawSearch : undefined;
   const limit = parseInt(params.get('limit') || '100');
   const offset = parseInt(params.get('offset') || '0');
   // Rows each source is read up to when several are merged into one page.
@@ -669,7 +694,7 @@ export async function GET(request: NextRequest) {
   if (app && !AUDIT_APPS.has(app)) return NextResponse.json({ error: 'Unknown app' }, { status: 400 });
   if (app) {
     const messages = await getCoworkEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit, offset, surface: 'cowork', source: arrival, product, app });
-    return NextResponse.json(messages);
+    return out(messages);
   }
   if (product || arrival) {
     const parts = [];
@@ -682,7 +707,7 @@ export async function GET(request: NextRequest) {
     const merged = (await Promise.all(parts)).flat()
       .sort((a, b) => b.occurred_at - a.occurred_at)
       .slice(offset, offset + limit);
-    return NextResponse.json(merged);
+    return out(merged);
   }
 
   if (source === 'agent') {
@@ -692,7 +717,7 @@ export async function GET(request: NextRequest) {
     const merged = [...messages, ...chatEvents]
       .sort((a, b) => b.occurred_at - a.occurred_at)
       .slice(offset, offset + limit);
-    return NextResponse.json(merged);
+    return out(merged);
   }
 
   if (source === 'cowork') {
@@ -701,7 +726,7 @@ export async function GET(request: NextRequest) {
     const merged = [...messages, ...skillsConnectors]
       .sort((a, b) => b.occurred_at - a.occurred_at)
       .slice(offset, offset + limit);
-    return NextResponse.json(merged);
+    return out(merged);
   }
 
   if (source === 'code') {
@@ -710,12 +735,12 @@ export async function GET(request: NextRequest) {
     const merged = [...messages, ...skillsConnectors]
       .sort((a, b) => b.occurred_at - a.occurred_at)
       .slice(offset, offset + limit);
-    return NextResponse.json(merged);
+    return out(merged);
   }
 
   if (source === 'chat') {
     const events = await getChatEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit, offset });
-    return NextResponse.json(events);
+    return out(events);
   }
 
   // Default: merge compliance + cowork + chat events, sorted by time
@@ -725,7 +750,7 @@ export async function GET(request: NextRequest) {
     const merged = [...messages, ...skillsConnectors]
       .sort((a, b) => b.occurred_at - a.occurred_at)
       .slice(offset, offset + limit);
-    return NextResponse.json(merged);
+    return out(merged);
   }
 
   if (surface === 'code') {
@@ -734,12 +759,12 @@ export async function GET(request: NextRequest) {
     const merged = [...messages, ...skillsConnectors]
       .sort((a, b) => b.occurred_at - a.occurred_at)
       .slice(offset, offset + limit);
-    return NextResponse.json(merged);
+    return out(merged);
   }
 
   if (surface === 'chat') {
     const events = await getChatEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit, offset });
-    return NextResponse.json(events);
+    return out(events);
   }
 
   // Merged with the other sources when no surface is chosen: each source is read up to the end of
@@ -754,8 +779,8 @@ export async function GET(request: NextRequest) {
     const merged = [...complianceEvents, ...coworkEvents, ...chatEvents, ...skillsConnectors]
       .sort((a, b) => b.occurred_at - a.occurred_at)
       .slice(offset, offset + limit);
-    return NextResponse.json(merged);
+    return out(merged);
   }
 
-  return NextResponse.json(complianceEvents);
+  return out(complianceEvents);
 }

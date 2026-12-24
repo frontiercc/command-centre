@@ -26,6 +26,7 @@ import { WORK_PULSE_VENDOR_LABELS } from '@/lib/dashboard/vendor';
 import { withTierNames } from '@/lib/pulse/tier-names';
 import { sharedGet } from '@/components/shared/shared-get';
 import { sortByLabel } from '@/lib/ui/alphabetical';
+import { pageRole } from '@/lib/auth/nav-catalogue';
 
 interface PersonalPulseData {
   /** Parts of the response that failed to build, so their panels say so. */
@@ -86,7 +87,7 @@ export default function UsersPickerPage() {
       .then(r => r.json())
       .then(data => {
         if (!data.authenticated) { router.replace('/pulse/me'); return; }
-        const role = data.user?.role ?? '';
+        const role = pageRole(data.user, 'pulse.users');
         // Admins and managers see everyone; cowork and pulse roles see their own
         // department, the rule both routes this page reads already apply.
         if (role !== 'admin' && role !== 'manager' && role !== 'cowork' && role !== 'pulse') {

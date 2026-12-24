@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api/errors';
 import { and, eq, sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue, setConfigValue } from '@/lib/config';
@@ -27,7 +28,7 @@ function rowsAffected(result: unknown): number {
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['admin', 'manager'].includes(session.role ?? '')) {
+  if ((!grantPage(session, ['code.overview', 'admin.code']) || !['admin', 'manager'].includes(session.role ?? ''))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

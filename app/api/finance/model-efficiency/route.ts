@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { buildModelEfficiency } from '@/lib/finance/model-efficiency';
 import { currentPeriod } from '@/lib/finance/period';
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessPulseAdmin(session.role)) {
+  if ((!grantPage(session, ['finops.overview']) || !canAccessPulseAdmin(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   const surface = request.nextUrl.searchParams.get('surface');

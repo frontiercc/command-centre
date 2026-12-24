@@ -19,7 +19,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api/errors';
-import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { getAdminSession } from '@/lib/auth/admin-auth';
 import { getConfigValue } from '@/lib/config';
 import { buildDigest } from '@/lib/digest/build';
 import { renderDigestHtml } from '@/lib/digest/render';
@@ -45,7 +45,7 @@ function watermarkBanner(): string {
 
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
-  if (!session.authenticated || !canAccessPulseAdmin(session.role)) {
+  if (!session.authenticated || session.role !== 'admin') {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

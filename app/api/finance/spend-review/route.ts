@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { errorResponse } from '@/lib/api/errors';
 import { wholeMonths } from '@/lib/finance/months';
@@ -39,7 +40,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const actorIp = request.headers.get('x-forwarded-for') || undefined;
-  if (!canAccessPulseAdmin(session.role)) {
+  if ((!grantPage(session, ['finops.spendreview']) || !canAccessPulseAdmin(session.role))) {
     await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp, resource: 'finance/spend-review', action: 'READ', outcome: 'denied' });
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }

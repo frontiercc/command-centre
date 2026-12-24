@@ -59,7 +59,8 @@ const LIST_CAP = 10;
 // Coaching always renders above model_review, regardless of reach.
 const TYPE_ORDER: Record<ActNextType, number> = { coaching: 0, model_review: 1 };
 
-export async function buildActNext(role: string, nowS: number): Promise<ActNextRow[]> {
+/** `modelReview`: whether the caller's role has FinOps switched on (default: the starting role's rule). */
+export async function buildActNext(role: string, nowS: number, opts: { modelReview?: boolean } = {}): Promise<ActNextRow[]> {
   const rows: ActNextRow[] = [];
 
   // Config gates read once, defensively — a config-read failure disables
@@ -92,7 +93,7 @@ export async function buildActNext(role: string, nowS: number): Promise<ActNextR
 
   // Model review — admin|manager only, and only when FinOps Model Efficiency
   // is enabled. Never a dollar figure here — estCeilingUsd stays on /finops.
-  if (canAccessPulseAdmin(role as UserRole) && financeModelEfficiencyEnabled) {
+  if ((opts.modelReview ?? canAccessPulseAdmin(role as UserRole)) && financeModelEfficiencyEnabled) {
     try {
       const period = currentPeriod(nowS);
       const modelRows: ActNextRow[] = [];

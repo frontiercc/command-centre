@@ -48,6 +48,10 @@ export default function Sidebar({ theme = 'default' }: { theme?: Theme }) {
   const [orgName, setOrgName] = useState('');
   const [isAdmin, setIsAdmin] = useState(false);
   const [userRole, setUserRole] = useState('');
+  // The role's switched-off pages, and its name when it is a custom role (Admin → Roles).
+  const [navOff, setNavOff] = useState<string[]>([]);
+  const [navPages, setNavPages] = useState<string[] | null>(null);
+  const [customRoleName, setCustomRoleName] = useState<string | null>(null);
   const [pulsePending, setPulsePending] = useState(0);
   const [pulseOpen, setPulseOpen] = useState(false);
   const [codePulseOpen, setCodePulseOpen] = useState(false);
@@ -71,6 +75,9 @@ export default function Sidebar({ theme = 'default' }: { theme?: Theme }) {
       const cached = JSON.parse(sessionStorage.getItem(NAV_CACHE_KEY) || 'null');
       if (cached && typeof cached.role === 'string') {
         setUserRole(cached.role);
+        setNavOff(Array.isArray(cached.navOff) ? cached.navOff : []);
+        setNavPages(Array.isArray(cached.navPages) ? cached.navPages : null);
+        setCustomRoleName(typeof cached.customRoleName === 'string' ? cached.customRoleName : null);
         setDisplayName(cached.displayName ?? '');
         setEmail(cached.email ?? '');
         if (cached.orgName) setOrgName(cached.orgName);
@@ -83,7 +90,7 @@ export default function Sidebar({ theme = 'default' }: { theme?: Theme }) {
 
   // The open-alert count, only for roles that can see Alerts: anyone else would be refused.
   useEffect(() => {
-    if (!isCorePlatformRole(userRole)) return;
+    if (userRole === '' || !(navPages ? navPages.includes('alerts') : isCorePlatformRole(userRole))) return;
     const refreshAlertCount = () => {
       sharedGet('/api/alerts/count')
         .then(r => r.ok ? r.json() : Promise.reject())
@@ -101,7 +108,7 @@ export default function Sidebar({ theme = 'default' }: { theme?: Theme }) {
       window.removeEventListener('alertsChanged', refreshAlertCount);
       clearInterval(pollTimer);
     };
-  }, [userRole]);
+  }, [userRole, navPages]);
 
   useEffect(() => {
     fetchConfigOnce()
@@ -121,11 +128,17 @@ export default function Sidebar({ theme = 'default' }: { theme?: Theme }) {
       .then(data => {
         if (data.authenticated) {
           const role = data.user?.role ?? '';
+          const off: string[] = Array.isArray(data.user?.navOff) ? data.user.navOff : [];
+          const pages: string[] | null = Array.isArray(data.user?.navPages) ? data.user.navPages : null;
+          const custom = typeof data.user?.roleKey === 'string' && data.user.roleKey.startsWith('r_') ? (data.user.roleName ?? null) : null;
           setUserRole(role);
+          setNavOff(off);
+          setNavPages(pages);
+          setCustomRoleName(custom);
           setDisplayName(data.user?.displayName ?? '');
           setEmail(data.user?.email ?? '');
           if (role === 'admin' || role === 'manager') setIsAdmin(true);
-          saveNavCache({ role, displayName: data.user?.displayName ?? '', email: data.user?.email ?? '' });
+          saveNavCache({ role, navOff: off, navPages: pages, customRoleName: custom, displayName: data.user?.displayName ?? '', email: data.user?.email ?? '' });
         } else {
           clearNavCache();
           // Signed out, or holding a session that no longer exists: go to
@@ -219,6 +232,7 @@ export default function Sidebar({ theme = 'default' }: { theme?: Theme }) {
     ask: userRole === 'admin' && askEnabled,
     admin: userRole === 'admin' || userRole === 'manager',
     adminHref: userRole === 'admin' ? '/admin/overview' : '/admin/pulse',
+    flags: { useCases: useCasesEnabled, chargeback: chargebackEnabled, openaiOnly },
   };
 
   const logout = async () => {
@@ -232,6 +246,9 @@ export default function Sidebar({ theme = 'default' }: { theme?: Theme }) {
       <PrecisionSidebar
         pathname={pathname}
         userRole={userRole}
+        roleName={customRoleName}
+        navOff={navOff}
+        navPages={navPages}
         vis={vis}
         openAlerts={openAlerts}
         pulsePending={pulsePending}

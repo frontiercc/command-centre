@@ -13,6 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { navForbidden } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { withTx } from '@/lib/db/with-tx';
 import { schema } from '@/lib/db/schema';
@@ -25,6 +26,8 @@ export async function POST(
 ) {
   const session = await getAdminSession(_req);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const navDenied = navForbidden(session, ['library']);
+  if (navDenied) return navDenied;
 
   const { id: idStr } = await params;
   const client = await getTypedClient();

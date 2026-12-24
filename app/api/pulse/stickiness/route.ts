@@ -6,12 +6,13 @@ import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { getAdminSession, canAccessOrgOverview } from '@/lib/auth/admin-auth';
 import { buildStickinessView } from '@/lib/pulse/stickiness';
 import { keptFigures } from '@/lib/kept-figures';
+import { grantPage } from '@/lib/auth/nav-access';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
-  if (!session.authenticated || !canAccessOrgOverview(session.role)) {
+  if (!session.authenticated || (!grantPage(session, ['dashboard']) || !canAccessOrgOverview(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

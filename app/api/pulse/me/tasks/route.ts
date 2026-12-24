@@ -12,8 +12,9 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { eq, inArray, sql, type SQL } from 'drizzle-orm';
-import { getAdminSession, isDeptScoped, canAccessCoworkPulse } from '@/lib/auth/admin-auth';
-import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
+import { getAdminSession, isDeptScoped } from '@/lib/auth/admin-auth';
+import { grantPage, personPage } from '@/lib/auth/nav-access';
+import { promptTextVisibleFor, summariesVisibleFor, logPromptRead } from '@/lib/auth/content-access';
 import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
@@ -35,9 +36,15 @@ const num = (v: unknown) => Number(v ?? 0);
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!canAccessCoworkPulse(session.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   const p = request.nextUrl.searchParams;
+  const asked = p.get('userId');
+  const askedDept = p.get('dept');
+  const mine = await ownUserId(session);
+  const allowed = askedDept
+    ? grantPage(session, ['pulse.dept'])
+    : personPage(session, !asked || asked === mine, 'pulse.me', 'pulse.users');
+  if (!allowed) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const period = (['week', 'month', 'quarter'] as const).includes(p.get('period') as PulsePeriod)
     ? (p.get('period') as PulsePeriod) : 'quarter';
   const kind = (KINDS.includes(p.get('kind') as Kind) ? p.get('kind') : 'realwork') as Kind;
@@ -45,9 +52,6 @@ export async function GET(request: NextRequest) {
   try {
     const client = await getTypedClient();
 
-    const asked = p.get('userId');
-    const askedDept = p.get('dept');
-    const mine = await ownUserId(session);
     // Whose work: one person, or every member of a department.
     let userIds: string[] = [];
     const names = new Map<string, string>();
@@ -78,11 +82,14 @@ export async function GET(request: NextRequest) {
     }
     if (userIds.length === 0) return NextResponse.json({ items: [], textVisible: false });
 
-    // Prompt text and AI summaries: own always, otherwise the Audit Log rule, and logged.
-    const visibleIds = await promptTextVisibleFor(session, userIds.filter(id => id !== mine));
-    if (mine && userIds.includes(mine)) visibleIds.add(mine);
+    // Prompt text and AI summaries: own always, otherwise the Audit Log rule, and logged. A role
+    // without "See prompt text" still gets the summaries.
+    const others = userIds.filter(id => id !== mine);
+    const visibleIds = await promptTextVisibleFor(session, others);
+    const summaryIds = await summariesVisibleFor(session, others);
+    if (mine && userIds.includes(mine)) { visibleIds.add(mine); summaryIds.add(mine); }
     const textVisible = userIds.some(id => visibleIds.has(id));
-    if ([...visibleIds].some(id => id !== mine && userIds.includes(id))) await logPromptRead(request, session, 'pulse/me/tasks');
+    if ([...summaryIds].some(id => id !== mine && userIds.includes(id))) await logPromptRead(request, session, 'pulse/me/tasks');
     const who = sql.join(userIds.map(id => sql`${id}`), sql`, `);
     const nameOf = (id: string) => (askedDept ? names.get(id) ?? null : null);
 
@@ -133,8 +140,8 @@ export async function GET(request: NextRequest) {
         items: rows.map(r => ({
           sessionId: r.session_id, at: num(r.at), name: nameOf(r.user_id),
           humanMinutes: num(r.likely), claudeMinutes: num(r.secs) / 60,
-          description: visibleIds.has(r.user_id) ? r.description : null,
-          outputs: visibleIds.has(r.user_id) ? r.outputs : null,
+          description: summaryIds.has(r.user_id) ? r.description : null,
+          outputs: summaryIds.has(r.user_id) ? r.outputs : null,
         })),
         textVisible,
       });
@@ -159,8 +166,8 @@ export async function GET(request: NextRequest) {
       items: rows.map(r => ({
         sessionId: r.session_id, at: num(r.at), tier: num(r.tier), taskType: r.task_type, name: nameOf(r.user_id),
         text: visibleIds.has(r.user_id) ? (r.text ?? null) : null,
-        description: visibleIds.has(r.user_id) ? r.description : null,
-        outputs: visibleIds.has(r.user_id) ? r.outputs : null,
+        description: summaryIds.has(r.user_id) ? r.description : null,
+        outputs: summaryIds.has(r.user_id) ? r.outputs : null,
       })),
       textVisible,
     });

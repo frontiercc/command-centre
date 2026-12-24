@@ -16,6 +16,7 @@
 import type { NextRequest } from 'next/server';
 import { canAccessAuditLog, type AdminSessionResult } from '@/lib/auth/admin-auth';
 import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
+import { canSeePromptText } from '@/lib/auth/nav-access';
 
 /** Evidence keys that hold a person's prompt text, or AI reasoning about it. */
 const PROMPT_TEXT_KEYS = ['evidence', 'ai_assessment'];
@@ -64,7 +65,7 @@ export async function applyAlertEvidenceRule<T extends AlertLike>(
   const visible = await promptTextVisibleFor(session, withText.map(a => a.user_id));
   // An alert with no person attached is readable only by a caller with no
   // department restriction (an admin, or a manager with no department).
-  const unrestricted = session.authenticated && canAccessAuditLog(session.role)
+  const unrestricted = session.authenticated && canAccessAuditLog(session.role) && canSeePromptText(session)
     && (session.role === 'admin' || !session.department);
 
   let shown = false;

@@ -27,6 +27,7 @@ import { PageBody, Toolbar, Panel, B, Notice, Empty, Muted, LOAD_FAILED } from '
 import { useOpenAiOnly } from '@/components/shared/VendorSwitch';
 import { useAskPageNote } from '@/components/ask/useAskAvailable';
 import { monthOptions as monthOptionsFor, thisMonth } from '@/lib/finance/month-options';
+import { pageRole } from '@/lib/auth/nav-catalogue';
 import { sharedGet } from '@/components/shared/shared-get';
 
 /** Shown when the server refuses the role, which is not a load failure. */
@@ -64,7 +65,7 @@ export default function CostChargebackPage() {
   useEffect(() => {
     sharedGet('/api/admin/session').then(r => r.json())
       .then(d => {
-        const role = d.authenticated ? d.user?.role : undefined;
+        const role = d.authenticated ? pageRole(d.user, 'finops.overview') : undefined;
         if (role === 'admin') setIsAdmin(true);
         setAllowed(role === 'admin' || role === 'manager');
       })

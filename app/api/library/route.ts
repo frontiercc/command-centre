@@ -28,6 +28,7 @@ import { callerPersonId } from '@/lib/library/author';
 import { and, desc, eq, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { canAccessOrgOverview, getAdminSession } from '@/lib/auth/admin-auth';
 import { rawAll } from '@/lib/db/raw';
+import { navForbidden } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { alias } from 'drizzle-orm/pg-core';
@@ -62,6 +63,8 @@ interface LibraryEntry {
 export async function GET(req: NextRequest) {
   const session = await getAdminSession(req);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const navDenied = navForbidden(session, ['library']);
+  if (navDenied) return navDenied;
 
   const { searchParams } = new URL(req.url);
   const type       = searchParams.get('type') ?? '';
@@ -440,6 +443,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await getAdminSession(req);
   if (!session.authenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const navDenied = navForbidden(session, ['library']);
+  if (navDenied) return navDenied;
 
   const body = await req.json().catch(() => null);
   if (!body?.name) return NextResponse.json({ error: 'name is required' }, { status: 400 });

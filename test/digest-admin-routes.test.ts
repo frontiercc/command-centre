@@ -167,12 +167,12 @@ describe('GET /api/admin/digest/preview', () => {
     expect(res.status).toBe(403);
   });
 
-  it('allows manager role', async () => {
+  it('refuses a manager: the preview is on Admin → System, and carries organisation spend', async () => {
     sessionResult = { authenticated: true, role: 'manager' };
     buildDigestMock.mockReturnValue(null);
     const { GET } = await import('../app/api/admin/digest/preview/route');
     const res = await GET(makeRequest());
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
   });
 
   it('returns text/html content type', async () => {

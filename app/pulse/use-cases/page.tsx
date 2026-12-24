@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
-import { useSessionRole } from '@/components/shared/useSessionRole';
+import { useSessionAccess } from '@/components/shared/useSessionRole';
 import {
   PageBody, Toolbar, Panel, PanelFoot, Strip, Figure, T, Tag, Pill, Notice, Empty, Spark, cx, Muted,
 } from '@/components/precision/ui';
@@ -144,8 +144,8 @@ function GroupRow({ lifecycle, count, colSpan }: { lifecycle: string; count: num
 
 /** A use case's name, linked only for those who can open a use case (admins and managers). */
 function UseCaseName({ id, title, className }: { id: string; title: string; className: string }) {
-  const role = useSessionRole();
-  return role === 'admin' || role === 'manager'
+  const { can } = useSessionAccess();
+  return can('usecases.overview')
     ? <Link href={`/use-cases/${encodeURIComponent(id)}`} className={cx(className, 'hover:underline')}>{title}</Link>
     : <span className={className}>{title}</span>;
 }

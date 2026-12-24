@@ -14,6 +14,7 @@ const adminNavItems = [
   { href: '/admin/users', label: 'User Insights' },
   { href: '/admin/ingestion', label: 'Ingestion' },
   { href: '/admin/security', label: 'Access & Keys' },
+  { href: '/admin/roles', label: 'Roles' },
   { href: '/admin/risk', label: 'Risk Scoring' },
   { href: '/admin/subagents', label: 'Claude Sub Agents' },
   { href: '/admin/intent', label: 'Intent Detection' },
@@ -36,24 +37,31 @@ interface AdminUser {
   role: string;
 }
 
-function usePulsePendingCount() {
+/** Waiting items for the Work Pulse badge, asked for only when that page is in the menu. */
+function usePulsePendingCount(shown: boolean) {
   const [count, setCount] = useState(0);
   useEffect(() => {
+    if (!shown) return;
     sharedGet('/api/pulse/capabilities')
       .then(r => r.ok ? r.json() : Promise.reject())
       .then(d => setCount(d.pendingCount ?? 0))
       .catch(() => {});
-  }, []);
+  }, [shown]);
   return count;
 }
+
+/** The Admin pages a role other than Admin can be given (lib/auth/nav-catalogue.ts). */
+const ADMIN_PAGES = [['admin.pulse', '/admin/pulse'], ['admin.code', '/admin/code-pulse']] as const;
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<AdminUser | null>(null);
   const [loading, setLoading] = useState(true);
+  /** For anyone but an admin, the Admin pages their role has. */
+  const [openPages, setOpenPages] = useState<string[]>([]);
   const [accessDenied, setAccessDenied] = useState(false);
-  const pulsePendingCount = usePulsePendingCount();
+  const pulsePendingCount = usePulsePendingCount(user?.role === 'admin' || openPages.includes('/admin/pulse'));
   // Only OpenAI connected: Claude Sub Agents can never have anything to show.
   const openaiOnly = useOpenAiOnly();
   const navItems = openaiOnly ? adminNavItems.filter(i => i.href !== '/admin/subagents') : adminNavItems;
@@ -75,8 +83,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           router.push(`/admin/login?from=${encodeURIComponent(pathname)}`);
         } else if (data.user?.role !== 'admin') {
           const role = data.user?.role;
-          if (role === 'manager' && pathname.startsWith('/admin/pulse')) {
-            // Manager is allowed at /admin/pulse only
+          // Anyone else opens only Admin → Work Pulse and Admin → Developer Pulse, when their role has
+          // them (Admin → Roles); managers have both unless they are switched off.
+          const pages: string[] | null = Array.isArray(data.user?.navPages) ? data.user.navPages : null;
+          const mine = ADMIN_PAGES.filter(([key]) => (pages ? pages.includes(key) : role === 'manager')).map(([, href]) => href);
+          if (mine.some(href => pathname === href || pathname.startsWith(href + '/'))) {
+            setOpenPages(mine);
             setUser({ username: data.user.email, role });
             setLoading(false);
           } else {
@@ -131,7 +143,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(href + '/');
-  const visibleNav = navItems.filter(item => user.role === 'admin' || item.href === '/admin/pulse');
+  const visibleNav = navItems.filter(item => user.role === 'admin' || openPages.includes(item.href));
 
   return (
     <div className="flex flex-col md:flex-row min-h-screen">

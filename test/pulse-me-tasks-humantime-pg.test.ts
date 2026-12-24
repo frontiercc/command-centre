@@ -16,6 +16,7 @@ vi.mock('@/lib/auth/admin-auth', () => ({
 }));
 vi.mock('@/lib/auth/content-access', () => ({
   promptTextVisibleFor: vi.fn(async () => new Set<string>()),
+  summariesVisibleFor: vi.fn(async () => new Set<string>()),
   logPromptRead: vi.fn(async () => {}),
 }));
 

@@ -7,6 +7,7 @@ import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { keptFigures } from '@/lib/kept-figures';
 import { buildUsersList } from '@/lib/pulse/users-list';
+import { grantPage } from '@/lib/auth/nav-access';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   // Allow all roles with Work Pulse access
-  if (!canAccessCoworkPulse(session.role)) {
+  if ((!grantPage(session, ['pulse.users', 'pulse.dept', 'admin.pulse']) || !canAccessCoworkPulse(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   // cowork must have a department to access user lists

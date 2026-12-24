@@ -10,6 +10,7 @@ import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { errorResponse } from '@/lib/api/errors';
 import { getOpenAlertCount, getOpenAlertsBySeverity } from '@/lib/db/queries';
 import { getAdminSession, canAccessCorePlatform } from '@/lib/auth/admin-auth';
+import { grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { keptFigures } from '@/lib/kept-figures';
 import { buildDashboard } from '@/lib/dashboard/build';
@@ -21,7 +22,7 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCorePlatform(session.role)) {
+  if ((!grantPage(session, ['dashboard']) || !canAccessCorePlatform(session.role))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'dashboard', action: 'READ', outcome: 'success' });

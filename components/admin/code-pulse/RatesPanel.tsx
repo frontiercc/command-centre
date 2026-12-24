@@ -27,7 +27,7 @@ interface RatesData {
 const EMPTY_RATE: ModelRate = { in: 0, out: 0, cacheWrite: 0, cacheRead: 0 };
 const RATE_LABEL: Record<keyof ModelRate, string> = { in: 'In', out: 'Out', cacheWrite: 'Cache write', cacheRead: 'Cache read' };
 
-export default function RatesPanel({ prefillModel }: { prefillModel: string | null }) {
+export default function RatesPanel({ prefillModel, readOnly = false }: { prefillModel: string | null; readOnly?: boolean }) {
   const [data, setData] = useState<RatesData | null>(null);
   const [rows, setRows] = useState<Array<{ model: string } & ModelRate>>([]);
   const [saving, setSaving] = useState(false);
@@ -87,7 +87,7 @@ export default function RatesPanel({ prefillModel }: { prefillModel: string | nu
   return (
     <Panel title="Model rates ($/MTok)" flush>
       <div className="px-4 py-3 flex flex-col gap-3">
-        <p className="m-0 text-[13px] text-[#666666] leading-5">
+        {!readOnly && <p className="m-0 text-[13px] text-[#666666] leading-5">
           Overrides and additions to the built-in Anthropic list rates. A model with no entry here (and no
           normalisable Bedrock/Vertex match) prices as unpriced, never silently zero. Add the exact
           provider-decorated model ID (e.g. <code className={inlineCode}>us.anthropic.claude-opus-4-6-v1</code>)
@@ -95,7 +95,7 @@ export default function RatesPanel({ prefillModel }: { prefillModel: string | nu
           table too, at OpenAI&apos;s published USD rates for token-based Enterprise contracts (built in, read
           1 November 2026). Customers on credit-based contracts are priced at the same list rates, as Claude is.
           If a ChatGPT or Codex model is listed below as having no rate, add it under its exact name.
-        </p>
+        </p>}
 
         {data.unpricedModels.length > 0 && (
           <Notice tone="warn">Seen with no rate entry: {data.unpricedModels.join(', ')}</Notice>
@@ -122,6 +122,7 @@ export default function RatesPanel({ prefillModel }: { prefillModel: string | nu
                     value={row.model}
                     onChange={e => setRows(prev => prev.map((r, j) => (j === i ? { ...r, model: e.target.value } : r)))}
                     placeholder="model-id"
+                    disabled={readOnly}
                     aria-label="Model ID"
                     className={cx(B.input, 'w-full min-w-[200px] font-mono text-[13px]')}
                   />
@@ -131,6 +132,7 @@ export default function RatesPanel({ prefillModel }: { prefillModel: string | nu
                     <input
                       type="number"
                       step="0.01"
+                      disabled={readOnly}
                       value={row[field]}
                       onChange={e => setRows(prev => prev.map((r, j) => (j === i ? { ...r, [field]: parseFloat(e.target.value) || 0 } : r)))}
                       aria-label={`${RATE_LABEL[field]} rate`}
@@ -139,14 +141,14 @@ export default function RatesPanel({ prefillModel }: { prefillModel: string | nu
                   </td>
                 ))}
                 <td className={cx(T.td, 'text-right')}>
-                  <button
+                  {!readOnly && <button
                     type="button"
                     onClick={() => setRows(prev => prev.filter((_, j) => j !== i))}
                     className="text-[16px] leading-none px-2 text-[#8F8F8F] hover:text-[#B42318]"
                     aria-label="Remove rate"
                   >
                     ×
-                  </button>
+                  </button>}
                 </td>
               </tr>
             ))}
@@ -154,7 +156,7 @@ export default function RatesPanel({ prefillModel }: { prefillModel: string | nu
         </table>
       </div>
 
-      <PanelActions>
+      {!readOnly && <PanelActions>
         <button type="button" onClick={handleSave} disabled={saving} className={B.primary}>
           {saving ? 'Saving...' : 'Save'}
         </button>
@@ -165,7 +167,7 @@ export default function RatesPanel({ prefillModel }: { prefillModel: string | nu
         >
           + Add rate
         </button>
-      </PanelActions>
+      </PanelActions>}
     </Panel>
   );
 }

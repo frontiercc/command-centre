@@ -4,6 +4,8 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { findValidSession, adminUserCount, type UserRole } from '@/lib/db/admin-queries';
+import { resolveAccess } from '@/lib/auth/roles';
+import type { RoleAccess } from '@/lib/auth/nav-catalogue';
 
 export type { UserRole };
 
@@ -71,9 +73,16 @@ export interface AdminSessionResult {
   authenticated: boolean;
   userId?: string;
   email?: string;
+  /**
+   * The starting (built-in) role of the account's role right now. Every role
+   * check reads this, so a custom role behaves exactly like the role it starts
+   * from; `access` then switches pages off (lib/auth/nav-access.ts).
+   */
   role?: UserRole;
   displayName?: string | null;
   department?: string | null;
+  /** The account's role right now (lib/auth/roles.ts). */
+  access?: RoleAccess;
 }
 
 /**
@@ -86,13 +95,15 @@ export async function getAdminSession(request: NextRequest): Promise<AdminSessio
   const session = await findValidSession(sessionId);
   if (!session) return { authenticated: false };
 
+  const access = await resolveAccess(session.user);
   return {
     authenticated: true,
     userId: session.user.id,
     email: session.user.email,
-    role: session.user.role,
+    role: access.base as UserRole,
     displayName: session.user.display_name,
     department: session.user.department,
+    access,
   };
 }
 

@@ -13,8 +13,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getTierNames } from '@/lib/pulse/tier-config';
 import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { and, desc, eq, lte, sql } from 'drizzle-orm';
-import { getAdminSession, isDeptScoped, canAccessCoworkPulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
+import { getAdminSession, isDeptScoped, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { buildFrontierView } from '@/lib/pulse/frontier-view';
+import { personPage, roleCacheKey, sessionCan } from '@/lib/auth/nav-access';
 import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
 import { ownUserId } from '@/lib/auth/own-user';
 import { rawGet } from '@/lib/db/raw';
@@ -47,7 +48,10 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!canAccessCoworkPulse(session.role)) {
+  const queryUserId = request.nextUrl.searchParams.get('userId');
+  const mine = await ownUserId(session);
+  const own = !queryUserId || queryUserId === mine;
+  if (!personPage(session, own, 'pulse.me', 'pulse.users')) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -56,8 +60,7 @@ export async function GET(request: NextRequest) {
   // The person's own record (lib/auth/own-user.ts). Admins can also pass ?userId= to view another user's data
   let userId: string | null = null;
 
-  const queryUserId = request.nextUrl.searchParams.get('userId');
-  if (queryUserId) {
+  if (!own && queryUserId) {
     if (session.role === 'admin' || session.role === 'manager') {
       userId = queryUserId;
     } else if (isDeptScoped(session.role) && session.department) {
@@ -80,9 +83,10 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
     }
-    if (!userId) userId = await ownUserId(session);
+    // Refused outright: falling back to the caller would show their figures under a colleague's name.
+    if (!userId) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   } else {
-    userId = await ownUserId(session);
+    userId = mine;
   }
 
   if (!userId) {
@@ -100,7 +104,7 @@ export async function GET(request: NextRequest) {
     // Kept per person, view, period and viewer for five minutes (lib/kept-figures.ts):
     // what a viewer may see of someone (spend, by-hand time, best work) depends on who they are.
     // ?fresh=1 after an action on the page. A result with a part that failed is not kept.
-    const key = ['me', userId, sp.get('vendor') ?? '', sp.get('period') ?? '', session.role ?? '', session.email ?? ''].join('\u0000');
+    const key = ['me', userId, sp.get('vendor') ?? '', sp.get('period') ?? '', roleCacheKey(session), session.email ?? ''].join('\u0000');
     const forUser = userId;
     const { promptRead, ...body } = await keptFigures(key, () => buildMe(sp, session, forUser), { keep: b => b.failed.length === 0, force: sp.get('fresh') === '1' });
     // Every visit that shows someone else's prompt text is recorded, whether kept or built.
@@ -370,7 +374,7 @@ async function buildMe(
     metrics: metrics ?? null,
     priorMetrics: priorMetrics ?? null,
     frontier,
-    frontierAccess: { canReview: session.role === 'admin', canOpenUseCases: canAccessPulseAdmin(session.role) },
+    frontierAccess: { canReview: session.role === 'admin', canOpenUseCases: sessionCan(session, 'usecases.overview') },
     pendingClassifications,
     weeklyPulse: weeklyPulse ?? null,
     capabilitiesDetail,
