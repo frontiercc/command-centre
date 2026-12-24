@@ -119,7 +119,7 @@ export const OPENAI_SPECIALIST_MODELS = new Set([
 ]);
 
 // Published Anthropic API pricing, $/MTok (input / output), from
-// platform.claude.com/docs/en/about-claude/pricing (checked 2026-11-20).
+// platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-24).
 // Retired models stay because Bedrock and Google Cloud still serve some of them.
 // Claude Haiku 5.5 is priced at its rate for prompts up to 100,000 tokens; longer
 // prompts cost five times as much, so its spend is a low estimate for those.
@@ -132,6 +132,7 @@ export const DEFAULT_RATES: ModelRates = {
   'claude-mythos-5-1': rate(10, 50, 0.025),
   'claude-fable-5': rate(10, 50),
   'claude-mythos-5': rate(10, 50),
+  'claude-opus-5-6': rate(4, 20, 0.05),
   'claude-opus-5-5': rate(4, 20, 0.05),
   'claude-opus-5': rate(5, 25),
   'claude-opus-4-8': rate(5, 25),
@@ -143,6 +144,7 @@ export const DEFAULT_RATES: ModelRates = {
   'claude-opus-4-1-20250805': rate(15, 75),
   'claude-opus-4': rate(15, 75),
   'claude-opus-4-20250514': rate(15, 75),
+  'claude-sonnet-5-6': rate(2, 10, 0.05),
   'claude-sonnet-5-5': rate(2, 10, 0.05),
   'claude-sonnet-5': rate(2, 10),
   'claude-sonnet-4-6': rate(3, 15),

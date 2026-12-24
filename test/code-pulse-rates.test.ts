@@ -61,6 +61,16 @@ describe('priceTokens', () => {
     expect(priceTokens('claude-fable-5', usage, rates)).toBeCloseTo(19.5, 6);
   });
 
+  it("prices Opus 5.6 and Sonnet 5.6 at Anthropic's published rates", async () => {
+    const rates = await getCodeModelRates();
+    const none = { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 };
+    // $ per million tokens: input, output, 5-minute cache write, cache read
+    const perMillion = (model: string) => (['inputTokens', 'outputTokens', 'cacheCreationTokens', 'cacheReadTokens'] as const)
+      .map(k => Number(priceTokens(model, { ...none, [k]: 1_000_000 }, rates)?.toFixed(4)));
+    expect(perMillion('claude-opus-5-6')).toEqual([4, 20, 5, 0.2]);
+    expect(perMillion('claude-sonnet-5-6')).toEqual([2, 10, 2.5, 0.1]);
+  });
+
   it('returns null (not zero) for an unknown model', async () => {
     const rates = await getCodeModelRates();
     expect(priceTokens('mystery-model-9000', usage, rates)).toBeNull();
