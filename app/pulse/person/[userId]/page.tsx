@@ -31,7 +31,9 @@ interface Person360Data {
     engagedHours: number | null; linesAdded: number; editAcceptRate: number | null;
   } | null;
   chat: { messages7d: number } | null;
-  combinedSpend: { codeUsd: number | null; coworkUsd: number; totalUsd: number | null; totalIsPartial?: boolean; chatgptUsd?: number | null; codeIncludesCodex?: boolean };
+  /** Null when the viewer may not see this person's spend: no spend figure is sent. */
+  combinedSpend: { codeUsd: number | null; coworkUsd: number; totalUsd: number | null; totalIsPartial?: boolean; chatgptUsd?: number | null; codeIncludesCodex?: boolean } | null;
+  spendHidden?: boolean;
   weekly: { codeSpend: SeriesPoint[]; coworkEvents: SeriesPoint[] };
   humanTime?: { cowork: HumanTimeSummary | null; code: HumanTimeSummary | null } | null;
   canSeeSpendReview?: boolean;
@@ -46,6 +48,8 @@ function FigureGrid({ children, cols }: { children: ReactNode; cols: 2 | 3 | 4 }
     </div>
   );
 }
+
+const SPEND_HIDDEN = 'Shown only to the person, admins and managers.';
 
 const TIER_SWATCH = ['bg-[#CCD1DB]', 'bg-[#6BA3B8]', 'bg-[#1F6F8B]'];
 
@@ -141,6 +145,11 @@ export default function Person360Page() {
         <HumanTimeCard summary={data.humanTime?.code} surface="code" scope="Code" />
 
         {/* Combined AI Spend — measured, blue */}
+        {combinedSpend === null ? (
+          <Panel title="Combined AI spend" subtitle="7 days">
+            <Muted>{SPEND_HIDDEN}</Muted>
+          </Panel>
+        ) : (
         <Panel title="Combined AI spend" subtitle="7 days" right={<Tag tone="measured">Measured</Tag>} flush>
           <FigureGrid cols={combinedSpend.chatgptUsd != null ? 4 : 3}>
             {fig('Total', combinedSpend.totalUsd === null ? 'Not measured' : formatCurrency(combinedSpend.totalUsd), undefined, 'measured')}
@@ -152,6 +161,7 @@ export default function Person360Page() {
             <PanelFoot tone="warn">Excludes unpriced models, so the total is an underestimate.</PanelFoot>
           )}
         </Panel>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
           {/* Cowork column */}
@@ -199,7 +209,7 @@ export default function Person360Page() {
             ) : (
               <>
                 <FigureGrid cols={2}>
-                  {fig('Spend, 7 days', code.spendUsd === null ? 'Not priced' : formatCurrency(code.spendUsd), code.spendUsd === null ? 'Unpriced model' : undefined, 'measured')}
+                  {data.spendHidden ? fig('Spend, 7 days', 'Hidden', SPEND_HIDDEN) : fig('Spend, 7 days', code.spendUsd === null ? 'Not priced' : formatCurrency(code.spendUsd), code.spendUsd === null ? 'Unpriced model' : undefined, 'measured')}
                   {fig('Sessions', String(code.sessions), `${code.commits} AI-assisted commits`)}
                 </FigureGrid>
                 <div className="border-t border-[#EAEAEA]">
@@ -213,13 +223,13 @@ export default function Person360Page() {
                     {fig('Edit acceptance', `${Math.round(code.editAcceptRate * 100)}%`, 'Accepted vs total code-edit suggestions')}
                   </div>
                 )}
-                <SparkBlock label="Code spend, 8 weeks">
+                {!data.spendHidden && <SparkBlock label="Code spend, 8 weeks">
                   <Sparkline
                     data={weekly.codeSpend.map(p => p.value)}
                     partialLast={weekly.codeSpend.at(-1)?.partial ?? false}
                     label="Code spend, weekly"
                   />
-                </SparkBlock>
+                </SparkBlock>}
               </>
             )}
           </Panel>

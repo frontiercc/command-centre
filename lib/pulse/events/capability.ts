@@ -16,6 +16,7 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
 import { capabilityTitle } from '@/lib/pulse/capability-title';
+import { MECHANISM_TASK_TYPES } from '@/lib/finance/model-efficiency';
 
 type TxClient = Awaited<ReturnType<typeof getTypedClient>>;
 
@@ -92,6 +93,36 @@ async function getMessagePreview(tx: TxClient, coworkMessageId: string): Promise
   return rows[0]?.content_preview ?? null;
 }
 
+// Labels that name how a session worked or that it made a capability, not what the work was.
+const NOT_THE_WORK = new Set([...MECHANISM_TASK_TYPES, 'capability_creation']);
+
+/**
+ * The kind of work to name a capability after. A label like "capability_creation" says only
+ * that a capability was made, so the session's own work label is used instead: the one used at
+ * its highest tier, then the most used. Falls back to the given label when the session has none.
+ */
+async function workLabelFor(tx: TxClient, coworkMessageId: string, taskType: string): Promise<string> {
+  if (!NOT_THE_WORK.has(taskType)) return taskType;
+  const cm = schema.coworkMessages;
+  const pc = schema.pulseClassifications;
+  const msg = await tx.select({ session_id: cm.session_id }).from(cm).where(eq(cm.id, coworkMessageId)).limit(1);
+  const sessionId = msg[0]?.session_id;
+  if (!sessionId) return taskType;
+  const rows = await tx
+    .select({ task_type: pc.task_type, tier: pc.tier })
+    .from(pc)
+    .innerJoin(cm, eq(cm.id, pc.cowork_message_id))
+    .where(eq(cm.session_id, sessionId));
+  const counts = new Map<string, { tier: number; n: number }>();
+  for (const r of rows) {
+    if (!r.task_type || NOT_THE_WORK.has(r.task_type)) continue;
+    const c = counts.get(r.task_type) ?? { tier: 0, n: 0 };
+    counts.set(r.task_type, { tier: Math.max(c.tier, r.tier ?? 0), n: c.n + 1 });
+  }
+  const best = [...counts.entries()].sort((x, y) => y[1].tier - x[1].tier || y[1].n - x[1].n)[0];
+  return best ? best[0] : taskType;
+}
+
 // ─── Main export ──────────────────────────────────────────────────────────────
 
 /**
@@ -143,7 +174,7 @@ export async function detectCapabilityCreation(classificationIds: number[]): Pro
       if (await capabilityEventExists(tx, row.cowork_message_id)) continue;
 
       const teamId = await getUserTeamId(tx, row.user_id);
-      const readableType = formatTaskType(row.task_type);
+      const readableType = formatTaskType(await workLabelFor(tx, row.cowork_message_id, row.task_type));
 
       // Pull the actual prompt snippet so reviewers know what triggered this
       const preview = await getMessagePreview(tx, row.cowork_message_id);

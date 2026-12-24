@@ -118,7 +118,7 @@ export default function CoachingPrompts({ prompts }: { prompts: CoachingPromptIt
         title="Coaching"
         period="Updated weekly"
         answer={prompts.length === 0
-          ? <>Nothing to coach: everyone doing a use case&rsquo;s work is using its skill.</>
+          ? <>No one to coach this week.</>
           : <>All coaching marked done.</>}
         note="Claude looks for people doing a use case's work without its skill."
       />

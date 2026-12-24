@@ -73,7 +73,8 @@ function ago(s: number | null, now: number): string {
   if (d < 60) return 'just now';
   if (d < 3600) return `${Math.floor(d / 60)} min ago`;
   if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
-  return `${Math.floor(d / 86400)} days ago`;
+  const days = Math.floor(d / 86400);
+  return days === 1 ? '1 day ago' : `${days} days ago`;
 }
 
 const NOT_RUN_GREY = '#A3A3A3';
