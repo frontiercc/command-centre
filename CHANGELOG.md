@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.1 (2026-12-24)
+
+- A person's spend is only shown to them, admins and managers.
+- Small display fixes.
+- No migrations.
+
 ## 1.10.0 (2026-12-24)
 
 - Developer Pulse shows which subagents people use and what they cost, for the organisation, each department and each person.

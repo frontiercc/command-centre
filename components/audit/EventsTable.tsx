@@ -95,7 +95,7 @@ export default function EventsTable({ events, selectedEvent, handleEventClick, h
                         <span className="ml-1 text-[13px] text-[#8F8F8F]">Metadata only</span>
                       )}
                     </td>
-                    <td className={`${T.td} hidden md:table-cell text-[13px] text-[#1F6F8B] whitespace-nowrap`}>
+                    <td className={`${T.td} hidden md:table-cell text-[13px] text-[#1F6F8B]`}>
                       <SourceCell event={event} />
                     </td>
                     <td className={`${T.td} whitespace-nowrap`}>{formatEventType(event.event_type)}</td>

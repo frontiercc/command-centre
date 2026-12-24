@@ -166,7 +166,7 @@ function buildVerdicts(d: OrgSummary, vendor: Vendor): Verdict[] {
       status: 'neutral',
       plain: m?.spend_usd == null
         ? 'No priced activity in the window yet.'
-        : `${formatCurrency(m.spend_usd)} in the last 30 days across ${fmtN(m.session_count)} sessions` +
+        : `${formatCurrency(m.spend_usd)} in the last 30 days across ${fmtN(m.session_count)} ${m.session_count === 1 ? 'session' : 'sessions'}` +
           (spendPerSession !== null ? ` (${formatCurrency(spendPerSession)} per session)` : '') +
           (spendTrend ? `, ${spendTrend} against the 30 days before` : '') +
           '.',

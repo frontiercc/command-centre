@@ -51,7 +51,7 @@ function SourceLabel({ source, plugin }: { source: SubagentSource; plugin: strin
 
 function Surfaces({ surfaces }: { surfaces: SubagentSurface[] }) {
   return (
-    <span className="inline-flex gap-1 whitespace-nowrap">
+    <span className="inline-flex flex-wrap gap-1">
       {surfaces.map(s => <Tag key={s}>{SURFACE_LABEL[s]}</Tag>)}
     </span>
   );
@@ -162,7 +162,7 @@ export default function ClaudeSubagentsPage() {
                 value={t.coworkLaunches.toLocaleString('en-GB')}
                 tone="measured"
                 sub={coworkShare !== null
-                  ? `By ${t.coworkLaunchPeople} people, ${pct(coworkShare)} of Cowork spend`
+                  ? `By ${t.coworkLaunchPeople} ${t.coworkLaunchPeople === 1 ? 'person' : 'people'}, ${pct(coworkShare)} of Cowork spend`
                   : `By ${t.coworkLaunchPeople} ${t.coworkLaunchPeople === 1 ? 'person' : 'people'}`}
               />
             </Strip>
@@ -219,7 +219,7 @@ export default function ClaudeSubagentsPage() {
                               <td className={cx(T.tdMute, 'whitespace-nowrap')}>{row.kind === 'custom' ? 'Custom' : 'Built-in'}</td>
                               <td className={cx(T.tdMute, 'whitespace-nowrap')}><SourceLabel source={row.source} plugin={row.plugin} /></td>
                               <td className={T.td}><Surfaces surfaces={row.surfaces} /></td>
-                              <td className={cx(T.tdMute, 'whitespace-nowrap')}><Models row={row} /></td>
+                              <td className={T.tdMute}><Models row={row} /></td>
                               <td className={T.tdRight}>{row.people}</td>
                               <td className={T.tdRight}>{row.sessions}</td>
                               <td className={T.tdRight}>{money(row.spendUsd)}</td>

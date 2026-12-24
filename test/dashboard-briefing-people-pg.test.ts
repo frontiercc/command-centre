@@ -26,6 +26,7 @@ beforeAll(async () => {
   for (let i = 0; i < 37; i++) await sql.run(`INSERT INTO users (id, email, last_seen_at) VALUES (?, ?, ?)`, [`u${i}`, `u${i}@x.test`, now]);
   await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, source, content_preview, content_full, occurred_at) VALUES ('m', 's', 'u1', 'cowork_user_message', 'cowork', 'otel', 'hi', 'hi', ?)`, [now - 60]);
   for (let i = 0; i < 23; i++) await sql.run(`INSERT INTO analytics_snapshots (id, user_id, snapshot_date, messages_sent) VALUES (?, ?, CURRENT_DATE - 1, 1)`, [`a${i}`, `u${i}`]);
+  await sql.run(`INSERT INTO alerts (id, user_id, alert_type, severity, title, explanation, status, generated_at) VALUES ('sp', 'u1', 'code_cost_spike', 'high', 'Claude Code spend over the daily limit: $77.77 in 24h', 'u1 spent $77.77', 'open', ?)`, [now]);
 }, 180_000);
 afterAll(async () => { if (cleanup) await cleanup(); });
 
@@ -38,4 +39,7 @@ it('gives the briefing the active users and not the number of people on record',
   expect(sent[0]).not.toMatch(/\b37\b/);
   expect(sent[0]).toContain('totalSnapshots'); // Anthropic's daily figures are in it
   expect(sent[0]).not.toContain('uniqueUsers');
+  // Viewers read the briefing, so it is told someone went over the limit and not what they spent.
+  expect(sent[0]).toContain('Claude Code spend over the daily limit');
+  expect(sent[0]).not.toContain('77.77');
 });

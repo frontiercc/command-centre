@@ -135,7 +135,7 @@ export default function UsersTab() {
   return (
     <Panel
       title="Users"
-      subtitle={`${sorted.length} users`}
+      subtitle={`${sorted.length} ${sorted.length === 1 ? 'user' : 'users'}`}
       right={
         <input
           type="text"

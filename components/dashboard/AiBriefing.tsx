@@ -208,7 +208,7 @@ export default function AiBriefing({ refreshKey, coversBoth = false }: { refresh
         title="AI recommendations"
         badge={<Tag tone="judged">AI-judged</Tag>}
         subtitle="Prioritised by impact"
-        right={<Tag>{data.recommendations.length} actions</Tag>}
+        right={<Tag>{data.recommendations.length} {data.recommendations.length === 1 ? 'action' : 'actions'}</Tag>}
         flush
       >
         {/* One box per recommendation, three to a row, edged in its priority colour. */}

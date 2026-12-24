@@ -282,7 +282,7 @@ function CodeUsersContent() {
                               )}
                             </span>
                             <span className="block text-[13px] text-[#8F8F8F] tabular-nums">
-                              {s.repo ? `${formatDate(s.last_at)} · ` : ''}{sessionLength(s)} · {s.user_msg_count.toLocaleString('en-GB')} prompts · {s.tool_use_count.toLocaleString('en-GB')} actions
+                              {s.repo ? `${formatDate(s.last_at)} · ` : ''}{sessionLength(s)} · {s.user_msg_count.toLocaleString('en-GB')} {s.user_msg_count === 1 ? 'prompt' : 'prompts'} · {s.tool_use_count.toLocaleString('en-GB')} {s.tool_use_count === 1 ? 'action' : 'actions'}
                             </span>
                           </div>
                           <div className="shrink-0 text-right flex flex-col items-end gap-0.5">

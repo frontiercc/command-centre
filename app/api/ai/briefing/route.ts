@@ -31,6 +31,7 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { ORG_SCOPE_ID } from '@/lib/pulse/code/aggregator';
 import { getClaudeCredential } from '@/lib/anthropic/credential';
+import { withoutSpendAmounts } from '@/lib/alerts/spend-visibility';
 import {
   getActiveUsersByVendor,
   getSessionsThisWeekByProduct,
@@ -262,7 +263,8 @@ export async function GET(request: NextRequest) {
     openAlertsTotal: briefingCount(openAlerts), openAlertsBySeverity: alertsBySeverity, otelConfigured,
     // Its Code count includes Codex prompts unlabelled, so it goes once OpenAI data exists.
     ...(openaiPresent ? {} : { surfaceBreakdown: surface }),
-    recentAlerts: recentAlerts.map(a => ({ severity: a.severity, title: a.title, type: a.alert_type, status: a.status })),
+    // The dashboard is open to viewers, who may not see what one person spent.
+    recentAlerts: recentAlerts.map(withoutSpendAmounts).map(a => ({ severity: a.severity, title: a.title, type: a.alert_type, status: a.status })),
     snapshotSummary: {
       totalSnapshots: snapshots.length,
       totalMessages: briefingCount(snapshots.reduce((s, r) => s + r.messages_sent, 0)),

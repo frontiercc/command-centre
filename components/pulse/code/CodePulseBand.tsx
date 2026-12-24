@@ -71,7 +71,7 @@ export default function CodePulseBand({ vendor = 'all' }: { vendor?: 'all' | 'cl
     : null;
 
   const answer = commits !== null && commits > 0
-    ? <>{tool} helped make <b>{commits.toLocaleString('en-GB')} commits</b> in the last 30 days{spend !== null ? <>, for <b>{formatCurrency(spend)}</b></> : null}.</>
+    ? <>{tool} helped make <b>{commits.toLocaleString('en-GB')} {commits === 1 ? 'commit' : 'commits'}</b> in the last 30 days{spend !== null ? <>, for <b>{formatCurrency(spend)}</b></> : null}.</>
     : spend !== null
       ? <>{tool} cost <b>{formatCurrency(spend)}</b> in the last 30 days{spendChange ? `, ${spendChange}` : ''}.</>
       : null;

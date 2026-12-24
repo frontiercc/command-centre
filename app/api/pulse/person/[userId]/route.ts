@@ -12,11 +12,21 @@ import { ownUserId } from '@/lib/auth/own-user';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
-import { getPerson360 } from '@/lib/pulse/person';
+import { getPerson360, type Person360 } from '@/lib/pulse/person';
 import { readHumanTime } from '@/lib/pulse/human-time-summary';
 import { getAllConfig } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
+
+/** Every spend figure on the page, taken out: the 7-day total, the Developer Pulse figure and the weekly history. */
+function withoutSpend(data: Person360) {
+  return {
+    ...data,
+    combinedSpend: null,
+    code: data.code && { ...data.code, spendUsd: null },
+    weekly: { ...data.weekly, codeSpend: [] },
+  };
+}
 
 /**
  * RBAC gate copied from /api/pulse/me (the canonical "view another user's
@@ -70,9 +80,9 @@ export async function GET(
 
   try {
     const data = await getPerson360(userId);
-    // Person-level human time: admins and managers for anyone,
-    // everyone else only on their own page (a same-department colleague's page
-    // does not carry it). "Own" = the linked account, else the same email.
+    // Person-level human time and spend: admins and managers for anyone,
+    // everyone else only on their own page (a colleague's page carries neither,
+    // and says the spend is hidden). "Own" = the linked account, else the same email.
     let seesPerson = canAccessPulseAdmin(session.role);
     if (!seesPerson) seesPerson = (await ownUserId(session)) === userId;
     const humanTime = seesPerson
@@ -81,7 +91,8 @@ export async function GET(
     // Who may open this person's Spend Review (lib/finance/spend-review-access.ts), which lives
     // under FinOps and is hidden with it.
     const canSeeSpendReview = (await getAllConfig()).chargebackEnabled === true && await canViewSpendReview(session, userId);
-    return NextResponse.json({ ...data, humanTime, canSeeSpendReview });
+    const shown = seesPerson ? data : withoutSpend(data);
+    return NextResponse.json({ ...shown, spendHidden: !seesPerson, humanTime, canSeeSpendReview });
   } catch (err) {
     console.error('[Person360] Failed to load Person 360 for', userId, err);
     return NextResponse.json({ error: 'Internal error' }, { status: 500 });

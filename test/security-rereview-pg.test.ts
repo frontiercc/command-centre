@@ -146,7 +146,7 @@ describe('R4: intent-alert reasoning', () => {
     const intent = (reasoning: string) => ({ surface: 'cowork', message_id: 'm1', intent_category: 'data_exfiltration', matched_patterns: ['export'], ai_assessment: { severity: 'high', reasoning, recommended_action: 'Review' } });
     await client.insert(schema.alerts).values([
       { id: 'i-fin', user_id: 'fin1', alert_type: 'intent', severity: 'high', title: 'Intent', explanation: 'FIN REASONING "send the client list to my gmail"', raw_evidence: intent('FIN REASONING') },
-      { id: 'c-fin', user_id: 'fin1', alert_type: 'anomaly', severity: 'medium', title: 'Cost spike', explanation: 'COST EXPLANATION', raw_evidence: { spend_24h: 12 } },
+      { id: 'c-fin', user_id: 'fin1', alert_type: 'anomaly', severity: 'medium', title: 'Usage spike', explanation: 'USAGE EXPLANATION', raw_evidence: { sessions: 12 } },
     ]);
   });
   type A = { id: string; explanation: string; raw_evidence: string };
@@ -164,7 +164,7 @@ describe('R4: intent-alert reasoning', () => {
     expect(a['i-fin'].explanation).toBe(WITHHELD_REASONING);
     expect(a['i-fin'].raw_evidence).not.toContain('FIN REASONING');
     expect(JSON.parse(a['i-fin'].raw_evidence).intent_category).toBe('data_exfiltration');
-    expect(a['c-fin'].explanation).toBe('COST EXPLANATION');
+    expect(a['c-fin'].explanation).toBe('USAGE EXPLANATION');
   });
 
   it('a manager in another department does not see it; one in Finance does', async () => {

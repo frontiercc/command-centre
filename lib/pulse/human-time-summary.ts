@@ -178,7 +178,7 @@ export async function buildHumanTimeSummary(opts: {
       const k = kinds.get(x.session_id) ?? null;
       return {
         session_id: x.session_id, low: Number(x.low), likely: Number(x.likely), high: Number(x.high),
-        claudeSecs: Number(x.secs), kind: k && !MECHANISM_TASK_TYPES.has(k) ? k : null,
+        claudeSecs: Number(x.secs), kind: k && !MECHANISM_TASK_TYPES.has(k) && k !== 'capability_creation' ? k : null,
       };
     });
   }

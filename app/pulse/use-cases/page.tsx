@@ -128,6 +128,11 @@ function hoursSplit(h: ProductHours | undefined, s: ProductSessions | undefined)
   }).join(' · ');
 }
 
+/** Each product on its own line, so a narrow column does not cut the last one off. */
+function onePerLine(split: string | null) {
+  return split?.split(' · ').map(part => <div key={part}>{part}</div>);
+}
+
 function LifecyclePill({ lifecycle }: { lifecycle: string }) {
   return <Pill tone={LIFECYCLE_TONE[lifecycle] ?? 'neutral'}>{LIFECYCLE_LABEL[lifecycle] ?? lifecycle}</Pill>;
 }
@@ -208,7 +213,7 @@ function BetsPanel({ bets, minutesPerSession }: { bets: GovernanceBet[]; minutes
                           ? 'Used in hidden products'
                           : <>{bet.measured.sessions} {bet.measured.sessions === 1 ? 'session' : 'sessions'}{' · '}{bet.measured.distinctUsers} {bet.measured.distinctUsers === 1 ? 'user' : 'users'}</>}
                       {split(bet) && (
-                        <div className="text-[13px] tabular-nums mt-0.5">{sessionsSplit(bet.measured.productSessions)}</div>
+                        <div className="text-[13px] tabular-nums mt-0.5">{onePerLine(sessionsSplit(bet.measured.productSessions))}</div>
                       )}
                     </td>
                     <td className={cx(T.tdRight, 'whitespace-nowrap')}>
@@ -216,14 +221,14 @@ function BetsPanel({ bets, minutesPerSession }: { bets: GovernanceBet[]; minutes
                         ? <span className="text-[#1F6F8B]">{fmtHours(bet.measured.hours)} h</span>
                         : <span className="text-[#8F8F8F]">Not measured</span>}
                       {split(bet) && (
-                        <div className="text-[13px] tabular-nums text-[#1F6F8B] mt-0.5">{hoursSplit(bet.measured.productHours, bet.measured.productSessions)}</div>
+                        <div className="text-[13px] tabular-nums text-[#1F6F8B] mt-0.5">{onePerLine(hoursSplit(bet.measured.productHours, bet.measured.productSessions))}</div>
                       )}
                     </td>
                     <td className={cx(T.tdRight, 'whitespace-nowrap text-[#1F6F8B]')}>
                       {bet.measured.sessions > 0 ? (
                         <>
                           ≈ {fmtHours(bet.estimated.hoursRecovered)} hrs
-                          <div className="text-[13px]">est. {minutesPerSession} min × {bet.measured.sessions} sessions</div>
+                          <div className="text-[13px]">est. {minutesPerSession} min × {bet.measured.sessions} {bet.measured.sessions === 1 ? 'session' : 'sessions'}</div>
                         </>
                       ) : (
                         // No completed-week sessions to estimate from yet: say so, not "≈ 0 hrs".
@@ -397,7 +402,7 @@ export default function UseCaseGovernancePage() {
             label={<span className="inline-flex items-center gap-1.5">Value recovered <Tag tone="judged">Estimate</Tag></span>}
             value={<>≈ {formatCurrency(value.dollarsRecovered)}</>}
             tone="judged"
-            sub={`~${fmtHours(value.hoursRecovered)} hrs · est. ${value.calibration.minutesPerSession} min × ${totalSessions} sessions · loaded @ ${formatCurrency(value.calibration.loadedCompAnnual)}/yr`}
+            sub={`~${fmtHours(value.hoursRecovered)} hrs · est. ${value.calibration.minutesPerSession} min × ${totalSessions} ${totalSessions === 1 ? 'session' : 'sessions'} · loaded @ ${formatCurrency(value.calibration.loadedCompAnnual)}/yr`}
           />
         </Strip>
 

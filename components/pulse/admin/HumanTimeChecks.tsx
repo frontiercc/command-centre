@@ -133,7 +133,7 @@ export default function HumanTimeChecks() {
                 <p className="m-0 text-[14px] text-[#0A0A0A] whitespace-pre-wrap break-words">{i.firstPrompt ?? <span className="text-[#8F8F8F]">No readable prompt (removed by retention)</span>}</p>
                 <p className="m-0 mt-1.5 text-[13px] text-[#8F8F8F] tabular-nums">
                   {openai && i.product && <>{PRODUCT_LABEL[i.product]} · </>}
-                  {i.prompts} prompts · {i.toolCalls !== null ? `${i.toolCalls} tool calls` : 'tool calls not measured'} ·{' '}
+                  {i.prompts} {i.prompts === 1 ? 'prompt' : 'prompts'} · {i.toolCalls !== null ? `${i.toolCalls} ${i.toolCalls === 1 ? 'tool call' : 'tool calls'}` : 'tool calls not measured'} ·{' '}
                   <span className="text-[#1F6F8B] font-medium">{hrs(i.claudeMinutes)} with {i.product ? WITH_LABEL[i.product] : 'Claude'}</span> ·{' '}
                   <span className="text-[#1F6F8B]">estimate {hrs(i.estimate.likely)} by hand{i.estimate.low !== null && i.estimate.high !== null ? ` (${hrs(i.estimate.low)}–${hrs(i.estimate.high)})` : ''}</span>
                 </p>

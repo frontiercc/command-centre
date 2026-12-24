@@ -8,6 +8,7 @@ import { grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { typesForCategoryParam } from './alert-counts';
 import { applyAlertEvidenceRule } from '@/lib/alerts/evidence-visibility';
+import { applyAlertSpendRule } from '@/lib/alerts/spend-visibility';
 
 // Disable Next.js route caching — all API routes read live data from the database
 export const dynamic = 'force-dynamic';
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest) {
   if (id) {
     const alert = await getAlertById(id);
     if (!alert) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    const [shown] = await applyAlertEvidenceRule(request, session, [alert]);
+    const [shown] = await applyAlertEvidenceRule(request, session, await applyAlertSpendRule(session, [alert]));
     return NextResponse.json(shown);
   }
 
@@ -44,7 +45,7 @@ export async function GET(request: NextRequest) {
     logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'alerts', action: 'READ', outcome: 'success' }),
     getAlerts({ status, department, types: types ?? undefined }),
   ]);
-  return NextResponse.json(await applyAlertEvidenceRule(request, session, alerts));
+  return NextResponse.json(await applyAlertEvidenceRule(request, session, await applyAlertSpendRule(session, alerts)));
 }
 
 export async function PATCH(request: NextRequest) {
