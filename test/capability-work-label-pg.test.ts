@@ -14,12 +14,12 @@ beforeAll(async () => {
 });
 afterAll(async () => cleanup?.());
 
-async function prompt(id: string, session: string, task: string, tier: number, candidate = 0): Promise<number> {
+async function prompt(id: string, session: string, task: string, tier: number, candidate = 0, status = 'classified'): Promise<number> {
   await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, source, content_preview, occurred_at)
     VALUES (?, ?, 'u', 'cowork_user_message', 'cowork', 'otel', 'p', 1700000000)`, [id, session]);
   const row = await sql.get<{ id: number }>(`INSERT INTO pulse_classifications
     (cowork_message_id, user_id, tier, task_type, capability_creation_candidate, classifier_status, classifier_confidence, classifier_model, classified_at)
-    VALUES (?, 'u', ?, ?, ?, 'classified', 0.9, 'test-model', 1700000000) RETURNING id`, [id, tier, task, candidate]);
+    VALUES (?, 'u', ?, ?, ?, ?, 0.9, 'test-model', 1700000000) RETURNING id`, [id, tier, task, candidate, status]);
   return Number(row!.id);
 }
 
@@ -29,6 +29,8 @@ it('uses the label of the deepest work in the session, and the given one when th
   await prompt('a2', 'a', 'basic_drafting', 1);
   await prompt('a3', 'a', 'structured_report', 3);
   const inWork = await prompt('a4', 'a', 'capability_creation', 3, 1);
+  // A grading that failed says nothing about the work, whatever tier it was stored with.
+  await prompt('b0', 'b', 'summarisation', 3, 0, 'failed');
   const alone = await prompt('b1', 'b', 'capability_creation', 3, 1);
   const named = await prompt('c1', 'c', 'analysis', 3, 1);
   await detectCapabilityCreation([inWork, alone, named]);

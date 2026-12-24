@@ -46,6 +46,8 @@ beforeAll(async () => {
     { id: 'a-sal', user_id: 'sal1', alert_type: 'policy', severity: 'high', title: 'Sales PII', explanation: 'x', raw_evidence: pii('sal1', 'SALES PROMPT call 07700 900123') },
     { id: 'a-none', user_id: null, alert_type: 'policy', severity: 'high', title: 'No person PII', explanation: 'x', raw_evidence: pii('none', 'ORPHAN PROMPT') },
     { id: 'a-cost', user_id: 'fin1', alert_type: 'anomaly', severity: 'medium', title: 'Cost spike', explanation: 'x', raw_evidence: { source: 'code_pulse', spend_24h: 12 } },
+    { id: 'a-spend', user_id: 'fin1', alert_type: 'code_cost_spike', severity: 'high', title: 'Claude Code spend over the daily limit: $77.77 in 24h', explanation: 'Fiona spent $77.77 (December so far: $88.88)', raw_evidence: { source: 'code_pulse', spend_24h: 77.77, month_to_date: 88.88 } },
+    { id: 'a-codex', user_id: 'sal1', alert_type: 'codex_cost_spike', severity: 'high', title: 'Codex spend over the daily limit: $66.66 in 24h', explanation: 'Sam spent $66.66 (December so far: $99.99)', raw_evidence: { source: 'code_pulse', spend_24h: 66.66, month_to_date: 99.99 } },
   ]);
 }, 120_000);
 
@@ -66,13 +68,13 @@ describe('/api/alerts evidence quote', () => {
   it('a viewer sees every alert and its masked value, but no prompt quote, and no prompt read is logged', async () => {
     as('viewer', null);
     const ev = await list();
-    expect(Object.keys(ev).sort()).toEqual(['a-cost', 'a-fin', 'a-none', 'a-sal']);
+    expect(Object.keys(ev).sort()).toEqual(['a-codex', 'a-cost', 'a-fin', 'a-none', 'a-sal', 'a-spend']);
     for (const id of ['a-fin', 'a-sal', 'a-none']) {
       expect(ev[id].evidence).toBeUndefined();
       expect(ev[id].masked_value).toBe('07*** ***123');
       expect(ev[id].pii_type).toBe('uk_phone');
     }
-    expect(ev['a-cost']).toEqual({ source: 'code_pulse', spend_24h: 12 });
+    expect(ev['a-cost']).toEqual({}); // what one person spent: not for viewers
     expect(evidenceReads()).toBe(0);
   });
 
@@ -119,4 +121,26 @@ describe('/api/alerts evidence quote', () => {
     const stored = await getAlertById('a-fin');
     expect(JSON.parse(stored!.raw_evidence!).evidence).toContain('FIN PROMPT');
   });
+});
+
+it("shows what a person spent only to them, admins and managers", async () => {
+  const { GET } = await import('../app/api/alerts/route');
+  const text = async () => (await GET(req('/api/alerts'))).text();
+  const amounts = (t: string) => (t.match(/(\d)\1\.\1\1/g) ?? []).sort();
+  for (const role of ['admin', 'manager']) {
+    as(role, null);
+    expect(new Set(amounts(await text())), role).toEqual(new Set(['66.66', '77.77', '88.88', '99.99']));
+  }
+  as('viewer', null);
+  expect(amounts(await text())).toEqual([]);
+  expect(await text()).toContain('Codex spend over the daily limit');
+  expect(amounts(await (await GET(req('/api/alerts?id=a-spend'))).text())).toEqual([]);
+
+  session = { ...session, email: 'fin1@t.test' };
+  expect(new Set(amounts(await text()))).toEqual(new Set(['77.77', '88.88']));
+
+  // What a report is written from never carries an amount, whoever asks for it.
+  const { withoutSpendAmounts } = await import('@/lib/alerts/spend-visibility');
+  const { getAlerts } = await import('@/lib/db/queries');
+  expect(amounts(JSON.stringify((await getAlerts({})).map(withoutSpendAmounts)))).toEqual([]);
 });

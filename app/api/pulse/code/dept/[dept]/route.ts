@@ -195,11 +195,13 @@ export async function GET(
 
   const humanTime = await readHumanTime('code', memberIds, vendor);
   // Each member's spend: admins and managers see everyone's; anyone else sees only their own row's,
-  // and a colleague's reads as hidden. The department's own total above is not about one person.
+  // and a colleague's reads as hidden, in name order so the order does not say who spent most. The department's own total above is not about one person.
   let membersOut: Array<(typeof members)[number] & { spend_hidden?: boolean }> = members;
   if (!canAccessPulseAdmin(session.role)) {
     const me = await ownUserId(session);
-    membersOut = members.map(m => (m.user_id === me ? m : { ...m, spend_usd: null, spend_hidden: true }));
+    membersOut = members
+      .map(m => (m.user_id === me ? m : { ...m, spend_usd: null, spend_hidden: true }))
+      .sort((a, b) => (a.display_name ?? a.email ?? '').localeCompare(b.display_name ?? b.email ?? ''));
   }
 
   return NextResponse.json({ dept, vendor, codexPresent, metricsSplit, metrics, members: membersOut, journeyGrid, tierWeeks, tierGrid, tierNames, periodWork, workMix, githubRepos, humanTime });

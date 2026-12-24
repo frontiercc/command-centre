@@ -112,7 +112,7 @@ async function workLabelFor(tx: TxClient, coworkMessageId: string, taskType: str
     .select({ task_type: pc.task_type, tier: pc.tier })
     .from(pc)
     .innerJoin(cm, eq(cm.id, pc.cowork_message_id))
-    .where(eq(cm.session_id, sessionId));
+    .where(and(eq(cm.session_id, sessionId), eq(pc.classifier_status, 'classified')));
   const counts = new Map<string, { tier: number; n: number }>();
   for (const r of rows) {
     if (!r.task_type || NOT_THE_WORK.has(r.task_type)) continue;

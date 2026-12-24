@@ -17,6 +17,7 @@ vi.mock('@/lib/auth/admin-auth', () => ({
     authenticated: true, role: 'admin', userId: 'u1', email: 'a@example.com', department: null,
   })),
   canAccessCorePlatform: () => true,
+  canAccessPulseAdmin: (role: string | undefined) => role === 'admin' || role === 'manager',
   requireAdmin: vi.fn(async () => null),
   isDeptScoped: (role: string | undefined) => role === 'cowork' || role === 'pulse' || role === 'code',
 }));

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The governance report: gathers each section, then asks the model to write it up.
+import { withoutSpendAmounts } from '@/lib/alerts/spend-visibility';
 import { withThinkingOff } from '@/lib/anthropic/thinking';
 import { LONG_AI_CALL_TIMEOUT_MS } from '@/lib/anthropic/client';
 import { eq, and, gte, lt, sql } from 'drizzle-orm';
@@ -372,7 +373,8 @@ ${topFiles.length > 0
 
   // Each alert from a prompt names its product (an intent alert's evidence
   // records only the stored surface, which is 'cowork' for ChatGPT too).
-  const topAlerts = alerts.slice(0, 20);
+  // A report can be opened by people who may not see what one person spent.
+  const topAlerts = alerts.slice(0, 20).map(withoutSpendAmounts);
   const alertMessageIds = topAlerts.flatMap(a => {
     try { const id = JSON.parse(String(a.raw_evidence ?? '{}')).message_id; return typeof id === 'string' ? [id] : []; } catch { return []; }
   });
