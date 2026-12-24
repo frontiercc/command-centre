@@ -364,6 +364,7 @@ What it stores:
 - The names of the skills ChatGPT used and of the connectors called through Codex and ChatGPT Work.
 - For each Codex turn, the model, token counts and OpenAI's own cost figures.
 - For each Codex tool call, the tool name, whether it failed and whether it was a `git commit`. The command is read to spot a commit, and is stored only while [Agent actions](#agent-actions) is on.
+- When Codex writes a spec, plan or task file, the feature's folder name and the step, never what the file says.
 - OpenAI's hourly cost records: tokens and cost per person, model and product.
 
 Everything else in the log files is discarded once the file is read. A prompt with no single plain email address is skipped, and nothing is written for people on the exclusion list.

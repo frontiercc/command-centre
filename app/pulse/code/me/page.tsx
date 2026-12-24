@@ -8,6 +8,7 @@ import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
+import WaysPanels from '@/components/pulse/code/WaysPanels';
 import CodeStatStrip, { type CodeMetricsRow, formatTokens, formatCurrency } from '@/components/pulse/code/CodeStatStrip';
 import CodeProductivityStrip from '@/components/pulse/code/CodeProductivityStrip';
 import ModelMixBar, { type ModelMixItem } from '@/components/pulse/code/ModelMixBar';
@@ -253,6 +254,8 @@ function MyCodePulseContent() {
             </div>
 
             {/* 6. The measured detail behind it */}
+            <WaysPanels subject={{ kind: 'person', who, userId: viewUserId }} vendor={codexView ? vendor : 'claude'} />
+
             <CodeStatStrip metrics={data.metrics} githubRepos={data.githubRepos} view={codexView ? vendor : 'claude'} split={data.metricsSplit} />
 
             {openaiOnly ? null : data.codexPresent && vendor === 'openai'

@@ -41,6 +41,7 @@ export async function exportUserData(userId: string): Promise<{
   };
   /** What AI agents ran for the person, masked (Audit Log, Agent actions). */
   agent_actions: (typeof schema.agentActions.$inferSelect)[];
+  code_spec_steps: (typeof schema.codeSpecSteps.$inferSelect)[];
 } | null> {
   const db = await getTypedClient();
   const u = schema.users;
@@ -66,6 +67,7 @@ export async function exportUserData(userId: string): Promise<{
     db.select().from(asnap).where(eq(asnap.user_id, userId)).orderBy(desc(asnap.snapshot_date)),
     db.select().from(al).where(eq(al.user_id, userId)).orderBy(desc(al.generated_at)),
   ]);
+  const specStepRows = await db.select().from(schema.codeSpecSteps).where(eq(schema.codeSpecSteps.user_id, userId)).orderBy(desc(schema.codeSpecSteps.last_at));
   const agentActionRows = await db.select().from(schema.agentActions).where(eq(schema.agentActions.user_id, userId)).orderBy(desc(schema.agentActions.occurred_at));
   // The person's ChatGPT and Codex records beyond their prompts (which are in cowork_messages).
   const [gptReplies, gptTimes, cxTurns, cxActions, oaCosts] = await Promise.all([
@@ -94,6 +96,7 @@ export async function exportUserData(userId: string): Promise<{
     alerts: alerts.map((r) => ({ ...r, raw_evidence: jsonToText(r.raw_evidence) })) as Alert[],
     openai: { chatgpt_replies: gptReplies, chatgpt_conversation_times: gptTimes, codex_turns: cxTurns, codex_actions: cxActions, hourly_costs: oaCosts },
     agent_actions: agentActionRows,
+    code_spec_steps: specStepRows,
   };
 }
 
@@ -223,6 +226,7 @@ export async function deleteUserData(userId: string): Promise<{
       async (h) => { await h.delete(schema.codexTurns).where(eq(schema.codexTurns.user_id, userId)); },
       async (h) => { await h.delete(schema.codexActions).where(eq(schema.codexActions.user_id, userId)); },
       async (h) => { await h.delete(schema.agentActions).where(eq(schema.agentActions.user_id, userId)); },
+      async (h) => { await h.delete(schema.codeSpecSteps).where(eq(schema.codeSpecSteps.user_id, userId)); },
       async (h) => { await h.delete(schema.chatgptSessionTime).where(eq(schema.chatgptSessionTime.user_id, userId)); },
       async (h) => { await h.delete(schema.codeOtelMetrics).where(eq(schema.codeOtelMetrics.user_id, userId)); },
       async (h) => { await h.delete(schema.otelCumulativeSeries).where(eq(schema.otelCumulativeSeries.user_id, userId)); },

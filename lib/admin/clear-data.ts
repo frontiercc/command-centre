@@ -58,6 +58,7 @@ export const CLEARED_TABLES = [
   'chatgpt_session_time',
   'codex_actions',
   'agent_actions',
+  'code_spec_steps',
   'codex_turns',
   'openai_costs',
   // Alert view
@@ -84,6 +85,7 @@ const TABLE_SCHEMA_MAP = {
   chatgpt_session_time: schema.chatgptSessionTime,
   codex_actions: schema.codexActions,
   agent_actions: schema.agentActions,
+  code_spec_steps: schema.codeSpecSteps,
   codex_turns: schema.codexTurns,
   openai_costs: schema.openaiCosts,
   alerts: schema.alerts,

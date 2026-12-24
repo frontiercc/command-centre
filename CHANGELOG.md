@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.0 (2026-12-24)
+
+- Developer Pulse shows which subagents people use and what they cost, for the organisation, each department and each person.
+- It also shows who starts with a written spec, on Claude Code and Codex, and how far each feature got: GitHub Spec Kit, OpenSpec, Kiro and BMAD.
+- Migration 0076.
+
 ## 1.9.0 (2026-12-24)
 
 - New Admin → Roles page: choose which pages each role can open, and whether it sees prompt text.

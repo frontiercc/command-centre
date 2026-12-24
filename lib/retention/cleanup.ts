@@ -182,6 +182,8 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
       const agentCoworkRows = asArchiveRows(await client.select().from(schema.agentActions).where(and(eq(schema.agentActions.surface, 'cowork'), lt(schema.agentActions.occurred_at, coworkCutoff))), 'occurred_at');
       const agentCodeRows = asArchiveRows(await client.select().from(schema.agentActions).where(and(eq(schema.agentActions.surface, 'code'), lt(schema.agentActions.occurred_at, codeCutoff))), 'occurred_at');
 
+      const specStepRows = asArchiveRows(await client.select().from(schema.codeSpecSteps).where(lt(schema.codeSpecSteps.last_at, codeCutoff)), 'last_at');
+
       const tableResults: Record<string, { rows: number; file: string | null }> = {};
 
       for (const [name, rows, cutoff] of [
@@ -200,6 +202,7 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
         ['chatgpt_session_time', chatgptSessionTimeRows, coworkCutoff],
         ['agent_actions', agentCoworkRows, coworkCutoff],
         ['agent_actions_code', agentCodeRows, codeCutoff],
+        ['code_spec_steps', specStepRows, codeCutoff],
       ] as [string, { occurred_at: number; [key: string]: unknown }[], number][]) {
         if (rows.length > 0) {
           const key = buildArchiveKey(name, rows, cutoff);
@@ -346,6 +349,10 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
     const aa = schema.agentActions;
     coworkAffected += rowsAffected(await tx.delete(aa).where(and(eq(aa.surface, 'cowork'), lt(aa.occurred_at, coworkCutoff))));
     codeAffected += rowsAffected(await tx.delete(aa).where(and(eq(aa.surface, 'code'), lt(aa.occurred_at, codeCutoff))));
+
+    // Spec-driven steps (migration 0076) carry a feature's folder name, so they go with the
+    // session's prompts in BOTH modes.
+    codeAffected += rowsAffected(await tx.delete(schema.codeSpecSteps).where(lt(schema.codeSpecSteps.last_at, codeCutoff)));
 
     // Attached file names on a session (Claude Cowork, ChatGPT, Claude Chat)
     // are content-derived, so once the session's LAST activity is past its

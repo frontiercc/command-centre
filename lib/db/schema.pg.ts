@@ -1042,6 +1042,23 @@ export const agentActions = pgTable('agent_actions', {
     index('idx_agent_actions_user_time').on(t.user_id, t.occurred_at),
 ]);
 
+/** Spec-driven steps seen in Claude Code and Codex (migration 0076; lib/pulse/code/spec-steps.ts). */
+export const codeSpecSteps = pgTable('code_spec_steps', {
+    user_id: text().notNull(),
+    session_id: text().notNull(),
+    /** claude or openai. */
+    product: text().notNull(),
+    approach: text().notNull(),
+    step: text().notNull(),
+    /** The feature's folder name, masked; '' when only a command was seen. */
+    feature: text().notNull().default(''),
+    first_at: bigint({ mode: 'number' }).notNull(),
+    last_at: bigint({ mode: 'number' }).notNull(),
+}, (t) => [
+    primaryKey({ name: 'code_spec_steps_pk', columns: [t.user_id, t.session_id, t.approach, t.step, t.feature] }),
+    index('idx_code_spec_steps_last').on(t.last_at),
+]);
+
 export const githubUserRepoStats = pgTable('github_user_repo_stats', {
     user_id: text().notNull(),
     repo: text().notNull(),
@@ -1768,6 +1785,7 @@ export const pgSchema = {
   replyOutcomeSessions,
   githubPrStats,
   agentActions,
+  codeSpecSteps,
   alertChecks,
   figureClears,
   sharedFigures,

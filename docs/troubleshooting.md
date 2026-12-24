@@ -128,6 +128,11 @@ docker compose exec -T postgres pg_dump -U ccc -d ccc > command-centre-backup.sq
 
 On Windows, run the backup and restore commands in Command Prompt, not PowerShell.
 
+### Upgrading from 1.9.0 to 1.10.0
+
+- **Update as usual.** Migration 0076 runs when the Hub starts.
+- **Developer Pulse's new spec panel fills in from the prompts and skills already stored**, within a few minutes. Most feature names appear from the update onwards, and for Claude Code need `OTEL_LOG_TOOL_DETAILS=1`.
+
 ### Upgrading from 1.8.14 to 1.9.0
 
 - **Back up first.** The first start adds two tables and two columns to the database (migration 0075). Updates go forward only, so going back means restoring the backup.

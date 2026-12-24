@@ -46,7 +46,7 @@ These settings turn on Claude Code's telemetry and point it at your collector:
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Your collector | Destination |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Bearer token | The collector rejects requests without it |
 | `OTEL_LOG_USER_PROMPTS` | `1` | Prompt text for the Audit Log, PII and intent detection, the classifiers and use case judging |
-| `OTEL_LOG_TOOL_DETAILS` | `1` | Connector and skill names, and AI-assisted commit counts |
+| `OTEL_LOG_TOOL_DETAILS` | `1` | Connector and skill names, AI-assisted commit counts, and the features built from a written spec |
 | `OTEL_SERVICE_NAME` | `claude-code` | Names the client, so Command Centre files its events under Claude Code |
 
 Set delta explicitly, even where it is already the client's default, so that no local setting can change it. With cumulative temporality, Developer Pulse's measured figures are inflated and cannot be corrected after the fact. Command Centre needs no change to the clients' default export intervals.
@@ -55,7 +55,7 @@ Set delta explicitly, even where it is already the client's default, so that no 
 
 `OTEL_LOG_USER_PROMPTS` is the most important choice here. Without it, prompts arrive redacted: Command Centre still counts them, but the Audit Log, PII and intent detection, use case judging and process suggestions cannot work on them, and the Code session classifier works from metadata alone. It also counts the notes Claude Code writes to itself when a helper agent finishes, because it recognises those by their text. Decide it with your data protection officer, alongside the retention periods and the switches that control which features read prompt text.
 
-`OTEL_LOG_TOOL_DETAILS` sends tool parameters and the names of your organisation's own skills. Command Centre keeps from the parameters only a connector's name and the name of the connector tool used, and the fact of a commit (never its identifier). While an administrator has [Agent actions](configure-command-centre.md#agent-actions) switched on, it also keeps the command, file or web address of each action, with the passwords, keys and personal data it recognises hidden. It never stores file contents. You can leave it unset at the cost of connector and organisation skill names in Claude Code, AI-assisted commit counts, and the commands in Agent actions.
+`OTEL_LOG_TOOL_DETAILS` sends tool parameters and the names of your organisation's own skills. Command Centre keeps from the parameters only a connector's name and the name of the connector tool used, the fact of a commit (never its identifier), and, when Claude writes a spec, plan or task file, the feature's folder name. While an administrator has [Agent actions](configure-command-centre.md#agent-actions) switched on, it also keeps the command, file or web address of each action, with the passwords, keys and personal data it recognises hidden. It never stores file contents. You can leave it unset at the cost of connector and organisation skill names in Claude Code, AI-assisted commit counts, most names of features built from a spec, and the commands in Agent actions.
 
 `OTEL_RESOURCE_INCLUDE_HOST` set to `1` makes Claude Code (2.1.326 or later) send the name and identifier of the machine it runs on. Command Centre uses it only in Agent actions, to show where a command ran. Leave it out if you do not use Agent actions.
 

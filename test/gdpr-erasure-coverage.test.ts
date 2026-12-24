@@ -106,6 +106,7 @@ const COVERAGE: Record<string, { status: Status; why: string }> = {
   'reply_outcome_sessions.user_id':      { status: 'deleted', why: 'which sessions the reply-outcome judge read (migration 0067)' },
   'chat_assistant_meta.user_id':         { status: 'deleted', why: 'blocker-class: NO ACTION FK (mig 0004)' },
   'code_assistant_meta.user_id':         { status: 'deleted', why: 'P1' },
+  'code_spec_steps.user_id':             { status: 'deleted', why: 'spec-driven steps and feature folder names (migration 0076)' },
   'code_usage_daily.user_id':            { status: 'deleted', why: 'P1' },
   'cowork_usage_daily.user_id':          { status: 'deleted', why: 'P1' },
   'openai_costs.user_id':                { status: 'deleted', why: 'a person\'s hourly ChatGPT and Codex cost (migration 0043)' },

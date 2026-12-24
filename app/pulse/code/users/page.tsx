@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
+import WaysPanels from '@/components/pulse/code/WaysPanels';
 import CodeStatStrip, { type CodeMetricsRow, formatTokens, formatCurrency } from '@/components/pulse/code/CodeStatStrip';
 import ModelMixBar, { type ModelMixItem } from '@/components/pulse/code/ModelMixBar';
 import { DepthPanel, ByHandPanel, type ByHand, type Who } from '@/components/pulse/MyPulsePanels';
@@ -259,6 +260,8 @@ function CodeUsersContent() {
                 <CodeWorkMix rows={data.workMix ?? []} who={who} names={data.tierNames ?? undefined} />
                 <ByHandPanel h={data.humanTime} who={who} tool={openaiOnly || vendor === 'openai' ? 'Codex' : codexPresent && vendor === 'all' ? 'AI' : 'Claude Code'} />
               </div>
+
+              <WaysPanels subject={{ kind: 'person', who, userId: selectedUserId }} vendor={codexView ? vendor : 'claude'} />
 
               <CodeStatStrip metrics={data.metrics} githubRepos={data.githubRepos} view={codexView ? vendor : 'claude'} split={data.metricsSplit} spendHidden={data.spendHidden === true} />
 

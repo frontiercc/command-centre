@@ -9,6 +9,8 @@
 import { isClaudeNote } from './claude-notes';
 import { parseJson } from '@/lib/api/json';
 import { syncErrorText } from '@/lib/db/bad-record';
+import { filePathOf, specSignFromPrompt, specSignFromSkill, specSignsFromTool } from '@/lib/pulse/code/spec-steps';
+import { storeSpecSigns } from '@/lib/pulse/code/spec-store';
 import { adoptComplianceTwin, storeOtelReply } from '@/lib/otel/compliance-link';
 import { v4 as uuidv4 } from 'uuid';
 import { isBoardHiddenConnector } from '@/lib/library/built-in-connectors';
@@ -308,6 +310,8 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                 const prompt = getAttr(attrs, 'prompt') ?? '';
                 if (isClaudeNote(prompt)) { result.skipped++; break; } // Claude Code's own note, not a prompt
                 const isRedacted = prompt === '<REDACTED>';
+                // A spec-driven command: from the prompt, or its name alone when the client hides prompts.
+                await storeSpecSigns(tx, { userId: resolvedUserId, sessionId, product: 'claude', occurredAt }, [isRedacted ? specSignFromSkill(getAttr(attrs, 'command_name')) : specSignFromPrompt(prompt)]);
                 // Already stored from the Compliance API (lib/otel/compliance-link.ts):
                 // take that row over rather than write the prompt twice.
                 if (await adoptComplianceTwin(tx, {
@@ -421,6 +425,11 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                   ? (() => { try { return parseJson(toolParamsStr); } catch { return null; } })()
                   : null;
                 const mcpScope = getAttr(attrs, 'mcp_server_scope');
+                // A spec, plan or task file Claude wrote: its folder name and step, never what is in it.
+                if (success) {
+                  await storeSpecSigns(tx, { userId: resolvedUserId, sessionId, product: 'claude', occurredAt },
+                    specSignsFromTool(toolName, [filePathOf(toolParams) ?? filePathOf(getAttr(attrs, 'tool_input'))]));
+                }
                 const durationMs = getNumericAttr(attrs, 'duration_ms');
 
                 // MCP connector tracking — same resolution logic as cowork-receiver.
@@ -528,6 +537,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
                   ? { name: rawSkillName, codified: false }
                   : await resolveCodifiedSkillName(tx, rawSkillName);
                 const skillName = resolved.name;
+                await storeSpecSigns(tx, { userId: resolvedUserId, sessionId, product: 'claude', occurredAt }, [specSignFromSkill(rawSkillName)]);
                 const invocationType = getAttr(attrs, 'invocation_type') ?? 'user_typed';
 
                 await tx.insert(schema.coworkSkillInvocations).values({

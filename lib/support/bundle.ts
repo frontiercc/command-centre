@@ -40,6 +40,7 @@ const TABLE_SCHEMAS = {
   codex_turns: schema.codexTurns,
   codex_actions: schema.codexActions,
   agent_actions: schema.agentActions,
+  code_spec_steps: schema.codeSpecSteps,
 } as const;
 
 /**

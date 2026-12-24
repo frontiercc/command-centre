@@ -111,6 +111,9 @@ export async function dropEmptySession(tx: Tx, from: string, to: string): Promis
     const now: Array<{ files: string | null }> = await tx.select({ files: cs.files_uploaded }).from(cs).where(eq(cs.id, to)).limit(1);
     await tx.update(cs).set({ files_uploaded: JSON.stringify([...new Set([...names(now[0]?.files), ...names(old[0].files)])]) }).where(eq(cs.id, to));
   }
+  // Spec-driven steps go with the prompts; the session taking over keeps its own where it has the same one.
+  await tx.execute(sql`INSERT INTO code_spec_steps (user_id, session_id, product, approach, step, feature, first_at, last_at) SELECT user_id, ${to}, product, approach, step, feature, first_at, last_at FROM code_spec_steps WHERE session_id = ${from} ON CONFLICT DO NOTHING`);
+  await tx.delete(schema.codeSpecSteps).where(eq(schema.codeSpecSteps.session_id, from));
   await tx.delete(schema.replyOutcomeSessions).where(eq(schema.replyOutcomeSessions.session_id, from));
   await tx.delete(schema.coworkSessionStats).where(eq(schema.coworkSessionStats.session_id, from));
   await tx.delete(cs).where(eq(cs.id, from));
