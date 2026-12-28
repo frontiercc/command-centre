@@ -15,12 +15,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { Panel, Notice, Muted, Tag, T, B, cx } from '@/components/precision/ui';
 import { ToggleRow } from '@/components/admin/precision-admin';
 import { useToast } from '@/components/shared/ToastProvider';
+import { roleChangeList, roleChangeTotal, type RoleChange } from '@/lib/auth/role-changes';
 
 type MatchedBy = 'map' | 'existing' | 'new';
 interface NameRow { directoryName: string; department: string; matchedBy: MatchedBy; people: number }
 interface Stats {
   at: number; origin: string; people: number; inDirectory: number; updated: number; unchanged: number;
   manual: number; emptyInDirectory: number; notFound: number; names: NameRow[]; newNames: string[];
+  roleChanges?: RoleChange[];
   error?: { kind: 'permission' | 'failed'; message: string };
 }
 interface PersonRef { kind: 'user' | 'admin'; id: string; name: string; email: string | null; department: string | null }
@@ -33,6 +35,8 @@ interface Status {
   lastRun: number | null;
   lastStats: Stats | null;
   manualPeople: PersonRef[];
+  /** People whose department counts as set by hand since the update to 1.10.5. */
+  keptFromUpdate: number;
   notFoundPeople: PersonRef[];
 }
 
@@ -95,7 +99,7 @@ export default function DepartmentSyncPanel({ reloadKey = 0 }: { reloadKey?: num
   const toggle = async (next: boolean) => {
     setBusy('toggle');
     if (await saveConfig({ departmentSyncEnabled: next ? 'true' : 'false' })) {
-      showToast(next ? 'Department sync turned on. Nothing changes until you apply the preview.' : 'Department sync turned off', 'success');
+      showToast(next ? 'Department sync turned on. Nothing changes until you apply the preview.' : 'Department sync turned off. Turning it on again starts with a new preview.', 'success');
       setPreview(null);
       await load();
     } else {
@@ -245,7 +249,10 @@ export default function DepartmentSyncPanel({ reloadKey = 0 }: { reloadKey?: num
   return (
     <Panel title={title} flush>
       <p className="m-0 px-4 pt-3 text-[13px] text-[#666666] leading-5">
-        Keeps each person&apos;s department in step with {label}: when they sign in with Microsoft, and in a daily lookup of everyone Command Centre knows, including people who never sign in. Only departments change, never roles. For anyone who isn&apos;t an admin, the department also sets which department&apos;s data they can see, so a move changes that too. A department an admin sets by hand is kept, and an empty value in the directory never removes one.
+        Keeps each person&apos;s department in step with {label}: when they sign in with Microsoft, and in a daily lookup of everyone Command Centre knows, including people who never sign in. For anyone who isn&apos;t an admin, the department also sets which department&apos;s data they can see, and anyone who follows their department gets its role, so a move changes those too. An empty value in the directory never removes a department.
+      </p>
+      <p className="m-0 px-4 pt-2 text-[13px] text-[#666666] leading-5">
+        <strong className="font-medium text-[#0A0A0A]">Departments set by hand are kept</strong>: with Set dept or Add user on this page, or on a person&apos;s User Insights page.{status.keptFromUpdate > 0 ? ` So are the departments ${plural(status.keptFromUpdate, 'person', 'people')} already had when this Hub updated to 1.10.5.` : ''} The sync leaves those people alone until you select Return to directory for each of them, under Kept manual, which shows once you have applied the preview.
       </p>
       <ToggleRow
         first
@@ -277,6 +284,11 @@ export default function DepartmentSyncPanel({ reloadKey = 0 }: { reloadKey?: num
                   <span className="text-[13px] text-[#4D4D4D]">
                     {summary(preview, label)} Applying would update {plural(preview.updated, 'department')}{preview.manual > 0 ? `, keep ${plural(preview.manual, 'hand-set department')}` : ''}{preview.emptyInDirectory > 0 ? `, and leave ${plural(preview.emptyInDirectory, 'person', 'people')} whose directory department is empty` : ''}.
                   </span>
+                  {roleChangeTotal(preview.roleChanges ?? []) > 0 && (
+                    <Notice tone="warn">
+                      {plural(roleChangeTotal(preview.roleChanges!), 'person', 'people')} would also change role, because they follow their department: {roleChangeList(preview.roleChanges!)}.
+                    </Notice>
+                  )}
                   {preview.names.length > 0 ? <div className="border border-[#EAEAEA] rounded-[10px] overflow-hidden">{nameTable(preview)}</div> : <Muted>No departments found in the directory for the people Command Centre knows.</Muted>}
                 </>
               )}

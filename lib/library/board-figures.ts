@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The S&C Board's use counts: how often each skill and connector is used, by whom and in which
-// departments. The same for everyone, and counted over every use ever recorded, so they are kept
+// departments. The same for everyone, and counted over every use still held, so they are kept
 // (lib/kept-figures.ts) and at most a few minutes behind. Entries, claims, votes and who may see
 // what are read afresh on every visit.
 import { sql } from 'drizzle-orm';
@@ -26,6 +26,8 @@ export interface BoardFigures {
   people: PersonUses[];
   departments: Array<{ department: string; user_count: number; skill_uses: number; connector_uses: number; total_uses: number }>;
   readWrite: Awaited<ReturnType<typeof getConnectorReadWriteCounts>>;
+  /** Epoch seconds of the earliest use counted, null with none. Absent on figures kept before it was added. */
+  since?: number | null;
 }
 
 /** SQL: the kept use counts as a table, one row per kind and name. */
@@ -51,7 +53,7 @@ async function countBoardUses(uses: BoardUses): Promise<BoardFigures> {
       LEFT JOIN (SELECT user_id, COUNT(*) AS n FROM ${connectorUses} GROUP BY user_id) c ON c.user_id = u.id
      WHERE COALESCE(s.n, 0) + COALESCE(c.n, 0) > 0`;
 
-  const [counts, week, people, readWrite] = await Promise.all([
+  const [counts, week, people, readWrite, first] = await Promise.all([
     // Skill uses and connector uses as one set, tagged by kind, so a connector counts its
     // connector uses and a skill its skill uses, and a skill and a connector that share a name
     // never mix. Connector uses leave out the same built-in servers as everywhere else on the Board.
@@ -70,6 +72,8 @@ async function countBoardUses(uses: BoardUses): Promise<BoardFigures> {
     rawAll<{ user_id: string; department: string | null; skill_count: Num; connector_count: Num }>(client, sql`
       SELECT * FROM (${perPerson}) p ORDER BY skill_count + connector_count DESC`),
     getConnectorReadWriteCounts(),
+    rawAll<{ s: Num | null }>(client, sql`
+      SELECT LEAST((SELECT MIN(occurred_at) FROM ${uses.skills}), (SELECT MIN(occurred_at) FROM ${connectorUses})) AS s`),
   ]);
 
   // Every department with a use is listed, and its people are those with at least one use, not its headcount.
@@ -93,5 +97,6 @@ async function countBoardUses(uses: BoardUses): Promise<BoardFigures> {
     })),
     departments: [...departments.values()].sort((a, b) => b.total_uses - a.total_uses),
     readWrite,
+    since: first[0]?.s == null ? null : Number(first[0].s),
   };
 }

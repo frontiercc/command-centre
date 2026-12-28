@@ -7,13 +7,18 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import PersonDepartmentSync from '@/components/admin/PersonDepartmentSync';
+import DeletePersonDialog from '@/components/admin/DeletePersonDialog';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
-import { PageBody, Panel, Strip, Figure, Pill, Dot, SEVERITY_COLOR, Notice, Empty, Muted, SubHead, T, B, cx } from '@/components/precision/ui';
+import { PageBody, Panel, Strip, Figure, Pill, Dot, SEVERITY_COLOR, Empty, Muted, SubHead, T, B, cx } from '@/components/precision/ui';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { isOpenAiOnly, openAiConnected } from '@/lib/sources/connected-shared';
 import { PRODUCTS, type ProductCounts } from '@/lib/dashboard/vendor';
 import { sortLabels } from '@/lib/ui/alphabetical';
+import type { DepartmentRoleLookup } from '@/lib/auth/role-changes';
+import { accountDepartmentNote, departmentSaveNotes, savedSpelling, type PersonAccount } from '@/lib/auth/department-access';
+import { accountsOutOfLine } from '@/lib/directory/department-accounts';
+import { tidyDepartment } from '@/lib/directory/department-rules';
 
 /** Adoption health as a status pill (active / shallow / inactive). */
 function healthTone(value: string): 'good' | 'warn' | 'neutral' {
@@ -77,6 +82,12 @@ export default function UserDetailPage() {
   const [knownDepartments, setKnownDepartments] = useState<string[]>([]);
   /** True when "add a new department" is selected and `department` is typed. */
   const [deptAddingNew, setDeptAddingNew] = useState(false);
+  /** Their sign-in accounts, and the roles departments have, to say what a new department changes. */
+  const [accounts, setAccounts] = useState<PersonAccount[]>([]);
+  /** Until the accounts are read, what a new department would change is unknown, so it cannot be saved. */
+  const [accountsState, setAccountsState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [accountsTry, setAccountsTry] = useState(0);
+  const [roleLookup, setRoleLookup] = useState<DepartmentRoleLookup | null>(null);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const { showToast } = useToast();
@@ -98,7 +109,9 @@ export default function UserDetailPage() {
       })
       .catch(console.error)
       .finally(() => setLoading(false));
+  }, [userId]);
 
+  useEffect(() => {
     // Union of departments on monitored users AND on login accounts. Reading
     // only /api/users leaves the list empty on instances where departments
     // exist solely as account restrictions — the same bug the picker on
@@ -106,8 +119,12 @@ export default function UserDetailPage() {
     Promise.all([
       fetch('/api/users').then(r => (r.ok ? r.json() : [])).catch(() => []),
       fetch('/api/admin/users').then(r => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('/api/admin/roles').then(r => (r.ok ? r.json() : null)).catch(() => null),
     ])
-      .then(([monitored, adminData]) => {
+      .then(([monitored, adminData, rolesData]) => {
+        setAccountsState(Array.isArray(adminData?.users) ? 'ready' : 'failed');
+        setAccounts((adminData?.users ?? []).filter((u: { linkedCoworkUserId: string | null }) => u.linkedCoworkUserId === userId));
+        setRoleLookup(rolesData?.roles ? { roles: rolesData.roles, departmentRoles: rolesData.departmentRoles ?? {} } : null);
         const fromMonitored = (Array.isArray(monitored) ? monitored : [])
           .map((u: { department?: string | null }) => u.department);
         const fromAccounts = (adminData?.users ?? [])
@@ -116,8 +133,42 @@ export default function UserDetailPage() {
           sortLabels([...new Set([...fromMonitored, ...fromAccounts].filter((d): d is string => Boolean(d)))]),
         );
       })
-      .catch(() => {});
-  }, [userId]);
+      .catch(() => setAccountsState('failed'));
+  }, [userId, deptVersion, accountsTry]);
+
+  /** What the form would change the department to, if anything. */
+  const deptChanged = tidyDepartment(department) !== tidyDepartment(user?.department);
+  const accountsNotice = accountsState !== 'failed' ? null : (
+    <span role="alert" className="block text-[13px] text-[#B54708]">
+      Couldn&apos;t check their sign-in account, so their department can&apos;t be changed yet.{' '}
+      <button type="button" className={B.link} onClick={() => { setAccountsState('loading'); setAccountsTry(n => n + 1); }}>Try again</button>
+    </span>
+  );
+  const outOfLine = user ? accountsOutOfLine(user.department, accounts) : [];
+
+  /** The two records differ: one department for both, once the admin has read what it does. */
+  const setBothTo = async (chosen: string) => {
+    const notes = departmentSaveNotes(accounts, chosen, roleLookup, 'It');
+    if (!window.confirm([`Use ${chosen} for both?`, ...(notes.length > 0 ? notes : ['It changes their activity record only. What they can see stays the same.'])].join('\n\n'))) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/users', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: userId, department: chosen }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const saved: string | null = (await res.json()).department ?? null;
+      setUser(prev => prev ? { ...prev, department: saved } : prev);
+      setDepartment(saved ?? '');
+      setDeptVersion(v => v + 1);
+      showToast(savedSpelling(chosen, saved) ?? `${saved} is now their department on both`, 'success');
+    } catch {
+      showToast('Could not change the department. Try again.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -125,20 +176,24 @@ export default function UserDetailPage() {
       const res = await fetch('/api/users', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: userId, display_name: alias || null, department: department || null }),
+        // The department only when it was changed: saving a name never touches it, or what they can see.
+        body: JSON.stringify({ id: userId, display_name: alias || null, ...(deptChanged ? { department: department || null } : {}) }),
       });
       if (res.ok) {
-        setUser(prev => prev ? { ...prev, display_name: alias || null, department: department || null } : prev);
+        // As saved: a typed department takes the spelling already in use.
+        const saved: string | null = (await res.json().catch(() => ({}))).department ?? null;
+        setUser(prev => prev ? { ...prev, display_name: alias || null, department: saved } : prev);
+        setDepartment(saved ?? '');
         setDeptVersion(v => v + 1);
         // A newly typed department becomes selectable immediately, without a
         // reload — it is now a real department as far as the rest of the app
         // is concerned.
-        if (department) {
-          setKnownDepartments(prev => (prev.includes(department) ? prev : sortLabels([...prev, department])));
+        if (saved) {
+          setKnownDepartments(prev => (prev.includes(saved) ? prev : sortLabels([...prev, saved])));
         }
         setDeptAddingNew(false);
         setEditing(false);
-        showToast('User saved successfully', 'success');
+        showToast((deptChanged && savedSpelling(department, saved)) || 'User saved successfully', 'success');
       } else {
         const data = await res.json();
         showToast(data.error || 'Failed to save user', 'error');
@@ -172,11 +227,13 @@ export default function UserDetailPage() {
   async function handleDelete() {
     setDeleting(true);
     try {
-      const res = await fetch(`/api/users?id=${userId}`, { method: 'DELETE' });
+      const res = await fetch(`/api/users?id=${encodeURIComponent(userId)}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Deletion failed');
       window.location.href = '/admin/users';
     } catch (err) {
       console.error('Deletion failed:', err);
+      showToast('Couldn’t delete this person’s data. Try again.', 'error');
+      setShowDeleteConfirm(false);
       setDeleting(false);
     }
   }
@@ -262,19 +319,23 @@ export default function UserDetailPage() {
                 <span className="text-[13px] text-[#8F8F8F]">
                   User&apos;s department or organisational unit. Saving a new one adds it to the list everywhere departments are offered.
                 </span>
+                {accountsNotice}
+                {deptChanged && accountsState === 'ready' && departmentSaveNotes(accounts, department, roleLookup, 'Saving also').map(note => (
+                  <span key={note} className="text-[13px] text-[#B54708]">{note}</span>
+                ))}
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={handleSave}
-                  disabled={saving}
+                  disabled={saving || (deptChanged && accountsState !== 'ready')}
                   className={B.primary}
                 >
                   {saving ? 'Saving...' : 'Save'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setEditing(false); setAlias(user?.display_name || ""); setDepartment(user?.department || ""); }}
+                  onClick={() => { setEditing(false); setAlias(user?.display_name || ""); setDepartment(user?.department || ""); setDeptAddingNew(false); }}
                   className={B.secondary}
                 >
                   Cancel
@@ -293,8 +354,18 @@ export default function UserDetailPage() {
               </div>
               <div className="min-w-0">
                 <dt className="text-[13px] text-[#8F8F8F]">Department</dt>
-                <dd className="m-0 mt-0.5 text-[14px] text-[#0A0A0A]">{user?.department || <span className="text-[#8F8F8F]">Not set</span>}</dd>
+                <dd className="m-0 mt-0.5 text-[14px] text-[#0A0A0A]">{user?.department || <span className="text-[#8F8F8F]">Not set</span>}{accountsNotice}</dd>
               </div>
+              {outOfLine.length > 0 && (
+                <div className="sm:col-span-3 flex flex-col items-start gap-2 text-[13px] text-[#B54708] leading-5">
+                  {outOfLine.map(a => <p key={a.id} className="m-0">{accounts.length > 1 ? `${a.email}: ` : ''}{accountDepartmentNote(a, roleLookup)}</p>)}
+                  <div className="flex flex-wrap gap-2">
+                    {[...new Set([user.department, ...outOfLine.map(a => a.department)].map(tidyDepartment).filter(Boolean))].map(d => (
+                      <button key={d} type="button" className={B.secondary} disabled={saving} onClick={() => setBothTo(d)}>Use {d} for both</button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </dl>
           )}
         </Panel>
@@ -323,62 +394,31 @@ export default function UserDetailPage() {
         </div>
 
         {showDeleteConfirm && (
-          <div className="fixed inset-0 bg-[rgba(10,10,10,0.25)] flex items-center justify-center z-50 p-4">
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="delete-user-title"
-              className="bg-white border border-[#EAEAEA] rounded-[16px] w-full max-w-md"
-            >
-              <div className="px-4 py-3 border-b border-[#EAEAEA]">
-                <h3 id="delete-user-title" className="m-0 text-[14px] font-semibold text-[#0A0A0A]">Confirm deletion</h3>
-              </div>
-              <p className="m-0 px-4 py-4 text-[14px] leading-5 text-[#4D4D4D]">
-                This will permanently delete all data for this user including conversation
-                content, events, snapshots, and alerts. This action cannot be undone.
-              </p>
-              <div className="flex gap-2 justify-end px-4 py-3 border-t border-[#F2F2F2]">
-                <button
-                  type="button"
-                  onClick={() => setShowDeleteConfirm(false)}
-                  className={B.secondary}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setShowDeleteConfirm(false); handleDelete(); }}
-                  disabled={deleting}
-                  className="inline-flex items-center justify-center gap-1.5 text-[13px] font-medium px-3 py-1.5 rounded-[10px] bg-[#B42318] text-white hover:bg-[#912018] disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {deleting ? 'Deleting...' : 'Delete permanently'}
-                </button>
-              </div>
-            </div>
-          </div>
+          <DeletePersonDialog
+            userId={userId}
+            email={user.email}
+            name={user.display_name || user.email}
+            deleting={deleting}
+            onCancel={() => setShowDeleteConfirm(false)}
+            onConfirm={handleDelete}
+          />
         )}
 
         {/* Summary figures */}
-        {user.source === 'otel' ? (
-          <Notice tone="info">
-            OTel user, monitored via Claude Desktop Teams.
-          </Notice>
-        ) : (
-          <Strip cols={4}>
-            <Figure
-              label="Adoption health"
-              value={<Pill tone={healthTone(user.adoption_health)}>{user.adoption_health}</Pill>}
-            />
-            <Figure label="Main product" value={user.primary_surface} />
-            <Figure label="Messages (7d)" value={user.messages_7d} />
-            <Figure
-              label="Last active"
-              value={user.last_seen_at
-                ? new Date(user.last_seen_at * 1000).toLocaleDateString('en-GB')
-                : 'Never'}
-            />
-          </Strip>
-        )}
+        <Strip cols={4}>
+          <Figure
+            label="Adoption health"
+            value={<Pill tone={healthTone(user.adoption_health)}>{user.adoption_health}</Pill>}
+          />
+          <Figure label="Main product" value={user.primary_surface} />
+          <Figure label="Messages (7d)" value={user.messages_7d} />
+          <Figure
+            label="Last active"
+            value={user.last_seen_at
+              ? new Date(user.last_seen_at * 1000).toLocaleDateString('en-GB')
+              : 'Never'}
+          />
+        </Strip>
 
         {/* 30-day activity */}
         {(() => {
@@ -388,7 +428,7 @@ export default function UserDetailPage() {
             (p.vendor === 'openai' ? openAiConnected(connected) : !openaiOnly)
             || days.some(d => d.counts[p.id] > 0));
           return (
-            <Panel title="30-day activity" subtitle={days.length > 0 ? 'Latest 14 days' : undefined} flush>
+            <Panel title="30-day activity" subtitle={days.length > 0 ? 'Last 14 active days' : undefined} flush>
               {days.length === 0 ? (
                 <div className="p-4"><Muted>No activity data available.</Muted></div>
               ) : (
@@ -442,13 +482,8 @@ export default function UserDetailPage() {
         </Panel>
 
         {/* Claude Cowork projects (the retired agent's project tracking; Claude only) */}
-        {!openaiOnly && (
+        {!openaiOnly && user.coworkActivity && user.coworkActivity.projects.length > 0 && (
         <Panel title="Claude Cowork activity" subtitle="30 days">
-          {!user.coworkActivity || user.coworkActivity.projects.length === 0 ? (
-            <Empty title="No cowork project data yet">
-              Project and file tracking will appear here once cowork sessions are captured.
-            </Empty>
-          ) : (
             <div className="flex flex-col gap-5">
               <div>
                 <SubHead>Projects touched</SubHead>
@@ -491,7 +526,6 @@ export default function UserDetailPage() {
                 </div>
               )}
             </div>
-          )}
         </Panel>
         )}
       </PageBody>

@@ -20,8 +20,6 @@ import { schema } from '@/lib/db/schema';
 import { getAllConfig } from '@/lib/config';
 import { weekStart, weekStarts } from '@/lib/pulse/period';
 import { chunk } from '@/lib/usecases/impact-rollup';
-import { listUseCases } from '@/lib/usecases/queries';
-import { getWindowDistinctUsers } from '@/lib/usecases/weeks';
 import { rawAll } from '@/lib/db/raw';
 import { openaiShown } from '@/lib/sources/openai-visibility';
 import { getHiddenByWeek, getUseCaseHours, getUseCaseSessions, measuredTime, noSessions, sessionTotal } from '@/lib/usecases/platform-sessions';
@@ -325,47 +323,30 @@ export async function buildUseCaseImpact(useCaseId: string, nowS: number, opts: 
   };
 }
 
-/** Max `last_seen_at` across a use case's use_case_activation_weeks rows in the window; null when no rows/all null. */
-async function maxLastSeenAt(useCaseId: string, windowStarts: number[]): Promise<number | null> {
-  const client = await getTypedClient();
-  const t = schema.useCaseActivationWeeks;
-  const rows = await client
-    .select({ last_seen_at: t.last_seen_at })
-    .from(t)
-    .where(and(eq(t.use_case_id, useCaseId), inArray(t.week_start, windowStarts)));
-
-  const seen = rows.map(r => r.last_seen_at).filter((v): v is number => v !== null).map(Number);
-  return seen.length > 0 ? Math.max(...seen) : null;
-}
-
 /**
- * Inverse join for the Library "Powers these workflows" card: given
- * a Library entry's kind + name, finds every non-archived use case whose
- * parsed skills/connectors matching rule contains that exact name.
- * `listUseCases()` + JS filtering — the register is small, no SQL LIKE over
- * the JSON columns. distinctUsers/lastSeenAt are measured over the same
- * 13-completed-week window the rest of the Workflow Impact package uses.
+ * The Library's "Powers these workflows" card: every live use case whose matched sessions really
+ * used this skill or connector in the last 13 completed weeks and this one, with the people who used it there
+ * and when it was last used. ChatGPT and Codex sessions are left out while those are hidden.
  */
 export async function findWorkflowsUsingSignal(
   kind: 'skill' | 'connector',
   name: string,
   nowS: number,
 ): Promise<WorkflowUsingSignal[]> {
-  const useCases = await listUseCases();
-  const matches = useCases.filter(uc => {
-    if (uc.status === 'archived') return false;
-    const list = kind === 'connector' ? uc.connectors : uc.skills;
-    return list.includes(name);
-  });
-  if (matches.length === 0) return [];
-
-  const windowStarts = weekStarts(nowS - WEEK, WINDOW_WEEKS);
-
-  return Promise.all(matches.map(async (uc): Promise<WorkflowUsingSignal> => ({
-    id: uc.id,
-    title: uc.title,
-    lifecycle: uc.lifecycle,
-    distinctUsers: await getWindowDistinctUsers(uc.id, windowStarts),
-    lastSeenAt: await maxLastSeenAt(uc.id, windowStarts),
-  })));
+  const windowStarts = weekStarts(nowS, WINDOW_WEEKS + 1);
+  const uses = kind === 'connector'
+    ? sql`(SELECT session_id, user_id, occurred_at FROM cowork_mcp_invocations WHERE mcp_server = ${name})`
+    : sql`(SELECT session_id, user_id, occurred_at FROM cowork_skill_invocations WHERE skill_name = ${name})`;
+  const rows = await rawAll<{ id: string; title: string; lifecycle: string; people: number | string; last_at: number | string }>(await getTypedClient(), sql`
+    SELECT uc.id, uc.title, uc.lifecycle, COUNT(DISTINCT i.user_id) AS people, MAX(i.occurred_at) AS last_at
+    FROM use_cases uc
+    JOIN (SELECT DISTINCT use_case_id, session_id FROM use_case_week_matches
+          WHERE session_id <> '' AND week_start IN (${sql.join(windowStarts.map(w => sql`${w}`), sql`, `)})
+          ${await openaiShown() ? sql`` : sql`AND session_id NOT LIKE 'chatgpt:%' AND session_id NOT LIKE 'codex:%'`}) m ON m.use_case_id = uc.id
+    JOIN ${uses} i ON i.session_id = m.session_id
+    WHERE uc.status <> 'archived'
+    GROUP BY uc.id, uc.title, uc.lifecycle
+    ORDER BY people DESC, uc.title
+  `);
+  return rows.map(r => ({ id: r.id, title: r.title, lifecycle: r.lifecycle as WorkflowUsingSignal['lifecycle'], distinctUsers: Number(r.people), lastSeenAt: Number(r.last_at) }));
 }

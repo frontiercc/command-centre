@@ -3,14 +3,26 @@
 
 'use client';
 
-// The mail server password reset emails go through.
+// The mail server password reset emails and the Weekly digest go through.
 import { useState } from 'react';
 import SecretRemoveButton from '@/components/admin/SecretRemoveButton';
 import { useToast } from '@/components/shared/ToastProvider';
-import { Panel, B, cx } from '@/components/precision/ui';
+import { Panel, Notice, B, cx } from '@/components/precision/ui';
+import { resetLinkOriginFrom } from '@/lib/email/reset-link';
+import { resetEmailProblem } from './reset-email';
 import { FormField, type LoadedConfig } from './parts';
 
-export default function SmtpPanel({ config }: { config: LoadedConfig }) {
+export default function SmtpPanel({ config, ssoRedirectBaseUrl }: {
+  config: LoadedConfig;
+  /** The SSO redirect base URL as last saved. */
+  ssoRedirectBaseUrl: string;
+}) {
+  /** The mail server as last saved: all four are needed to send (lib/email/smtp.ts). */
+  const [saved, setSaved] = useState({ fields: Boolean(config.smtpHost && config.smtpUser && config.smtpFromAddress), password: Boolean(config.smtpPassword) });
+  const problem = resetEmailProblem({
+    mailServer: saved.fields && saved.password,
+    address: resetLinkOriginFrom(ssoRedirectBaseUrl, String(config.digestHubUrl || '')) !== null,
+  });
   const [smtpHost, setSmtpHost] = useState(String(config.smtpHost || ''));
   const [smtpPort, setSmtpPort] = useState(String(config.smtpPort || '587'));
   const [smtpUser, setSmtpUser] = useState(String(config.smtpUser || ''));
@@ -38,6 +50,8 @@ export default function SmtpPanel({ config }: { config: LoadedConfig }) {
       });
       if (res.ok) {
         showToast('SMTP settings saved', 'success');
+        // A blank password is not saved over the stored one.
+        setSaved(s => ({ fields: Boolean(smtpHost && smtpUser && smtpFromAddress), password: s.password || Boolean(smtpPassword) }));
       } else {
         const data = await res.json();
         showToast(data.error || 'Failed to save SMTP settings', 'error');
@@ -52,8 +66,15 @@ export default function SmtpPanel({ config }: { config: LoadedConfig }) {
   return (
     <Panel title="Email (SMTP)" flush>
       <p className="m-0 px-4 pt-3 text-[13px] text-[#666666] leading-5">
-        Required for password reset emails. Use any SMTP provider: your domain host, Resend, Postmark, etc. Port 587 (TLS) is recommended.
+        Sends password reset emails and the Weekly digest. Use any SMTP provider: your domain host, Resend, Postmark, etc. Port 587 (TLS) is recommended.
       </p>
+      {problem && (
+        <div className="px-4 pt-3">
+          <Notice tone="warn" title="Password reset emails can't be sent yet.">
+            {problem}
+          </Notice>
+        </div>
+      )}
       <div className="px-4 py-4 flex flex-col gap-4">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="sm:col-span-2">
@@ -103,7 +124,7 @@ export default function SmtpPanel({ config }: { config: LoadedConfig }) {
               configKey="smtpPassword"
               label="SMTP password"
               hasValue={smtpPassword.length > 0}
-              onRemoved={() => setSmtpPassword('')}
+              onRemoved={() => { setSmtpPassword(''); setSaved(s => ({ ...s, password: false })); }}
             />
           </div>
         </div>

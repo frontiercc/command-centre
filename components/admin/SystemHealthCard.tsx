@@ -260,7 +260,7 @@ export default function SystemHealthCard() {
               Most recent {fmt(f.lastAt)}: {f.lastMessage}
             </p>
           )}
-          <p className="m-0 text-[13px] text-[#8F8F8F] mt-1 leading-5">Telemetry the hub received but could not store. Batches the collector never delivered are covered by the CloudWatch alarms, not here.</p>
+          <p className="m-0 text-[13px] text-[#8F8F8F] mt-1 leading-5">Telemetry the hub received but could not store. Batches the collector never delivered are not shown here: check the collector&apos;s own logs.</p>
         </div>
 
         <div className="p-4 min-w-0 border-t border-[#F2F2F2] md:border-l md:border-[#EAEAEA]">

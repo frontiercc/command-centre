@@ -30,6 +30,7 @@ import { vendorClause } from '@/lib/dashboard/product-sql';
 import { activityPhrase, type MatchedSignalEvidence } from '@/lib/usecases/spread-format';
 
 import type { UseCase } from '@/lib/usecases/queries';
+import { coversDepartment } from '@/lib/usecases/department-names';
 
 export const SPREAD_ACTIVITY_WINDOW_WEEKS = 4;
 /** Starting value, not yet measured: "does this work regularly" = at least two judged sessions in the window. */
@@ -67,12 +68,11 @@ export function assembleSpread(
 ): SpreadResult {
   if (uc.status !== 'confirmed') return null;
   if (!skillName) return { unsupported: 'no_skill' };
-  const deptFilter = uc.departments.length > 0 ? new Set(uc.departments) : null;
   const byDept = new Map<string, SpreadCandidate[]>();
   for (const r of activity) {
     if (r.sessions < SPREAD_MIN_SESSIONS || excluded.has(r.userId)) continue;
     const dept = r.dept ?? NO_DEPT;
-    if (deptFilter && !deptFilter.has(dept)) continue;
+    if (!coversDepartment(uc.departments, dept)) continue;
     const list = byDept.get(dept) ?? [];
     list.push({
       userId: r.userId, displayName: r.displayName,
@@ -257,7 +257,7 @@ export async function getDeptCoachingPrompts(dept: string, nowS: number): Promis
   if ((await getConfigValue('useCasesEnabled')) !== 'true') return [];
   const { listUseCases } = await import('@/lib/usecases/queries');
   const confirmed = (await listUseCases({ status: 'confirmed' }))
-    .filter(uc => uc.departments.length === 0 || uc.departments.includes(dept));
+    .filter(uc => coversDepartment(uc.departments, dept));
   const perUseCase = [];
   const people = confirmed.length === 0 ? undefined : await readPersonDepartments(await getTypedClient());
   for (const uc of confirmed) {

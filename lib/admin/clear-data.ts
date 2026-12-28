@@ -95,7 +95,7 @@ function rowsAffected(result: unknown): number {
   return Number((result as { rowCount?: number | null }).rowCount ?? 0);
 }
 
-/** Wipe the audit-log + alert view data in a single transaction. Returns per-table delete counts. */
+/** Everything here is named to the admin first (components/admin/clear-data-wording.ts). Wipes it in a single transaction. Returns per-table delete counts. */
 export async function clearAuditAndAlerts(): Promise<Record<string, number>> {
   const client = await getTypedClient();
   const counts: Record<string, number> = {};

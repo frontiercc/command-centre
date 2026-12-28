@@ -8,6 +8,7 @@ import { useId } from 'react';
 import type { ReactNode } from 'react';
 import SecretRemoveButton from '@/components/admin/SecretRemoveButton';
 import { Pill, B, cx } from '@/components/precision/ui';
+import type { BaseRole } from '@/lib/auth/nav-catalogue';
 
 /** The answer of GET /api/config, as the panels read it. */
 export type LoadedConfig = Record<string, unknown>;
@@ -46,6 +47,8 @@ export interface ActiveSession {
   email: string;
   displayName: string | null;
   role: 'admin' | 'viewer' | 'manager' | 'cowork' | 'code' | 'pulse';
+  /** The role the account has right now, its department's included. */
+  roleName?: string;
   createdAt: number;
   expiresAt: number;
   ipAddress: string | null;
@@ -100,7 +103,7 @@ export function RolePill({ role, label }: { role: AdminUser['role']; label?: str
 }
 
 /** A role an admin added on Admin → Roles. */
-export interface CustomRole { key: string; name: string }
+export interface CustomRole { key: string; name: string; base: BaseRole }
 
 /** The role picker's choices: the built-in roles, added roles (Admin → Roles), and following the department. */
 export function RoleOptions({ customRoles }: { customRoles: CustomRole[] }) {

@@ -24,12 +24,13 @@ import { boardFigures, usesTable } from '@/lib/library/board-figures';
 import { boardUses, hideOpenAiOnlyEntries } from '@/lib/library/visible-uses';
 import { NextRequest, NextResponse } from 'next/server';
 import { confirmedPersonDepartment } from '@/lib/auth/person-department';
-import { normaliseSourceUrl, SOURCE_URL_ERROR } from '@/lib/library/source-url';
+import { isUseCaseLink, normaliseSourceUrl, SOURCE_URL_ERROR } from '@/lib/library/source-url';
 import { callerPersonId } from '@/lib/library/author';
 import { and, desc, eq, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { canAccessOrgOverview, getAdminSession } from '@/lib/auth/admin-auth';
 import { rawAll } from '@/lib/db/raw';
-import { navForbidden } from '@/lib/auth/nav-access';
+import { notRestrictedElsewhere } from '@/lib/library/department-rule';
+import { navForbidden, sessionCan } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { alias } from 'drizzle-orm/pg-core';
@@ -304,17 +305,19 @@ export async function GET(req: NextRequest) {
     LIMIT 6
   `) : Promise.resolve([]),
 
-    // Recently claimed/published this week
+    // New to the board: claimed entries first recorded this week, under the page's own department rule.
     rawAll<{
     id: number; name: string; type: string; description: string | null; install_guide: string | null;
-    author_name: string | null; updated_at: number | string;
+    author_name: string | null; created_at: number | string;
   }>(client, sql`
-    SELECT e.id, e.name, e.type, e.description, e.install_guide, u.display_name AS author_name, e.updated_at
+    SELECT e.id, e.name, e.type, e.description, e.install_guide, u.display_name AS author_name, e.created_at
     FROM skill_library_entries e
     LEFT JOIN users u ON u.id = e.author_user_id
-    WHERE e.is_published = 1 AND e.source = 'org' AND e.updated_at >= ${weekAgo}
+    WHERE e.is_published = 1 AND e.source = 'org' AND e.created_at >= ${weekAgo}
     AND ${entryNotBoardHidden(sql.raw('e.type'), sql.raw('e.name'))}
-    ORDER BY e.updated_at DESC
+    ${seesEverything ? sql`` : sql`AND (e.department IS NULL OR ${deptOr})`}
+    ${openAiScope ? sql`AND ${openAiScope}` : sql``}
+    ORDER BY e.created_at DESC
     LIMIT 6
   `),
 
@@ -353,13 +356,15 @@ export async function GET(req: NextRequest) {
   // Stage 4: reads that need stage 3's answers. Each leaderboard person's top
   // skills and connectors (for the hover cards) need the leaderboard, and each
   // listed entry's product tags need the listing; the three run together.
+  // An entry restricted to a department is not named to contributors elsewhere, here as in the listing.
+  const visible = seesEverything ? sql`TRUE` : sql`(e.department IS NULL OR ${deptOr})`;
   const leaderboardIds = leaderboard.map(x => x.user_id);
   const [topSkillRowsRaw, topConnectorRowsRaw, products] = await Promise.all([
     leaderboardIds.length
       ? client
           .select({ user_id: csi.user_id, skill_name: csi.skill_name, cnt: sql<number | string>`COUNT(*)` })
           .from(csi)
-          .where(and(inArray(csi.user_id, leaderboardIds), uses.claudeOnly))
+          .where(and(inArray(csi.user_id, leaderboardIds), notRestrictedElsewhere(sql`${csi.skill_name}`, sql`FALSE`, visible), uses.claudeOnly))
           .groupBy(csi.user_id, csi.skill_name)
           .orderBy(csi.user_id, desc(sql`COUNT(*)`))
       : Promise.resolve([]),
@@ -367,7 +372,7 @@ export async function GET(req: NextRequest) {
       ? client
           .select({ user_id: cmi.user_id, mcp_server: cmi.mcp_server, cnt: sql<number | string>`COUNT(*)` })
           .from(cmi)
-          .where(and(inArray(cmi.user_id, leaderboardIds), notBoardHiddenConnector(sql`${cmi.mcp_server}`), uses.claudeOnly))
+          .where(and(inArray(cmi.user_id, leaderboardIds), notRestrictedElsewhere(sql`${cmi.mcp_server}`, sql`TRUE`, visible), notBoardHiddenConnector(sql`${cmi.mcp_server}`), uses.claudeOnly))
           .groupBy(cmi.user_id, cmi.mcp_server)
           .orderBy(cmi.user_id, desc(sql`COUNT(*)`))
       : Promise.resolve([]),
@@ -397,18 +402,21 @@ export async function GET(req: NextRequest) {
 
   const mine = figures.people[myRank];
   const userRankRow = mine
-    ? { rank: myRank + 1, total_count: mine.total_count, skill_count: mine.skill_count, connector_count: mine.connector_count }
+    ? { user_id: mine.user_id, rank: myRank + 1, total_count: mine.total_count, skill_count: mine.skill_count, connector_count: mine.connector_count }
     : null;
 
   const skillsToTry = skillsToTryRaw.map(r => ({ ...r, invocation_count: Number(r.invocation_count), user_count: Number(r.user_count) }));
   const deptPicks = deptPicksRaw.map(r => ({ ...r, invocation_count: Number(r.invocation_count), user_count: Number(r.user_count) }));
-  const recentEntries = recentEntriesRaw.map(r => ({ ...r, updated_at: Number(r.updated_at) }));
+  const recentEntries = recentEntriesRaw.map(r => ({ ...r, created_at: Number(r.created_at) }));
+  // A codified skill's link is to its use case, for people who have that page.
+  const seesUseCases = sessionCan(session, 'usecases.overview');
   const entries = rows.map(r => {
     const rw = r.type === 'connector' ? figures.readWrite.get(r.name) : undefined;
     const weekCountNum = Number(r.week_count);
     const prevWeekCountNum = Number(r.prev_week_count);
     return {
       ...r,
+      source_url: seesUseCases || !isUseCaseLink(r.source_url) ? r.source_url : null,
       trend_pct: prevWeekCountNum > 0
         ? Math.round(((weekCountNum - prevWeekCountNum) / prevWeekCountNum) * 100)
         : weekCountNum > 0 ? 100 : 0,
@@ -436,6 +444,9 @@ export async function GET(req: NextRequest) {
     user_rank: userRankRow,
     recent_entries: recentEntries,
     dept_breakdown: figures.departments,
+    // The earliest use still held: uses past the retention window are deleted, so totals start here.
+    uses_since: figures.since ?? null,
+    has_department: callerDepts.length > 0,
     user_dept:  userDept,
     dept_picks: deptPicks,
     skills_to_try: skillsToTry,

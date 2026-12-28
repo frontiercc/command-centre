@@ -242,7 +242,7 @@ describe('runUseCaseJudgeJob', () => {
     expect(await sql.get(`SELECT count(*)::int AS n FROM use_case_session_judgements`)).toEqual({ n: 0 });
   });
 
-  it('an archived use case is not judged against, and its earlier matches are undone', async () => {
+  it('an archived use case is not judged against but keeps its history, and un-archiving goes on from there', async () => {
     await user('anna', 'Finance');
     const uc = await financeUseCase();
     await coworkSession('s1', 'anna', NOW - DAY, NOW - DAY + HOUR, ['draft the variance commentary']);
@@ -251,7 +251,65 @@ describe('runUseCaseJudgeJob', () => {
     await updateUseCase(uc.id, { status: 'archived' });
     await judge.runUseCaseJudgeJob({ nowS: NOW });
     expect(mockCreate).toHaveBeenCalledTimes(1);
-    expect(await matchedSessions(uc.id)).toEqual([]);
+    expect(await matchedSessions(uc.id)).toEqual(['s1']);
+    const wk = weekStart(NOW - DAY);
+    expect(await weekRow(uc.id, wk)).toMatchObject({ session_count: 1, distinct_users: 1 });
+
+    // Work done while it is archived is judged against the other use cases only, and changes nothing here.
+    const other = await createUseCase({ title: 'Invoice chasing', description: 'Finance chases late invoices.', departments: ['Finance'], status: 'confirmed' } as never);
+    await coworkSession('s2', 'anna', NOW - DAY, NOW - DAY + 2 * HOUR, ['draft the variance commentary again']);
+    mockCreate.mockImplementation(answerBy(() => []));
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(mockCreate.mock.calls.at(-1)![0].messages[0].content).not.toContain('Month-end variance commentary');
+    expect(await matchedSessions(uc.id)).toEqual(['s1']);
+    expect(await matchedSessions(other.id)).toEqual([]);
+
+    // Un-archived with nobody to read the sessions: what was matched is still matched.
+    await setConfigValue('useCasesSuggestUseContent', 'false');
+    await updateUseCase(uc.id, { status: 'confirmed' });
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(await matchedSessions(uc.id)).toEqual(['s1']);
+
+    // Read again: the session done meanwhile joins it.
+    await setConfigValue('useCasesSuggestUseContent', 'true');
+    mockCreate.mockImplementation(answerBy(t => (t.includes('variance') ? ['U1', 'U2'] : [])));
+    await updateUseCase(uc.id, { description: 'Finance drafts the variance commentary for the board.' });
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(await matchedSessions(uc.id)).toEqual(['s1', 's2']);
+  });
+
+  it('changing its departments or products never drops matches from sessions nobody can read again', async () => {
+    await user('anna', 'Finance');
+    const uc = await financeUseCase();
+    await coworkSession('s-gone', 'anna', NOW - 2 * DAY, NOW - 2 * DAY + HOUR, ['draft the variance commentary']);
+    await coworkSession('s-kept', 'anna', NOW - DAY, NOW - DAY + HOUR, ['draft the variance commentary']);
+    mockCreate.mockImplementation(answerBy(t => (t.includes('variance') ? ['U1'] : [])));
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(await matchedSessions(uc.id)).toEqual(['s-gone', 's-kept']);
+
+    // Content analysis off: nothing can be read, so nothing is dropped.
+    await setConfigValue('useCasesSuggestUseContent', 'false');
+    await updateUseCase(uc.id, { departments: ['Legal'], surfaces: ['code'] });
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(await matchedSessions(uc.id)).toEqual(['s-gone', 's-kept']);
+
+    // On again: the session whose words retention removed stays, the readable one follows the change.
+    await setConfigValue('useCasesSuggestUseContent', 'true');
+    await sql.run(`UPDATE cowork_messages SET content_full = NULL WHERE session_id = 's-gone'`);
+    await updateUseCase(uc.id, { departments: ['HR'] });
+    await createUseCase({ title: 'Invoice chasing', description: 'Finance chases late invoices.', departments: ['Finance'], status: 'confirmed' } as never);
+    mockCreate.mockImplementation(answerBy(() => []));
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(await matchedSessions(uc.id)).toEqual(['s-gone']);
+  });
+
+  it("matches a use case's department whatever its capitals", async () => {
+    await user('anna', 'Finance');
+    const uc = await financeUseCase({ departments: ['finance '] });
+    await coworkSession('s1', 'anna', NOW - DAY, NOW - DAY + HOUR, ['draft the variance commentary']);
+    mockCreate.mockResolvedValueOnce(reply([{ s: 1, p: ['U1'] }]));
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(await matchedSessions(uc.id)).toEqual(['s1']);
   });
 });
 

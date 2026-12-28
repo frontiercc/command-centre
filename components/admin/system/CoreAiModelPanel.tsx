@@ -3,7 +3,7 @@
 
 'use client';
 
-// System page: the model behind the dashboard briefing, anomaly detection, reports and intent checks.
+// System page: the Core AI model, behind the features named in the hint below.
 import { useState } from 'react';
 import { useToast } from '@/components/shared/ToastProvider';
 import { Panel, B, cx } from '@/components/precision/ui';
@@ -100,7 +100,7 @@ export default function CoreAiModelPanel({ config, aiModels, aiModelsLoading }: 
       <div className="p-4">
         <Field
           label="Model"
-          hint="Model used by the dashboard Intelligence Briefing, anomaly detection, governance Reports, and intent AI-assessment. Defaults to Claude Haiku."
+          hint="Runs the dashboard briefing, the daily anomaly check, Reports, intent assessment, personal-data checks, session descriptions, by-hand time estimates and the check on whether answers worked first time. Personal weekly briefings use it too, unless Admin → Work Pulse sets another. Many of these run for every session or matched prompt, so a larger model costs a lot more. The default is Claude Haiku."
         >
           <ModelSelect
             value={coreAiModel}

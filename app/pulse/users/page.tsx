@@ -27,6 +27,7 @@ import { WORK_PULSE_VENDOR_LABELS } from '@/lib/dashboard/vendor';
 import { withTierNames } from '@/lib/pulse/tier-names';
 import { sharedGet } from '@/components/shared/shared-get';
 import { sortByLabel } from '@/lib/ui/alphabetical';
+import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { pageRole } from '@/lib/auth/nav-catalogue';
 
 interface PersonalPulseData {
@@ -166,9 +167,7 @@ export default function UsersPickerPage() {
       <>
         <TopBar title="Users" subtitle="What each person hands to AI and what it produces" />
         <PageBody>
-          <Notice tone="warn" title="No department assigned.">
-            Your account doesn&apos;t have a department set yet. Ask your admin to assign you to a department so you can see your team&apos;s Pulse data.
-          </Notice>
+          <Notice tone="warn">{NO_DEPARTMENT_MESSAGE}</Notice>
         </PageBody>
       </>
     );

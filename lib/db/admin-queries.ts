@@ -427,6 +427,11 @@ export interface ActiveSessionRow {
   email: string;
   display_name: string | null;
   role: UserRole;
+  /** With role, what resolveAccess (lib/auth/roles.ts) needs for the role the account has now. */
+  custom_role: string | null;
+  role_from_department: number;
+  department: string | null;
+  department_source: string | null;
   expires_at: number;
   created_at: number;
   ip_address: string | null;
@@ -444,6 +449,10 @@ export async function listActiveSessions(): Promise<ActiveSessionRow[]> {
       email: schema.adminUsers.email,
       display_name: schema.adminUsers.display_name,
       role: schema.adminUsers.role,
+      custom_role: schema.adminUsers.custom_role,
+      role_from_department: schema.adminUsers.role_from_department,
+      department: schema.adminUsers.department,
+      department_source: schema.adminUsers.department_source,
       expires_at: schema.adminSessions.expires_at,
       created_at: schema.adminSessions.created_at,
       ip_address: schema.adminSessions.ip_address,

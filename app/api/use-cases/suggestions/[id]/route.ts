@@ -37,6 +37,13 @@ export async function PATCH(
     return NextResponse.json({ ok: true });
   }
 
+  // Undo of a dismissal. An added suggestion has its use case already, so it is never reopened.
+  if (body?.action === 'restore') {
+    if (s.status !== 'dismissed') return NextResponse.json({ error: 'Only a dismissed suggestion can be brought back' }, { status: 409 });
+    await setSuggestionStatus(s.id, 'open');
+    return NextResponse.json({ ok: true });
+  }
+
   if (body?.action === 'add') {
     const slots = {
       ownerUserId: typeof body?.ownerUserId === 'string' ? body.ownerUserId.slice(0, 200) : undefined,

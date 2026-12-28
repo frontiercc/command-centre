@@ -191,7 +191,7 @@ export default function ApiKeysForm({ config }: { config: LoadedConfig }) {
               onChange={setAnthropicAiApiKey}
               testStatus={testStatuses.anthropicAiApiKey ?? 'idle'}
               onTest={() => testConnection('anthropicAiApiKey', anthropicAiApiKey)}
-              hint="A Claude API key created in the Claude Console (platform.claude.com) inside a workspace: a key that is not in a workspace is refused. Powers the intelligence briefing, anomaly detection, and AI-generated reports."
+              hint="A Claude API key created in the Claude Console (platform.claude.com) inside a workspace: a key that is not in a workspace is refused. Everything Claude writes or judges in Command Centre uses it."
               configKey="anthropicAiApiKey"
               onRemoved={() => { setAnthropicAiApiKey(''); loadedSecretsRef.current.delete('anthropicAiApiKey'); }}
             />
@@ -416,10 +416,10 @@ export default function ApiKeysForm({ config }: { config: LoadedConfig }) {
           {saving ? 'Saving...' : 'Save settings'}
         </button>
         <Link
-          href="/audit"
+          href="/admin/access-audit"
           className="text-[13px] font-medium text-[#1F6F8B] hover:underline"
         >
-          View full audit log &rarr;
+          View the access audit log &rarr;
         </Link>
       </div>
     </>

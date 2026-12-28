@@ -64,6 +64,20 @@ export async function GET(request: NextRequest) {
         .map(a => ({ kind: 'admin' as const, id: a.id, name: a.name || String(a.email), email: String(a.email), department: a.department })),
     ];
 
+    // Those an update marked as set by hand (migration 0082) rather than an admin: an admin's edit is in
+    // the history. Someone with both records counts once.
+    const kept = await db.execute(sql`
+      SELECT count(*) AS n FROM (
+        SELECT u.id FROM users u WHERE u.department_source = 'manual' AND NOT EXISTS (
+          SELECT 1 FROM department_history h LEFT JOIN admin_users a ON a.id = h.admin_user_id
+          WHERE h.source = 'manual' AND (h.user_id = u.id OR a.linked_cowork_user_id = u.id))
+        UNION ALL
+        SELECT a.id FROM admin_users a WHERE a.department_source = 'manual'
+          AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = a.linked_cowork_user_id AND u.department_source = 'manual')
+          AND NOT EXISTS (SELECT 1 FROM department_history h WHERE h.source = 'manual' AND (h.admin_user_id = a.id OR h.user_id = a.linked_cowork_user_id))
+      ) x`);
+    const keptFromUpdate = Number((kept.rows as Array<{ n: string | number }>)[0]?.n ?? 0);
+
     // People the last lookup could not find (ids only are stored in the stats).
     const ids = lastStats?.notFoundIds ?? [];
     const notFoundPeople: PersonRef[] = [];
@@ -86,6 +100,7 @@ export async function GET(request: NextRequest) {
       lastRun: Number(await getConfigValue('departmentSyncLastRun')) || null,
       lastStats,
       manualPeople,
+      keptFromUpdate,
       notFoundPeople,
     });
   } catch (err) {

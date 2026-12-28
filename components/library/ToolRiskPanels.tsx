@@ -17,24 +17,24 @@ export interface UnusedRow { id: number; name: string; kind: string; author: str
 const kindWord = (k: string) => (k === 'connector' ? 'connector' : 'skill');
 const num = (n: number) => n.toLocaleString('en-GB');
 
-/** One sentence: how many claimed entries went unused this month, and how many were never used. */
+/** One sentence: how many claimed entries went unused this month, and how many have no use on record at all. */
 function unusedSentence(n: number, of: number, never: number): string {
   const who = of === 1 ? 'The one claimed skill or connector'
     : n === of ? `All ${num(of)} claimed skills and connectors`
     : `${num(n)} of ${num(of)} claimed skills and connectors`;
-  if (never === n) return `${who} ${n === 1 ? 'has' : 'have'} never been used.`;
-  return `${who} went unused this month${never > 0 ? `, ${num(never)} of them never used` : ''}.`;
+  if (never === n) return `${who} ${n === 1 ? 'has' : 'have'} no use on record.`;
+  return `${who} had no use in the last 30 days${never > 0 ? `, ${num(never)} of them with no use on record` : ''}.`;
 }
 const dateOf = (s: number) => new Date(s * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
-function Stuck({ rows }: { rows: SoleRow[] }) {
+function Stuck({ rows, of }: { rows: SoleRow[]; of: number }) {
   return (
     <Frame
       title="Stuck with one person"
       period="Last 30 days"
       answer={rows.length === 0
-        ? <>Nobody this month.</>
-        : <><b>{rows.length === 1 ? 'One skill or connector is' : `${rows.length} skills and connectors are`}</b> used by one person only. If they left, that work stops.</>}
+        ? <>None in the last 30 days.</>
+        : <><b>{of === 1 ? 'One skill or connector is' : `${num(of)} skills and connectors are`}</b> used by one person only. If they left, that work stops.</>}
       note={rows.length > 0 ? 'Pairing someone with them is the fix.' : undefined}
     >
       {rows.map(r => (
@@ -44,6 +44,7 @@ function Stuck({ rows }: { rows: SoleRow[] }) {
           <span className="ml-auto tabular-nums text-[#333333] whitespace-nowrap">{num(r.uses)} {r.uses === 1 ? 'use' : 'uses'}</span>
         </div>
       ))}
+      {of > rows.length && <p className="m-0 mt-1.5 text-[13px] text-[#8F8F8F]">and {num(of - rows.length)} more.</p>}
     </Frame>
   );
 }
@@ -60,7 +61,7 @@ function Unused({ rows, of }: { rows: UnusedRow[]; of: number }) {
       title="Used by nobody"
       period="Last 30 days"
       answer={rows.length === 0
-        ? <>Every one of the {num(of)} claimed skills and connectors was used this month.</>
+        ? <>Every one of the {num(of)} claimed skills and connectors was used in the last 30 days.</>
         : <>{unusedSentence(rows.length, of, never)}</>}
     >
       {rows.length > 0 && <div className="mb-2"><Track value={rows.length / of} /></div>}
@@ -69,7 +70,7 @@ function Unused({ rows, of }: { rows: UnusedRow[]; of: number }) {
           <Link href={`/library/${r.id}`} className="min-w-0 truncate text-[#0A0A0A] hover:text-[#1F6F8B]">{r.name}</Link>
           <span className="text-[#777777] whitespace-nowrap">{kindWord(r.kind)}{r.author ? ` · ${r.author}` : ''}</span>
           <span className="ml-auto whitespace-nowrap" style={{ color: '#8F8F8F' }}>
-            {r.lastUsed === null ? 'never used' : `last used ${dateOf(r.lastUsed)}`}
+            {r.lastUsed === null ? 'no use on record' : `last used ${dateOf(r.lastUsed)}`}
           </span>
         </div>
       ))}
@@ -80,12 +81,12 @@ function Unused({ rows, of }: { rows: UnusedRow[]; of: number }) {
 
 /** Both cards, one above the other in the board's right column. Loading or failed, each card keeps its place and says which. */
 export default function ToolRiskPanels() {
-  const [data, setData] = useState<{ sole: SoleRow[]; unused: UnusedRow[]; unusedOf: number } | null>(null);
+  const [data, setData] = useState<{ sole: SoleRow[]; soleOf: number; unused: UnusedRow[]; unusedOf: number } | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     fetch('/api/pulse/skills-overview')
       .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
-      .then(d => setData({ sole: d.sole ?? [], unused: d.unused ?? [], unusedOf: d.unusedOf ?? 0 }))
+      .then(d => setData({ sole: d.sole ?? [], soleOf: d.soleOf ?? 0, unused: d.unused ?? [], unusedOf: d.unusedOf ?? 0 }))
       .catch(() => setFailed(true));
   }, []);
   if (!data) return (
@@ -97,7 +98,7 @@ export default function ToolRiskPanels() {
   );
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <Stuck rows={data.sole} />
+      <Stuck rows={data.sole} of={data.soleOf} />
       <Unused rows={data.unused} of={data.unusedOf} />
     </div>
   );

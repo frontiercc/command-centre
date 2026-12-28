@@ -53,6 +53,8 @@ export default function IngestionPage() {
   const [excludedEmailsInput, setExcludedEmailsInput] = useState('');
   const [agentActions, setAgentActions] = useState(false);
   const [agentActionsSaving, setAgentActionsSaving] = useState(false);
+  /** Anthropic's Activity Feed is being read: a record of sign-ins and admin actions, kept for everyone. */
+  const [activityFeed, setActivityFeed] = useState(false);
   const [excludedEmailsSaving, setExcludedEmailsSaving] = useState(false);
 
   const fetchOtelStatus = () => {
@@ -68,6 +70,7 @@ export default function IngestionPage() {
   const loadConfig = () => getJson('/api/config')
     .then(d => {
       setAgentActions(String(d.agentActionsEnabled) === 'true');
+      setActivityFeed(String(d.complianceActivitySyncEnabled) === 'true' && Boolean(d.complianceAccessKey));
       if (d.otelExcludedEmails) {
         try {
           const list: string[] = JSON.parse(String(d.otelExcludedEmails));
@@ -329,7 +332,9 @@ export default function IngestionPage() {
               <div className="flex flex-col gap-3">
                 <label htmlFor="otel-prepopulate" className="text-[13px] text-[#666666] leading-5">
                   Paste a CSV list of users (one per line: <code className="text-[12px] font-mono bg-[#F2F2F2] px-1 rounded-[6px]">email,display_name,department</code>).
-                  Rows where the email already exists are skipped. Each person is matched by email when they first appear in
+                  Rows where the email already exists are skipped. Each new person gets a sign-in account they can&apos;t use until an
+                  admin sets it up or they reset their password. Their role is their department&apos;s, if it has one, or Work Pulse.
+                  Departments you load here count as confirmed. Each person is matched by email when they first appear in
                   Claude&apos;s telemetry or OpenAI&apos;s Compliance API, so their name and department are in place from the start.
                 </label>
                 <textarea
@@ -375,8 +380,11 @@ export default function IngestionPage() {
             <Panel title="Exclude people from monitoring">
               <div className="flex flex-col gap-3">
                 <label htmlFor="otel-excluded" className="text-[13px] text-[#666666] leading-5">
-                  Claude records (telemetry, and Claude Chat from the Compliance API) and ChatGPT and Codex records from OpenAI&apos;s Compliance API
-                  for these email addresses are silently dropped: no data written, no alerts fired. The match ignores capital letters.
+                  Claude records (telemetry, and what Anthropic&apos;s Compliance and Analytics APIs send) and ChatGPT and Codex records from
+                  OpenAI&apos;s Compliance API for these email addresses are silently dropped from now on: no data written, no alerts fired.
+                  Data already collected stays until you delete it on the person&apos;s User Insights page.
+                  {activityFeed && ' The record of sign-ins and admin actions from Anthropic’s Activity Feed is still kept for everyone, these people included.'}
+                  {' '}The match ignores capital letters.
                   Use this for executives, risk teams, or other roles that should not be monitored.
                   One email address per line.
                 </label>

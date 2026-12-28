@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Compliance events and OpenTelemetry tool events.
-import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
 import { getTypedClient } from '../client';
 import { schema } from '../schema';
 import { jsonToText } from '../json';
+import { departmentMembersSql, personDepartment, readPersonDepartments } from '@/lib/pulse/department-members';
 
 export interface ComplianceEvent {
   id: string;
@@ -63,7 +64,7 @@ export async function getComplianceEvents(filters: EventFilters = {}): Promise<C
   const conditions = [];
   if (filters.surface) conditions.push(eq(ce.surface, filters.surface));
   if (filters.userId) conditions.push(eq(ce.user_id, filters.userId));
-  if (filters.department) conditions.push(eq(u.department, filters.department));
+  if (filters.department) conditions.push(sql`${ce.user_id} IN (${departmentMembersSql(filters.department)})`);
   if (filters.flaggedOnly) conditions.push(eq(ce.flagged, 1));
   if (filters.dateFrom) conditions.push(gte(ce.occurred_at, filters.dateFrom));
   if (filters.dateTo) conditions.push(lte(ce.occurred_at, filters.dateTo));
@@ -85,20 +86,26 @@ export async function getComplianceEvents(filters: EventFilters = {}): Promise<C
   // same way every other audit builder does (getCoworkEventsForAudit /
   // getSkillConnectorEventsForAudit in app/api/events/route.ts): admin_users
   // (linked_cowork_user_id) wins over the plain users row, so an admin's
-  // chosen display name takes precedence over the auto-captured one.
+  // chosen display name takes precedence over the auto-captured one. One
+  // account a person, so nobody's events are listed twice: with two, the one
+  // loginJoinSql (lib/pulse/department-members.ts) picks.
+  const login = db.selectDistinctOn([au.linked_cowork_user_id], { person: au.linked_cowork_user_id, display_name: au.display_name })
+    .from(au).where(isNotNull(au.linked_cowork_user_id))
+    .orderBy(au.linked_cowork_user_id, sql`(COALESCE(${au.department}, '') = '')`, au.created_at, au.id)
+    .as('login');
   const rows = await db
     .select({
       event: ce,
-      userDisplayName: sql<string | null>`COALESCE(${au.display_name}, ${u.display_name})`,
-      userDepartment: sql<string | null>`COALESCE(${au.department}, ${u.department})`,
+      userDisplayName: sql<string | null>`COALESCE(${login.display_name}, ${u.display_name})`,
     })
     .from(ce)
     .leftJoin(u, eq(ce.user_id, u.id))
-    .leftJoin(au, eq(au.linked_cowork_user_id, ce.user_id))
+    .leftJoin(login, eq(login.person, ce.user_id))
     .where(where)
     .orderBy(desc(ce.occurred_at))
     .limit(limit)
     .offset(offset);
+  const departments = await readPersonDepartments(db, [...new Set(rows.flatMap(r => r.event.user_id ?? []))]);
 
   // Policy A: metadata normalised to a JSON string.
   // user_id is resolved to the display name when one is found (matching the
@@ -106,7 +113,7 @@ export async function getComplianceEvents(filters: EventFilters = {}): Promise<C
   return rows.map((r) => ({
     ...r.event,
     user_id: r.userDisplayName || r.event.user_id,
-    department: r.userDepartment ?? null,
+    department: departments.get(r.event.user_id ?? '') ?? null,
     metadata: jsonToText(r.event.metadata),
   })) as ComplianceEvent[];
 }
@@ -114,25 +121,12 @@ export async function getComplianceEvents(filters: EventFilters = {}): Promise<C
 export async function getComplianceEventById(id: string): Promise<ComplianceEvent | undefined> {
   const db = await getTypedClient();
   const ce = schema.complianceEvents;
-  const u = schema.users;
-  const au = schema.adminUsers;
-  // Same department resolution as getComplianceEvents (admin_users wins).
-  const rows = await db
-    .select({
-      event: ce,
-      userDepartment: sql<string | null>`COALESCE(${au.department}, ${u.department})`,
-    })
-    .from(ce)
-    .leftJoin(u, eq(ce.user_id, u.id))
-    .leftJoin(au, eq(au.linked_cowork_user_id, ce.user_id))
-    .where(eq(ce.id, id))
-    .limit(1);
-  const row = rows[0];
-  if (!row) return undefined;
+  const [event] = await db.select().from(ce).where(eq(ce.id, id)).limit(1);
+  if (!event) return undefined;
   return {
-    ...row.event,
-    department: row.userDepartment ?? null,
-    metadata: jsonToText(row.event.metadata),
+    ...event,
+    department: event.user_id ? await personDepartment(db, event.user_id) : null,
+    metadata: jsonToText(event.metadata),
   } as ComplianceEvent;
 }
 

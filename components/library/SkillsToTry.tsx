@@ -3,7 +3,7 @@
 
 'use client';
 
-// Skills the viewer's teammates use and the viewer has not.
+// Skills colleagues across the organisation use and the viewer has not.
 import { useState } from 'react';
 import Link from 'next/link';
 import { Panel, Muted } from '@/components/precision/ui';
@@ -16,7 +16,7 @@ export default function SkillsToTry({ skills }: { skills: SkillToTry[] }) {
 
   if (!skills.length) return (
     <Panel title="Skills to try">
-      <Muted>You&apos;ve tried everything your organisation uses.</Muted>
+      <Muted>Nothing to suggest yet.</Muted>
     </Panel>
   );
 
@@ -29,7 +29,7 @@ export default function SkillsToTry({ skills }: { skills: SkillToTry[] }) {
     <section className="bg-white border border-[#EAEAEA] rounded-[14px] min-w-0" onClick={() => setOpenId(null)}>
       <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-4 py-3 border-b border-[#EAEAEA]">
         <h2 className="m-0 text-[14px] font-semibold text-[#0A0A0A] leading-5">Skills to try</h2>
-        <span className="text-[13px] text-[#8F8F8F]">Your teammates use these; you haven&apos;t yet</span>
+        <span className="text-[13px] text-[#8F8F8F]">Colleagues use these; you haven&apos;t yet</span>
       </div>
       {skills.map(s => (
         <div

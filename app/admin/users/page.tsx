@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
+import DeletePersonDialog from '@/components/admin/DeletePersonDialog';
 import Link from 'next/link';
 import { PageBody, Panel, Tabs, Tag, Pill, Empty, Notice, T, B, cx, LOAD_FAILED } from '@/components/precision/ui';
 
@@ -40,12 +41,9 @@ interface Page<R> { users: R[]; total: number; page: number; pageSize: number }
 const ROW_ACTION =
   'inline-flex items-center justify-center text-[13px] font-medium px-2.5 py-1 rounded-[10px] text-[#666666] hover:text-[#0A0A0A] hover:bg-[#F2F2F2] disabled:opacity-50 disabled:cursor-not-allowed';
 
-/** Delete: quiet until the first click arms it, then solid red "Confirm?". */
-function deleteClass(armed: boolean): string {
-  return armed
-    ? 'inline-flex items-center justify-center text-[13px] font-medium px-2.5 py-1 rounded-[10px] bg-[#B42318] text-white hover:bg-[#912018] disabled:opacity-50 disabled:cursor-not-allowed'
-    : 'inline-flex items-center justify-center text-[13px] font-medium px-2.5 py-1 rounded-[10px] text-[#8F8F8F] hover:text-[#B42318] hover:bg-[#FFF5F4] disabled:opacity-50 disabled:cursor-not-allowed';
-}
+/** Delete: quiet, because its question comes next (DeletePersonDialog). */
+const ROW_DELETE =
+  'inline-flex items-center justify-center text-[13px] font-medium px-2.5 py-1 rounded-[10px] text-[#8F8F8F] hover:text-[#B42318] hover:bg-[#FFF5F4] disabled:opacity-50 disabled:cursor-not-allowed';
 
 /** Activity status as a pill (active / shallow / inactive). */
 function healthTone(value: string): 'good' | 'warn' | 'neutral' {
@@ -89,7 +87,8 @@ export default function UsersPage() {
   const [reload, setReload] = useState(0);
   const [failed, setFailed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  /** Whose deletion is being asked about. */
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string; email: string } | null>(null);
   const [working, setWorking] = useState<string | null>(null);
 
   // Search once typing pauses, from the first page.
@@ -139,10 +138,6 @@ export default function UsersPage() {
   }
 
   function handleDelete(userId: string) {
-    if (confirmDelete !== userId) {
-      setConfirmDelete(userId);
-      return;
-    }
     change(userId, () => fetch(`/api/users?userId=${encodeURIComponent(userId)}`, { method: 'DELETE' }), "Couldn't confirm this person was deleted. The list has been read again.");
   }
 
@@ -171,7 +166,7 @@ export default function UsersPage() {
 
   return (
     <>
-      <TopBar title="User Insights" subtitle="Who is using Claude and how much" />
+      <TopBar title="User Insights" subtitle="Who is using AI, and how much" />
       <PageBody>
         <Tabs tabs={tabs} value={tab} onChange={changeTab} label="User status" />
         <div ref={top} className="scroll-mt-20">
@@ -184,6 +179,10 @@ export default function UsersPage() {
             className={cx(B.input, 'w-full max-w-[360px]')}
           />
         </div>
+        <p className="m-0 text-[13px] text-[#666666] leading-5">
+          <strong className="font-medium text-[#0A0A0A]">Deactivate</strong> hides someone from lists of people. They can still sign in, and their activity is still collected and counted. To stop them signing in, delete their account on{' '}
+          <Link href="/admin/security" className={B.link}>Access &amp; Keys</Link>.
+        </p>
         {failed && <Notice tone="error" action={<button type="button" onClick={() => setReload(n => n + 1)} className={B.secondary}>Try again</button>}>{LOAD_FAILED}</Notice>}
         {actionError && <Notice tone="error">{actionError}</Notice>}
 
@@ -194,7 +193,7 @@ export default function UsersPage() {
           ) : active.users.length === 0 ? (
             search ? <Empty title={`No active users match “${search}”`} /> : (
               <Empty title="No users found">
-                No user data available. Analytics API data arrives with a 3-day delay.
+                People appear here once their activity arrives, or when you load them on Admin → Ingestion.
               </Empty>
             )
           ) : (
@@ -255,12 +254,11 @@ export default function UsersPage() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleDelete(user.id)}
-                                onBlur={() => setConfirmDelete(null)}
+                                onClick={() => setConfirmDelete({ id: user.id, name: user.display_name || user.email, email: user.email })}
                                 disabled={working === user.id}
-                                className={deleteClass(confirmDelete === user.id)}
+                                className={ROW_DELETE}
                               >
-                                {confirmDelete === user.id ? 'Confirm?' : 'Delete'}
+                                Delete
                               </button>
                             </div>
                           </td>
@@ -282,7 +280,7 @@ export default function UsersPage() {
           ) : gone.users.length === 0 ? (
             search ? <Empty title={`No deactivated users match “${search}”`} /> : (
               <Empty title="No deactivated users">
-                Users soft-deactivated by the automated cleanup (30-day inactivity) or manually will appear here.
+                People you deactivate appear here, and so do people the daily clean-up finds inactive. Those come back by themselves once they are active again.
               </Empty>
             )
           ) : (
@@ -332,12 +330,11 @@ export default function UsersPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDelete(user.id)}
-                              onBlur={() => setConfirmDelete(null)}
+                              onClick={() => setConfirmDelete({ id: user.id, name: user.display_name || user.email, email: user.email })}
                               disabled={working === user.id}
-                              className={deleteClass(confirmDelete === user.id)}
+                              className={ROW_DELETE}
                             >
-                              {confirmDelete === user.id ? 'Confirm?' : 'Delete'}
+                              Delete
                             </button>
                           </div>
                         </td>
@@ -349,6 +346,16 @@ export default function UsersPage() {
               <PageControls data={gone} onPage={turnPage} />
             </Panel>
           )
+        )}
+        {confirmDelete && (
+          <DeletePersonDialog
+            userId={confirmDelete.id}
+            email={confirmDelete.email}
+            name={confirmDelete.name}
+            deleting={working === confirmDelete.id}
+            onCancel={() => setConfirmDelete(null)}
+            onConfirm={() => handleDelete(confirmDelete.id)}
+          />
         )}
       </PageBody>
     </>

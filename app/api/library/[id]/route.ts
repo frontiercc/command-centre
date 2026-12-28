@@ -20,13 +20,13 @@ import { entryProducts } from '@/lib/library/products';
 import { boardUses } from '@/lib/library/visible-uses';
 import { NextRequest, NextResponse } from 'next/server';
 import { confirmedPersonDepartment } from '@/lib/auth/person-department';
-import { normaliseSourceUrl, SOURCE_URL_ERROR } from '@/lib/library/source-url';
+import { isUseCaseLink, normaliseSourceUrl, SOURCE_URL_ERROR } from '@/lib/library/source-url';
 import { isEntryAuthor } from '@/lib/library/author';
 import { and, eq, sql } from 'drizzle-orm';
 import { notBoardHiddenConnector } from '@/lib/library/built-in-connectors';
 import { canAccessOrgOverview, canAccessPulseAdmin, getAdminSession } from '@/lib/auth/admin-auth';
 import { rawAll } from '@/lib/db/raw';
-import { grantPage, navForbidden } from '@/lib/auth/nav-access';
+import { grantPage, navForbidden, sessionCan } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getAllConfig } from '@/lib/config';
@@ -108,7 +108,11 @@ export async function GET(
   // so the "Powers these workflows" card can hide entirely rather than show
   // an always-empty list on instances that never turned the feature on.
   const config = await getAllConfig();
-  const usedInWorkflows = config.useCasesEnabled === true
+  // Use cases are named only to someone who has the Use Cases page.
+  const seesUseCases = config.useCasesEnabled === true && sessionCan(session, 'usecases.overview');
+  // Uses are deleted after the retention period, so a shorter one is as far back as the card can look.
+  const workflowDays = Math.min(91, ...[config.retentionCoworkDays, config.retentionCodeDays, config.retentionChatDays].map(d => Math.max(7, Number(d) || 90)));
+  const usedInWorkflows = seesUseCases
     ? await findWorkflowsUsingSignal(entry.type === 'connector' ? 'connector' : 'skill', name, now)
     : null;
 
@@ -122,7 +126,8 @@ export async function GET(
     .innerJoin(schema.useCases, eq(schema.useCases.id, t.use_case_id))
     .where(eq(t.library_entry_id, id))
     .limit(1);
-  const codified = codRows[0] ? { useCaseId: codRows[0].use_case_id, useCaseTitle: codRows[0].title } : null;
+  const named = sessionCan(session, 'usecases.overview');
+  const codified = codRows[0] ? { useCaseId: named ? codRows[0].use_case_id : null, useCaseTitle: named ? codRows[0].title : null } : null;
 
   const voteCountRows = await client
     .select({ cnt: sql<number | string>`COUNT(*)` })
@@ -169,8 +174,8 @@ export async function GET(
   const topUsers = topUsersRaw.map(r => ({ ...r, cnt: Number(r.cnt) }));
 
   const prevWeekAgo = weekAgo - 7 * 86400;
-  const countRows = await rawAll<{ total: number | string; people: number | string; week: number | string; prev_week: number | string }>(client, sql`
-    SELECT COUNT(*) AS total,
+  const countRows = await rawAll<{ first_at: number | string | null; total: number | string; people: number | string; week: number | string; prev_week: number | string }>(client, sql`
+    SELECT COUNT(*) AS total, MIN(occurred_at) AS first_at,
            COUNT(DISTINCT user_id) AS people,
            COUNT(*) FILTER (WHERE occurred_at >= ${weekAgo}) AS week,
            COUNT(*) FILTER (WHERE occurred_at >= ${prevWeekAgo} AND occurred_at < ${weekAgo}) AS prev_week
@@ -222,6 +227,7 @@ export async function GET(
 
   return NextResponse.json({
     ...entry,
+    source_url: named || !isUseCaseLink(entry.source_url) ? entry.source_url : null,
     products,
     is_author: await isEntryAuthor(session, entry.author_user_id),
     stats: {
@@ -232,6 +238,8 @@ export async function GET(
         ? Math.round(((weekCount - prevWeekCount) / prevWeekCount) * 100)
         : weekCount > 0 ? 100 : 0,
       distinct_users: distinctUsers,
+      // The earliest use still held (older ones are deleted after the retention window).
+      uses_since: countRows[0]?.first_at == null ? null : Number(countRows[0].first_at),
       vote_count: voteCount,
       user_voted: userVoted,
       agent_chained_pct: agentPct,
@@ -239,6 +247,7 @@ export async function GET(
     daily_counts: dailyRows,
     top_users: topUsers,
     usedInWorkflows,
+    workflowDays,
     codified,
     ...(reliability !== undefined ? { reliability } : {}),
   });
@@ -304,7 +313,7 @@ export async function PATCH(
   const e = schema.skillLibraryEntries;
 
   const entryRows = await client
-    .select({ id: e.id, author_user_id: e.author_user_id })
+    .select({ id: e.id, author_user_id: e.author_user_id, source_url: e.source_url })
     .from(e)
     .where(eq(e.id, id));
   const entry = entryRows[0];
@@ -329,6 +338,8 @@ export async function PATCH(
     const sourceUrl = normaliseSourceUrl(body.source_url);
     if (sourceUrl === undefined) return NextResponse.json({ error: SOURCE_URL_ERROR }, { status: 400 });
     updates.source_url = sourceUrl;
+    // They were not shown the link to its use case, so saving the form blank must not remove it.
+    if (sourceUrl === null && isUseCaseLink(entry.source_url) && !sessionCan(session, 'usecases.overview')) delete updates.source_url;
   }
 
   // department is a separate, stricter gate: admin/manager only, regardless

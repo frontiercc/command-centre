@@ -23,6 +23,11 @@ export function fmt(name: string) {
   return name.replace(/^mcp__/, '').replace(/^anthropic-skills:/, '').replace(/_/g, ' ').replace(':', ' · ');
 }
 
+/** "Since 3 Sept 2026": when the earliest use still held was recorded. Empty with no uses. */
+export function sinceLabel(s: number | null | undefined): string {
+  return s ? `Since ${new Date(s * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}` : '';
+}
+
 export function initials(name: string | null) {
   if (!name) return '?';
   const parts = name.trim().split(/\s+/);

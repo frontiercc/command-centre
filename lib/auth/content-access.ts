@@ -4,13 +4,11 @@
 // Shared gate for the routes that return prompt content (the Audit Log's
 // conversation views). Same rule as GET /api/events: admin or manager only
 // (viewers excluded), and a department-scoped caller only ever sees rows belonging to users
-// in their own department. Department is resolved the same way the events
-// route does — COALESCE(admin_users.department, users.department).
+// in their own department (lib/pulse/department-members.ts).
 import { NextRequest, NextResponse } from 'next/server';
 import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
-import { inArray } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
-import { schema } from '@/lib/db/schema';
+import { readPersonDepartments } from '@/lib/pulse/department-members';
 import { getAdminSession, canAccessAuditLog, type AdminSessionResult } from '@/lib/auth/admin-auth';
 import { canSeePromptText, grantPage } from '@/lib/auth/nav-access';
 import type { NavKey } from '@/lib/auth/nav-catalogue';
@@ -148,19 +146,8 @@ export async function filterRowsToDepartment<T extends { user_id?: string | null
   if (department === null || rows.length === 0) return rows;
   const ids = [...new Set(rows.map(r => r.user_id).filter((id): id is string => !!id))];
   if (ids.length === 0) return [];
-  const client = await getTypedClient();
-  const userRows = await client
-    .select({ id: schema.users.id, department: schema.users.department })
-    .from(schema.users)
-    .where(inArray(schema.users.id, ids));
-  const adminRows = await client
-    .select({ linked: schema.adminUsers.linked_cowork_user_id, department: schema.adminUsers.department })
-    .from(schema.adminUsers)
-    .where(inArray(schema.adminUsers.linked_cowork_user_id, ids));
-  const deptOf = new Map<string, string | null>();
-  for (const u of userRows) deptOf.set(u.id, u.department ?? null);
-  // admin_users.department wins, as in COALESCE(au.department, u.department)
-  for (const a of adminRows) if (a.linked && a.department) deptOf.set(a.linked, a.department);
+  // The one rule for which department a person is in, two sign-in accounts included.
+  const deptOf = await readPersonDepartments(await getTypedClient(), ids);
   return rows.filter(r => !!r.user_id && deptOf.get(r.user_id) === department);
 }
 

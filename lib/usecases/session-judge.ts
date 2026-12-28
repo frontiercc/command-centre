@@ -17,7 +17,8 @@
  *
  * Judged again when the session has new activity, or when the use cases it is
  * judged against change (candidate_key), which is also how a newly confirmed
- * use case gets its 13 weeks of history. A run takes JUDGE_AT_A_TIME sessions
+ * use case gets its 13 weeks of history. An archived use case is not judged
+ * against, and keeps the matches it had. A run takes JUDGE_AT_A_TIME sessions
  * after another, newest first and several calls at once, until none is left or
  * its time is up.
  *
@@ -40,6 +41,8 @@ import { chunk, recomputeWeekImpact } from '@/lib/usecases/impact-rollup';
 import { cleanPromptText, formatClues, PROMPT_READ_CHARS, stripIdentity } from '@/lib/usecases/prompt-text';
 import { loadSessionClues } from '@/lib/usecases/process-corpus';
 import { listUseCases, type UseCase } from '@/lib/usecases/queries';
+import { realDepartments } from '@/lib/usecases/departments';
+import { matchDepartments } from '@/lib/usecases/department-names';
 import { addSessionMatch, refreshWeekFromJunction, removeSessionMatches } from '@/lib/usecases/weeks';
 import { signalMatches } from '@/lib/usecases/signal-match';
 import { thinkingOff } from '@/lib/anthropic/thinking';
@@ -186,18 +189,28 @@ function parseIds(raw: string | null): string[] {
   try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
 }
 
-async function loadLiveUseCases(): Promise<LiveUseCase[]> {
-  const ucs = (await listUseCases()).filter(u => u.status !== 'archived');
-  if (ucs.length === 0) return [];
+/** The use cases sessions are judged against; the ids of the archived ones, whose past matches stay as they are; and every id there is. */
+async function loadLiveUseCases(): Promise<{ live: LiveUseCase[]; archived: Set<string>; ids: Set<string> }> {
+  // `ids` also tells a use case that no longer covers a session from one that was deleted.
+  const all = await listUseCases();
+  const ids = new Set(all.map(u => u.id));
+  const archived = new Set(all.filter(u => u.status === 'archived').map(u => u.id));
+  // Departments in the spelling people's records use, so one saved as "finance" still finds Finance.
+  const real = await realDepartments();
+  const ucs = all.filter(u => u.status !== 'archived').map(u => {
+    const { known, unknown } = matchDepartments(u.departments, real);
+    return { ...u, departments: [...known, ...unknown] };
+  });
+  if (ucs.length === 0) return { live: [], archived, ids };
   const client = await getTypedClient();
   const d = schema.useCaseSkillDrafts;
   const drafts = await client.select({ id: d.use_case_id, name: d.skill_name }).from(d).where(isNotNull(d.downloaded_at));
   const skillByUc = new Map(drafts.map(r => [r.id, r.name]));
-  return ucs.map(uc => ({
+  return { archived, ids, live: ucs.map(uc => ({
     uc,
     cand: { id: uc.id, title: uc.title, description: uc.description ?? null, keywords: uc.keywords ?? [] },
     skillName: skillByUc.get(uc.id) ?? null,
-  }));
+  })) };
 }
 
 /** The live use cases a session is judged against: its department's, plus any with no department; narrowed by a use case's surfaces when set. */
@@ -409,7 +422,8 @@ async function judgeNextSessions(nowS: number, mayContinue: () => boolean, tried
   const contentOn = cfg.useCasesSuggestUseContent === 'true';
   const model = (cfg.useCaseJudgeModel ?? '').trim() || 'claude-sonnet-5';
   const apiKey = contentOn ? await getClaudeCredential() : '';
-  const sets = candidateSets(await loadLiveUseCases());
+  const { live, archived, ids: known } = await loadLiveUseCases();
+  const sets = candidateSets(live);
 
   const todo = (await loadWaitingSessions(nowS, sets.rows, !!apiKey, tried, chat)).map(s => ({
     s, ...sets.of(s.surface, s.dept), prev: [...new Set([...parseIds(s.j_ids), ...parseIds(s.j_skill)])],
@@ -486,17 +500,22 @@ async function judgeNextSessions(nowS: number, mayContinue: () => boolean, tried
       .filter(c => c.skillName && sessionTools.some(name => isCodifiedSkill(c.skillName!, name)))
       .map(c => c.uc.id);
     // Judged sessions take the model's answer; a session that could not be judged
-    // (content off, no readable prompt) keeps its earlier judged answer, still
-    // limited to the use cases it is judged against now.
+    // (content off, no readable prompt) keeps its earlier answer.
     const judgedIds = v.judged ? v.ids : parseIds(t.s.j_ids).filter(id => candIds.has(id));
     const next = [...new Set([...judgedIds, ...skillIds])].filter(id => candIds.has(id));
     const wk = weekStart(t.s.first_at);
+    // Kept as they were, on the judgement and in the weeks: an archived use case's sessions, so
+    // un-archiving it goes on from there; and, for a session nobody can read again, every match it
+    // had, whatever departments or products the use case has been given since.
+    const unreadable = !v.judged && !(client && (prompts.get(t.s.session_id)?.length ?? 0) > 0);
+    const keeps = (id: string) => archived.has(id) || (unreadable && known.has(id));
+    const keep = (raw: string | null, now: string[]) => parseIds(raw).filter(id => keeps(id) && !now.includes(id));
     const row = {
       surface: t.s.surface,
       user_id: t.s.user_id,
       department: t.s.dept,
-      use_case_ids: JSON.stringify(judgedIds),
-      skill_matched_ids: JSON.stringify(skillIds),
+      use_case_ids: JSON.stringify([...judgedIds, ...keep(t.s.j_ids, judgedIds)]),
+      skill_matched_ids: JSON.stringify([...skillIds, ...keep(t.s.j_skill, skillIds)]),
       reason: v.judged ? v.why : null,
       candidate_key: t.key,
       prompt_count: prompts.get(t.s.session_id)?.length ?? 0,
@@ -507,7 +526,7 @@ async function judgeNextSessions(nowS: number, mayContinue: () => boolean, tried
     };
     await db.insert(jt).values({ session_id: t.s.session_id, ...row })
       .onConflictDoUpdate({ target: jt.session_id, set: row });
-    for (const uc of t.prev.filter(id => !next.includes(id))) {
+    for (const uc of t.prev.filter(id => !next.includes(id) && !keeps(id))) {
       for (const w of await removeSessionMatches(uc, t.s.session_id)) touch(uc, w);
     }
     for (const uc of next) {

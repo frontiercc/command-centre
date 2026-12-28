@@ -15,6 +15,7 @@ import { ownUserId } from '@/lib/auth/own-user';
 import { navForbidden } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
+import { notRestrictedElsewhere } from '@/lib/library/department-rule';
 import { schema } from '@/lib/db/schema';
 import { vendorExpr, toolTagExpr } from '@/lib/dashboard/product-sql';
 
@@ -49,10 +50,19 @@ export async function GET(request: NextRequest) {
   const sixtyDaysAgo = now - 60 * 24 * 3600;
   const num = (v: unknown) => Number(v ?? 0);
 
-  // Stage 1: the caller's activity record and the organisation-wide reads.
-  // None depends on another, so they all run at the same time.
-  const [userId, topSkillsRows, topConnectorsRows, spreadRows, soleRows] = await Promise.all([
-    ownUserId(session),
+  // The S&C Board's own department rule (app/api/library/route.ts): an entry an admin or manager
+  // restricted to a department is shown only to that department, and to admins, managers and
+  // viewers. The caller's department is the sign-in account's or the activity record's.
+  const userId = await ownUserId(session);
+  const callerDepts = [...new Set([session.department, await confirmedPersonDepartment(userId)].filter((d): d is string => Boolean(d)))];
+  const boardVisible = canAccessOrgOverview(session.role)
+    ? sql`TRUE`
+    : callerDepts.length
+      ? sql`(e.department IS NULL OR ${sql.join(callerDepts.map(d => sql`e.department = ${d}`), sql` OR `)})`
+      : sql`e.department IS NULL`;
+
+  // Stage 1: the organisation-wide reads. None depends on another, so they all run at the same time.
+  const [topSkillsRows, topConnectorsRows, spreadRows, soleRows] = await Promise.all([
 
     // Org top skills (30 days)
     client
@@ -64,7 +74,7 @@ export async function GET(request: NextRequest) {
         user_count: sql<number | string>`COUNT(DISTINCT ${csi.user_id})`,
       })
       .from(csi)
-      .where(gte(csi.occurred_at, thirtyDaysAgo))
+      .where(and(gte(csi.occurred_at, thirtyDaysAgo), notRestrictedElsewhere(sql`${csi.skill_name}`, sql`FALSE`, boardVisible)))
       .groupBy(csi.skill_name, skillVendorSql, skillTagSql)
       .orderBy(sql`COUNT(*) DESC`)
       .limit(10),
@@ -79,7 +89,7 @@ export async function GET(request: NextRequest) {
         user_count: sql<number | string>`COUNT(DISTINCT ${cmi.user_id})`,
       })
       .from(cmi)
-      .where(and(gte(cmi.occurred_at, thirtyDaysAgo), notInArray(cmi.mcp_server, EXCLUDED_CONNECTORS)))
+      .where(and(gte(cmi.occurred_at, thirtyDaysAgo), notInArray(cmi.mcp_server, EXCLUDED_CONNECTORS), notRestrictedElsewhere(sql`${cmi.mcp_server}`, sql`TRUE`, boardVisible)))
       .groupBy(cmi.mcp_server, connectorVendorSql, connectorTagSql)
       .orderBy(sql`COUNT(*) DESC`)
       .limit(10),
@@ -99,14 +109,16 @@ export async function GET(request: NextRequest) {
         FROM cowork_mcp_invocations
         WHERE ${notBoardHiddenConnector(sql.raw('mcp_server'))}
     ) t
+    WHERE ${notRestrictedElsewhere(sql.raw('t.name'), sql.raw("(t.kind = 'connector')"), boardVisible)}
     GROUP BY kind, name, tag
     HAVING COUNT(DISTINCT CASE WHEN occurred_at >= ${thirtyDaysAgo} THEN user_id END) > 0
     ORDER BY 4 DESC, 2
   `),
 
-    // ── Stuck with one person: used by exactly one person in the last 30 days ──
-    rawAll<{ kind: 'skill' | 'connector'; name: string; tag: string; user_id: string; uses: number | string }>(client, sql`
-    SELECT t.kind, t.name, t.tag, MIN(t.user_id) AS user_id, COUNT(*) AS uses
+    // ── Stuck with one person: used by exactly one person in the last 30 days, leaving out
+    // entries restricted to a department the caller is not in. `total` counts them all. ──
+    rawAll<{ kind: 'skill' | 'connector'; name: string; tag: string; user_id: string; uses: number | string; total: number | string }>(client, sql`
+    SELECT t.kind, t.name, t.tag, MIN(t.user_id) AS user_id, COUNT(*) AS uses, COUNT(*) OVER () AS total
     FROM (
       SELECT 'skill' AS kind, skill_name AS name, ${skillTagSql} AS tag, user_id
         FROM cowork_skill_invocations WHERE occurred_at >= ${thirtyDaysAgo}
@@ -115,6 +127,7 @@ export async function GET(request: NextRequest) {
         FROM cowork_mcp_invocations
         WHERE occurred_at >= ${thirtyDaysAgo} AND ${notBoardHiddenConnector(sql.raw('mcp_server'))}
     ) t
+    WHERE ${notRestrictedElsewhere(sql.raw('t.name'), sql.raw("(t.kind = 'connector')"), boardVisible)}
     GROUP BY t.kind, t.name, t.tag
     HAVING COUNT(DISTINCT t.user_id) = 1
     ORDER BY COUNT(*) DESC
@@ -133,19 +146,7 @@ export async function GET(request: NextRequest) {
 
   const soleIds = [...new Set(soleRows.map(r => r.user_id))];
 
-  // The "used by nobody" list needs the caller's department first, so the two
-  // run one after the other, alongside the other stage 2 reads.
   const readUnused = async () => {
-    // The S&C Board's own department rule (app/api/library/route.ts): an entry an admin or manager
-    // restricted to a department is shown only to that department, and to admins, managers and
-    // viewers. The caller's department is the sign-in account's or the activity record's.
-    const callerDepts = [...new Set([session.department, await confirmedPersonDepartment(userId)].filter((d): d is string => Boolean(d)))];
-    const boardVisible = canAccessOrgOverview(session.role)
-      ? sql`TRUE`
-      : callerDepts.length
-        ? sql`(e.department IS NULL OR ${sql.join(callerDepts.map(d => sql`e.department = ${d}`), sql` OR `)})`
-        : sql`e.department IS NULL`;
-
     // ── Used by nobody: the organisation's OWN published Board entries with no use in the last 30
     // days. Unclaimed entries are left out (the Board registers every name telemetry sees, so an
     // unused name nobody chose is not a finding) and so is Anthropic's catalogue, which publishes
@@ -228,6 +229,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     spread,
     sole,
+    soleOf: num(soleRows[0]?.total),
     unused,
     unusedOf: unusedRows.length,
     topSkills,

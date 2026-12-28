@@ -271,7 +271,7 @@ function WorkflowsByLifecycle({ workflows, total }: { workflows: GovernanceWorkf
               <th scope="col" className={T.th}>Title</th>
               <th scope="col" className={T.th}>Lifecycle</th>
               <th scope="col" className={T.th}>13-week trend</th>
-              <th scope="col" className={T.th} title="Matched sessions in the last 13 completed weeks, by vendor">Sessions, 13 weeks</th>
+              <th scope="col" className={T.th} title="Matched sessions in the last 13 completed weeks, by product">Sessions, 13 weeks</th>
               <th scope="col" className={T.thRight}>Measured hours</th>
               <th scope="col" className={T.thRight}>Users</th>
             </tr>
@@ -319,6 +319,7 @@ function WorkflowsByLifecycle({ workflows, total }: { workflows: GovernanceWorkf
 }
 
 export default function UseCaseGovernancePage() {
+  const { can } = useSessionAccess();
   const [data, setData] = useState<GovernanceRollup | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -371,10 +372,9 @@ export default function UseCaseGovernancePage() {
         <TopBar title="Use Case Governance" subtitle="Declared strategic bets and their measured outcomes" />
         <PageBody>
           <Empty title="No strategic bets yet.">
-            Mark a use case as a board-level bet on the{' '}
-            <Link href="/use-cases" className="text-[#1F6F8B] hover:underline">
-              Use Cases register
-            </Link>.
+            {can('usecases.overview')
+              ? <>Mark a use case as a board-level bet on the <Link href="/use-cases" className="text-[#1F6F8B] hover:underline">Use Cases register</Link>.</>
+              : 'They appear here once an admin or manager marks a use case as a strategic bet.'}
           </Empty>
           <WorkflowsByLifecycle workflows={data.allWorkflows} total={data.allWorkflowsTotal} />
         </PageBody>

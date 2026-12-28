@@ -32,6 +32,11 @@ export interface SuggestionDraft {
   products?: SuggestionProducts | null;
 }
 
+/** What adding a suggestion does: a department's goes in as confirmed, one across departments as a candidate. */
+export function addLabel(s: Pick<SuggestionDraft, 'department'>): string {
+  return s.department ? 'Add as confirmed' : 'Add as candidate';
+}
+
 interface Fact {
   label: string;
   value: string;
@@ -181,13 +186,13 @@ export default function ProcessCanvasCard({
           )}
 
           <p className="m-0 text-[13px] text-[#8F8F8F]">
-            Owner, baseline and measure of success are added on the use case page after confirming.
+            Owner, baseline and measure of success are added on the use case page afterwards.
           </p>
         </div>
 
         <div className="flex items-center gap-2 px-4 py-3 border-t border-[#F2F2F2]">
           <button type="button" onClick={onConfirm} disabled={busy} className={B.primary}>
-            Confirm
+            {addLabel(suggestion)}
           </button>
           <button type="button" onClick={onDismiss} disabled={busy} className={B.secondary}>
             Dismiss

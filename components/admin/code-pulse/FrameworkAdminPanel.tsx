@@ -75,7 +75,7 @@ export default function FrameworkAdminPanel() {
   return (
     <Panel
       title="Dev Framework Alignment"
-      subtitle="Live DX read is not yet verified against a real workspace: the DEMO overlay is the current demo path."
+      subtitle="Nothing is read from DX yet. The DEMO overlay shows example data."
       flush
     >
       <ToggleRow
@@ -87,7 +87,7 @@ export default function FrameworkAdminPanel() {
       />
       <ToggleRow
         label="Show DEMO overlay"
-        hint="Illustrative getDX-shaped data for demoing the surface before a live workspace is connected."
+        hint="Adds example DX scores to the page, marked as demo data."
         checked={mock}
         onChange={setMock}
       />

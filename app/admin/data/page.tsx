@@ -4,7 +4,7 @@
 
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import TopBar from '@/components/layout/TopBar';
 import { PageBody, Panel, Notice, B, cx } from '@/components/precision/ui';
 import type { AppConfig } from '@/lib/config';
@@ -13,7 +13,8 @@ import { ToggleRow, Field, Modal } from '@/components/admin/precision-admin';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
 import { ArchiveActions } from '@/components/admin/ArchiveActions';
-import { cleanupLabel, retentionModeHint } from '@/components/admin/retention-wording';
+import { cleanupLabel, cleanupQuestion, retentionChanged, retentionModeHint, type RetentionSettings } from '@/components/admin/retention-wording';
+import { clearedItems } from '@/components/admin/clear-data-wording';
 import { setDayRange } from '@/lib/ui/day-range';
 import SecretRemoveButton from '@/components/admin/SecretRemoveButton';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
@@ -27,6 +28,21 @@ interface ArchiveSettings {
   archiveRegion: string;
   archiveAccessKeyId: string;
   archiveSecretAccessKey: string;
+}
+
+/** The saved retention settings, with the clean-up's own defaults for any not set. */
+function retentionFrom(c: Partial<AppConfig>): RetentionSettings {
+  return {
+    retentionCoworkDays: String(c.retentionCoworkDays || '90'),
+    retentionCodeDays: String(c.retentionCodeDays || '90'),
+    retentionOtelDays: String(c.retentionOtelDays || '30'),
+    retentionComplianceDays: String(c.retentionComplianceDays || '365'),
+    retentionChatDays: String(c.retentionChatDays || '90'),
+    retentionErrorDays: String(c.retentionErrorDays || '90'),
+    retentionAlertsDays: String(c.retentionAlertsDays || '90'),
+    retentionAnalyticsDays: String(c.retentionAnalyticsDays || '365'),
+    retentionMode: c.retentionMode === 'purge' ? 'purge' : 'strip',
+  };
 }
 
 export default function AdminDataPage() {
@@ -51,6 +67,9 @@ export default function AdminDataPage() {
   const [retentionAlertsDays, setRetentionAlertsDays] = useState('90');
   const [retentionAnalyticsDays, setRetentionAnalyticsDays] = useState('365');
   const [retentionMode, setRetentionMode] = useState<'strip' | 'purge'>('strip');
+  // As saved, which is what a clean-up uses.
+  const [savedRetention, setSavedRetention] = useState<RetentionSettings | null>(null);
+  const [complianceKey, setComplianceKey] = useState(false);
   const [cleanupRunning, setCleanupRunning] = useState(false);
   const [cleanupResult, setCleanupResult] = useState<Record<string, unknown> | null>(null);
 
@@ -91,6 +110,8 @@ export default function AdminDataPage() {
       if (configData.retentionAlertsDays) setRetentionAlertsDays(String(configData.retentionAlertsDays));
       if (configData.retentionAnalyticsDays) setRetentionAnalyticsDays(String(configData.retentionAnalyticsDays));
       if (configData.retentionMode) setRetentionMode(configData.retentionMode);
+      setSavedRetention(retentionFrom(configData));
+      setComplianceKey(Boolean(configData.complianceAccessKey));
       setRetentionLoaded(true);
     })
     .catch(console.error);
@@ -123,25 +144,50 @@ export default function AdminDataPage() {
     loadArchive().finally(() => setArchiveRetrying(false));
   };
 
+  const onPage: RetentionSettings = {
+    retentionCoworkDays, retentionCodeDays, retentionOtelDays, retentionComplianceDays, retentionChatDays,
+    retentionErrorDays, retentionAlertsDays, retentionAnalyticsDays, retentionMode,
+  };
+  // A clean-up follows what is saved, so it waits while anything here is not.
+  const unsaved = (savedRetention !== null && retentionChanged(onPage, savedRetention)) || archiveEnabled !== archiveSaved;
+
+  // Asking takes a moment, so a second press must not ask twice.
+  const asking = useRef(false);
+  const handleCleanup = async () => {
+    if (asking.current) return;
+    asking.current = true;
+    try { await askThenCleanUp(); } finally { asking.current = false; }
+  };
+
+  const askThenCleanUp = async () => {
+    // Read again, so the question names what is saved now, even by another admin.
+    const saved = await getJson<Partial<AppConfig>>('/api/config').then(retentionFrom).catch(() => null);
+    if (!saved) { showToast('Couldn’t read the saved settings. Try again.', 'error'); return; }
+    setSavedRetention(saved);
+    if (!window.confirm(cleanupQuestion(saved, { archive: archiveSaved, openaiConnected, openaiOnly }))) return;
+    setCleanupRunning(true);
+    setCleanupResult(null);
+    try {
+      const res = await fetch('/api/retention/run', { method: 'POST' });
+      const data = await res.json();
+      setCleanupResult(data);
+    } catch {
+      setCleanupResult({ error: 'Cleanup failed' });
+    } finally {
+      setCleanupRunning(false);
+    }
+  };
+
   const handleSaveRetention = async () => {
     setSaving(true);
     try {
       const res = await fetch('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          retentionCoworkDays,
-          retentionCodeDays,
-          retentionOtelDays,
-          retentionComplianceDays,
-          retentionChatDays,
-          retentionErrorDays,
-          retentionAlertsDays,
-          retentionAnalyticsDays,
-          retentionMode,
-        }),
+        body: JSON.stringify(onPage),
       });
       if (res.ok) {
+        setSavedRetention(onPage);
         showToast('Retention settings saved', 'success');
       } else {
         const data = await res.json();
@@ -221,7 +267,7 @@ export default function AdminDataPage() {
         {/* Export data */}
         <Panel
           title="Export data"
-          subtitle="Download audit log data as CSV for any date range. Includes every product unless filtered."
+          subtitle={`Download audit log data as CSV for any date range. Includes every product unless filtered. ${openaiOnly ? 'Prompts are cut to their first 250 characters.' : 'Claude Chat prompts are in full; all others are cut to their first 250 characters.'}`}
           flush
         >
           <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -293,7 +339,7 @@ export default function AdminDataPage() {
         ) : (
         <Panel
           title="Data retention"
-          subtitle="Configure how long content is retained before cleanup. Minimum 7 days."
+          subtitle="Configure how long content is retained before cleanup. Minimum 7 days. Clean-up also runs by itself once a day."
           flush
         >
           <div className="px-4 py-3 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
@@ -450,25 +496,14 @@ export default function AdminDataPage() {
             ) : (
             <button
               type="button"
-              onClick={async () => {
-                setCleanupRunning(true);
-                setCleanupResult(null);
-                try {
-                  const res = await fetch('/api/retention/run', { method: 'POST' });
-                  const data = await res.json();
-                  setCleanupResult(data);
-                } catch {
-                  setCleanupResult({ error: 'Cleanup failed' });
-                } finally {
-                  setCleanupRunning(false);
-                }
-              }}
-              disabled={cleanupRunning}
+              onClick={handleCleanup}
+              disabled={cleanupRunning || unsaved}
               className={B.danger}
             >
               {cleanupLabel(archiveSaved, cleanupRunning)}
             </button>
             )}
+            {archiveLoaded && unsaved && <span className="text-[13px] text-[#666666]">Save your changes first: a clean-up uses the saved settings.</span>}
           </div>
 
           {cleanupResult ? (
@@ -629,12 +664,11 @@ export default function AdminDataPage() {
           }
         >
           <p className="m-0 text-[14px] text-[#333333]">
-            Permanently wipe the <strong>Audit Log</strong> and <strong>Alerts</strong>. This cannot be undone.
+            Permanently wipe the <strong>Audit Log</strong> and <strong>Alerts</strong>, with the spend history and other records that go with them. This cannot be undone.
           </p>
           <p className="mt-1.5 mb-0 text-[13px] text-[#666666] leading-5">
-            Clears the audit event feed ({openaiOnly ? 'ChatGPT and Codex prompts with their reply times, turns, actions and spend' : openaiConnected ? 'Cowork, Code & Chat messages, ChatGPT and Codex prompts with their reply times, turns, actions and spend' : 'Cowork, Code & Chat messages'}, skill/connector events) and all alerts.
-            <strong> Keeps</strong> the security/compliance audit trail, accounts, config and settings. Note: Code &amp;
-            Work Pulse recompute to empty afterward (they derive from the same events).
+            You see everything it deletes before you confirm.
+            <strong> Keeps</strong> the security/compliance audit trail, accounts, config, settings and the months already closed in FinOps.
           </p>
         </Panel>
 
@@ -647,14 +681,15 @@ export default function AdminDataPage() {
               <div>
                 <p className="m-0 mb-1.5 text-[14px] text-[#333333]">This permanently deletes:</p>
                 <ul className="m-0 text-[13px] text-[#4D4D4D] list-disc pl-5 space-y-0.5">
-                  <li>The Audit Log event feed: {openaiOnly ? 'ChatGPT and Codex prompts' : openaiConnected ? 'Cowork, Code & Chat messages, ChatGPT and Codex prompts' : 'Cowork, Code & Chat messages'}, skill/connector events</li>
-                  {openaiConnected && <li>ChatGPT reply times and Codex turns, actions and spend</li>}
-                  <li>All alerts</li>
+                  {clearedItems({ claude: !openaiOnly, openai: openaiConnected }).map(item => <li key={item}>{item}</li>)}
                 </ul>
               </div>
               <p className="m-0 text-[13px] text-[#666666] leading-5">
-                <strong>Keeps</strong> the security/compliance audit trail, accounts, config and settings. Code/Cowork
-                Pulse will recompute to empty (same source data). <strong className="text-[#B42318]">This cannot be undone.</strong>
+                <strong>Keeps</strong> the security/compliance audit trail, accounts, config, settings and the months already closed
+                in FinOps. Also kept: the names of files attached in sessions, one-sentence session descriptions, and why sessions were matched to use cases.
+                {' '}Work Pulse and Developer Pulse lose the figures worked out from the deleted records.
+                {complianceKey && ' Anthropic’s Compliance API is connected, so a Claude conversation that is still going can bring back its earlier messages.'}
+                {' '}<strong className="text-[#B42318]">This cannot be undone.</strong>
               </p>
               <Field label={<span className="text-[13px]">Type <span className="font-mono font-semibold">DELETE</span> to confirm</span>}>
                 <input

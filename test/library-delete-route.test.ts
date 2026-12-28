@@ -63,6 +63,38 @@ describe('GET /api/library/[id] codified field', () => {
   });
 });
 
+describe('GET /api/library/[id], use case titles', () => {
+  it('go only to someone who has the Use Cases page', async () => {
+    const { GET } = await import('@/app/api/library/[id]/route');
+    const { saveConfig } = await import('@/lib/config');
+    await saveConfig({ useCasesEnabled: 'true', retentionCoworkDays: '30' });
+    const { uc, entryId } = await seedCodified();
+    const { getTypedClient } = await import('@/lib/db/client');
+    const { schema } = await import('@/lib/db/schema');
+    const { eq } = await import('drizzle-orm');
+    await (await getTypedClient()).update(schema.skillLibraryEntries).set({ source_url: `/use-cases/${uc.id}` }).where(eq(schema.skillLibraryEntries.id, entryId));
+    const read = async (role: string) => {
+      sessionResult = { authenticated: true, role: role as never, userId: 'someone', email: 'someone@example.com' };
+      return (await GET(req(`/api/library/${entryId}`), params(String(entryId)))).json();
+    };
+    const manager = await read('manager');
+    expect(manager.source_url).toMatch(/\/use-cases\//);
+    expect(manager.codified.useCaseTitle).toBe('Month-end variance commentary');
+    expect(manager.usedInWorkflows).toEqual([]);
+    // Uses older than the shortest retention period are gone, so that is as far back as it can say.
+    expect(manager.workflowDays).toBe(30);
+    for (const role of ['viewer', 'pulse']) {
+      const other = await read(role);
+      expect(other.source_url).toBeNull();
+      const { GET: LIST } = await import('@/app/api/library/route');
+      expect(JSON.stringify(await (await LIST(req('/api/library?per_page=200'))).json())).not.toContain('/use-cases/');
+      expect(other.usedInWorkflows).toBeNull();
+      expect(other.codified).toEqual({ useCaseId: null, useCaseTitle: null });
+      expect(JSON.stringify(other)).not.toContain('Month-end variance commentary');
+    }
+  });
+});
+
 describe('DELETE /api/library/[id]', () => {
   it('refuses anyone below manager and leaves the entry in place', async () => {
     const { DELETE } = await import('@/app/api/library/[id]/route');

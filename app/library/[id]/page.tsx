@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
+import { sinceLabel } from '@/components/library/board-helpers';
 import { isWebUrl } from '@/lib/library/source-url';
 import {
   PageBody, Toolbar, Panel, Strip, Figure, BarRow, Tag, Pill, B, Notice, Muted, deltaTone, cx,
@@ -47,6 +48,8 @@ interface EntryDetail {
     week_count: number;
     trend_pct: number;
     distinct_users: number;
+    /** Epoch seconds of the earliest use still held. */
+    uses_since: number | null;
     vote_count: number;
     user_voted: boolean;
     /** Null for a connector: how it was invoked is recorded for skills only. */
@@ -55,8 +58,10 @@ interface EntryDetail {
   daily_counts: DayCount[];
   top_users: TopUser[];
   usedInWorkflows: WorkflowUsingSignal[] | null;
-  /** Set when this entry is a skill codified from a use case (Turn this into a skill). */
-  codified: { useCaseId: string; useCaseTitle: string } | null;
+  /** Set when this entry is a skill codified from a use case (Turn this into a skill). Its parts are null for someone without the Use Cases page. */
+  codified: { useCaseId: string | null; useCaseTitle: string | null } | null;
+  /** How far back the workflows card looks: 91 (13 weeks), or the retention period when it is shorter. */
+  workflowDays: number;
 }
 
 const LIFECYCLE_PILL: Record<string, { label: string; tone: 'good' | 'info' | 'warn' | 'neutral' }> = {
@@ -238,7 +243,7 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
   });
 
   const installBody = (() => {
-    if (entry.codified && !isAdminOrManager) {
+    if (entry.codified && (!isAdminOrManager || !entry.codified.useCaseId)) {
       // Viewers get one line and no button.
       return (
         <p className="m-0 text-[14px] text-[#4D4D4D]">
@@ -246,7 +251,7 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
         </p>
       );
     }
-    if (entry.codified) {
+    if (entry.codified?.useCaseId) {
       // One button and one line: no guide text, no link back to the use
       // case page, which would send people round in a circle.
       return (
@@ -304,8 +309,8 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
     }
     return (
       <div className="flex items-center justify-between gap-3">
-        <Muted>{entry.is_published === 1 ? 'No install guide yet.' : 'Not claimed yet. Install is disabled until it is.'}</Muted>
-        {(entry.is_author || isAdminOrManager) && (
+        <Muted>{entry.is_published === 1 ? 'No install guide yet.' : 'Not claimed yet. It can be installed once it is claimed and has an install guide.'}</Muted>
+        {entry.is_published === 1 && (entry.is_author || isAdminOrManager) && (
           <button type="button" onClick={openEdit} className={B.link}>
             Add via Edit
           </button>
@@ -358,7 +363,7 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
             // A codified skill: the action is the zip itself, admins and managers
             // only (the zip route is gated the same way, so nobody else ever
             // meets a 403). No button for anyone else.
-            isAdminOrManager && (
+            isAdminOrManager && entry.codified.useCaseId && (
               <a
                 href={`/api/use-cases/${encodeURIComponent(entry.codified.useCaseId)}/skill-draft/zip`}
                 download
@@ -407,14 +412,14 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
             }
           >
             {entry.codified
-              ? <>This removes the card, takes the skill off the matching rule of {entry.codified.useCaseTitle}, and puts its draft back to not-yet-downloaded so the owner can fix it and download again, or discard it. Recorded usage stays.</>
+              ? <>This removes the card, takes the skill off the clues of {entry.codified.useCaseTitle ?? 'its use case'}, and puts its draft back to not-yet-downloaded so the owner can fix it and download again, or discard it. Recorded usage stays.</>
               : <>This removes the card and its votes. Recorded usage stays, and if this {entry.type} is used again it will reappear here unclaimed.</>}
             {deleteError && <span className="block mt-1 font-medium text-[#B42318]">{deleteError}</span>}
           </Notice>
         )}
 
         <Strip cols={4}>
-          <Figure label="Total invocations" value={entry.stats.total_invocations.toLocaleString()} sub="All time" />
+          <Figure label="Total invocations" value={entry.stats.total_invocations.toLocaleString()} sub={sinceLabel(entry.stats.uses_since) || undefined} />
           <Figure
             label="This week"
             value={entry.stats.week_count.toLocaleString()}
@@ -487,14 +492,14 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
                     </button>
                   </div>
                 </div>
-              ) : entry.description ? (
-                <p className="m-0 text-[14px] leading-6 text-[#333333]">{entry.description}</p>
               ) : (
-                <div className="flex items-center justify-between gap-3">
-                  <Muted>No description yet.</Muted>
-                  {!entry.is_author && (
-                    <Link href={`/library/submit?name=${encodeURIComponent(entry.name)}&type=${entry.type}`} className={B.link}>
-                      Claim this skill
+                <div className="flex items-start justify-between gap-3">
+                  {entry.description
+                    ? <p className="m-0 text-[14px] leading-6 text-[#333333]">{entry.description}</p>
+                    : <Muted>No description yet.</Muted>}
+                  {entry.is_published === 0 && (
+                    <Link href={`/library/submit?name=${encodeURIComponent(entry.name)}&type=${entry.type}`} className={cx(B.link, 'shrink-0')}>
+                      Claim this {entry.type}
                     </Link>
                   )}
                 </div>
@@ -502,7 +507,7 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
             </Panel>
 
             {/* Powers these workflows */}
-            {entry.usedInWorkflows && entry.usedInWorkflows.length > 0 ? (
+            {entry.usedInWorkflows === null ? null : entry.usedInWorkflows.length > 0 ? (
               <Panel title="Powers these workflows" flush>
                 {entry.usedInWorkflows.map(wf => {
                   const pill = LIFECYCLE_PILL[wf.lifecycle] ?? LIFECYCLE_PILL.not_seen;
@@ -515,7 +520,7 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
                         <Pill tone={pill.tone}>{pill.label}</Pill>
                       </div>
                       <div className="flex items-center gap-3 text-[13px] text-[#8F8F8F] tabular-nums shrink-0">
-                        <span>{wf.distinctUsers} {wf.distinctUsers === 1 ? 'person' : 'people'}, 13 weeks</span>
+                        <span>{wf.distinctUsers} {wf.distinctUsers === 1 ? 'person' : 'people'}, {entry.workflowDays >= 91 ? '13 weeks' : `${entry.workflowDays} days`}</span>
                         <span>
                           {wf.lastSeenAt
                             ? new Date(wf.lastSeenAt * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -526,7 +531,7 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
                   );
                 })}
               </Panel>
-            ) : <Panel title="Powers these workflows"><Muted>Not part of any workflow yet.</Muted></Panel>}
+            ) : <Panel title="Powers these workflows"><Muted>Not used in any workflow in the last {entry.workflowDays >= 91 ? '13 weeks' : `${entry.workflowDays} days`}.</Muted></Panel>}
 
             {/* 7-day usage */}
             <Panel title="Usage, last 7 days" right={<Tag tone="measured">Measured</Tag>} flush>
@@ -551,7 +556,7 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
                 <BarRow label={<><LineIcon d={ICON.agent} className="inline-block align-[-2px] mr-1.5 text-[#8F8F8F]" />Agent-chained</>} value={`${agentPct}%`} pct={agentPct} tone="measured" />
                 <BarRow label={<><LineIcon d={ICON.user} className="inline-block align-[-2px] mr-1.5 text-[#8F8F8F]" />User-typed</>} value={`${100 - agentPct}%`} pct={100 - agentPct} tone="measured" />
               </Panel>
-            ) : <Panel title="How it's invoked"><Muted>{entry.stats.total_invocations === 0 ? 'Not used yet, so there is nothing to split.' : 'Not measured.'}</Muted></Panel>}
+            ) : <Panel title="How it's invoked"><Muted>{entry.stats.total_invocations === 0 ? 'No use on record.' : 'Not measured.'}</Muted></Panel>}
           </div>
 
           <div className="flex flex-col gap-4 min-w-0">
@@ -560,7 +565,7 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
 
             {/* Used by */}
             {entry.top_users.length > 0 ? (
-              <Panel title="Used by" subtitle={<span className="tabular-nums">{entry.top_users.length}</span>}>
+              <Panel title="Used by" subtitle={<span className="tabular-nums">{entry.stats.distinct_users.toLocaleString('en-GB')}</span>}>
                 <div className="flex flex-wrap gap-1.5">
                   {entry.top_users.slice(0, 8).map(u => (
                     <span key={u.user_id} className="inline-flex items-center gap-1.5 border border-[#EAEAEA] rounded-full pl-1 pr-2.5 py-0.5 text-[13px] text-[#333333]">
@@ -570,14 +575,14 @@ export default function LibraryDetailPage({ params }: { params: Promise<{ id: st
                       {u.display_name ?? u.user_id}
                     </span>
                   ))}
-                  {entry.top_users.length > 8 && (
+                  {entry.stats.distinct_users > 8 && (
                     <span className="inline-flex items-center px-2 py-0.5 text-[13px] text-[#8F8F8F] tabular-nums">
-                      +{entry.top_users.length - 8} more
+                      +{(entry.stats.distinct_users - 8).toLocaleString('en-GB')} more
                     </span>
                   )}
                 </div>
               </Panel>
-            ) : <Panel title="Used by"><Muted>No one has used it yet.</Muted></Panel>}
+            ) : <Panel title="Used by"><Muted>No use on record.</Muted></Panel>}
           </div>
         </div>
       </PageBody>

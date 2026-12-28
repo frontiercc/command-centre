@@ -4,7 +4,7 @@
 // Async Drizzle on Postgres. The PUT handler runs its own inline UPDATE;
 // every function imported from lib/db/queries.ts is async.
 import { NextRequest, NextResponse } from 'next/server';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import {
   getUsers,
   getUsersPage,
@@ -30,12 +30,22 @@ import { schema } from '@/lib/db/schema';
 import { requireAdmin, getAdminSession, canAccessCorePlatform } from '@/lib/auth/admin-auth';
 import { sessionCanAny } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
+import { updateAdminDepartment } from '@/lib/db/admin-queries';
+import { readPersonDepartments } from '@/lib/pulse/department-members';
 import { recordManualDepartment } from '@/lib/directory/department-sync';
 import { tidyDepartment } from '@/lib/directory/department-rules';
+import { accountsOutOfLine, accountsToChange } from '@/lib/directory/department-accounts';
+import { departmentAsSpelled } from '@/lib/directory/department-spelling';
 import { dropKept } from '@/lib/kept-figures';
 
 // Disable Next.js route caching — all API routes read live data from the database
 export const dynamic = 'force-dynamic';
+
+/** Each person with the department that counts for them, their sign-in account's first, as every list and filter reads it. */
+async function inTheirDepartment<T extends { id: string }>(people: T[]): Promise<Array<T & { department: string | null }>> {
+  const departments = await readPersonDepartments(await getTypedClient());
+  return people.map(p => ({ ...p, department: departments.get(p.id) ?? null }));
+}
 
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
@@ -54,7 +64,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
     const includeAll = params.get('all') === 'true';
-    const rows = await getUsers(includeAll);
+    const rows = await inTheirDepartment(await getUsers(includeAll));
     // Pages that filter by person or name an owner, for a role given one of them.
     if (canAccessCorePlatform(session.role) || sessionCanAny(session, ['audit', 'usecases.overview', 'reports'])) {
       return NextResponse.json(rows.map(u => ({
@@ -125,7 +135,7 @@ export async function GET(request: NextRequest) {
     getAllUserMessageCounts7d(),
   ]);
 
-  const users = users0.map(user => ({
+  const users = (await inTheirDepartment(users0)).map(user => ({
     ...user,
     adoption_health: adoptionMap.get(user.id) ?? 'inactive',
     primary_surface: surfaceMap.get(user.id) ?? 'None',
@@ -137,11 +147,12 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
-  if (!(await requireAdmin(request))) {
+  const admin = await requireAdmin(request);
+  if (!admin) {
     return NextResponse.json({ error: 'Forbidden: admin role required' }, { status: 403 });
   }
   const body = await request.json();
-  const { id, display_name, department } = body;
+  const { id, display_name } = body;
 
   if (!id) return NextResponse.json({ error: 'id is required' }, { status: 400 });
 
@@ -149,23 +160,43 @@ export async function PUT(request: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   const client = await getTypedClient();
+  const a = schema.adminUsers;
+  const accounts = await client.select({ id: a.id, department: a.department, createdAt: a.created_at }).from(a).where(eq(a.linked_cowork_user_id, id));
+  // No department sent leaves it as it is, on both records. One already theirs keeps its spelling;
+  // anything else takes the spelling in use.
+  const sent = body.department !== undefined;
+  const typed = tidyDepartment(body.department);
+  const department = !sent ? user.department ?? null
+    : typed === tidyDepartment(user.department) ? typed || null
+    : await departmentAsSpelled(typed, { userId: id, accountIds: accounts.map(x => x.id) });
   await client
     .update(schema.users)
-    .set({ display_name: display_name ?? null, department: department ?? null })
+    .set({ ...(display_name !== undefined ? { display_name: display_name || null } : {}), department })
     .where(eq(schema.users.id, id));
 
   // A department changed by hand is kept by department sync until an admin
   // returns it to the directory. This form saves the name and department
-  // together, so only a real change of department counts.
-  if (tidyDepartment(user.department) !== tidyDepartment(department ?? null)) {
-    // The sign-in account's too, where only their own computer had named one: this is the admin's answer to it.
-    const [claimed] = await client.select({ id: schema.adminUsers.id }).from(schema.adminUsers)
-      .where(and(eq(schema.adminUsers.linked_cowork_user_id, id), eq(schema.adminUsers.department_source, 'telemetry'))).limit(1);
-    if (claimed) await client.update(schema.adminUsers).set({ department: department ?? null }).where(eq(schema.adminUsers.id, claimed.id));
-    await recordManualDepartment({ adminUserId: claimed?.id ?? null, userIds: [id], from: user.department ?? null, to: department ?? null });
+  // together, so only a real change counts, on this record or the sign-in account: an account that
+  // differs is brought into line even when this record already has the department saved.
+  const outOfLine = sent ? accountsOutOfLine(department, accounts) : [];
+  if (tidyDepartment(user.department) !== tidyDepartment(department) || outOfLine.length > 0) {
+    // The sign-in account's too, whoever set it before, as "Set dept" on Access & Keys does: access and
+    // every department figure read the account's first (accountsToChange says which account).
+    const targets = accountsToChange(accounts);
+    for (const t of targets) await updateAdminDepartment(t.id, department);
+    const from = outOfLine[0] ? outOfLine[0].department ?? user.department : user.department;
+    await recordManualDepartment({ adminUserId: (outOfLine[0] ?? targets[0])?.id ?? null, userIds: [id], from: tidyDepartment(from) === tidyDepartment(department) ? null : from ?? null, to: department });
+    for (const t of targets) await client.update(a).set({ department_source: 'manual' }).where(eq(a.id, t.id));
+    await logAccess({
+      actorId: admin.userId ?? '', actorEmail: admin.email ?? '', actorIp: request.headers.get('x-forwarded-for') || undefined,
+      resource: 'users', action: 'WRITE', outcome: 'success', detail: `department set: ${user.email ?? id} (${department ?? 'none'})`,
+    });
+  } else if (sent) {
+    // The same department, stored with a stray space on the account: tidied, which is not a change.
+    for (const t of accountsToChange(accounts)) if ((t.department ?? null) !== department) await updateAdminDepartment(t.id, department);
   }
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, department });
 }
 
 export async function PATCH(request: NextRequest) {

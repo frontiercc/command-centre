@@ -201,11 +201,11 @@ export default function DiagnosticsPanel() {
         </table>
       </div>
 
-      {/* Database integrity check (PostgreSQL) */}
+      {/* Database connection check (PostgreSQL) */}
       <div className="p-4 border-t border-[#EAEAEA] flex flex-col gap-3">
         <div>
-          <SubHead>Database integrity check</SubHead>
-          <Muted>Verifies database accessibility by fetching current stats. Confirms the database is reachable and returns its size and row counts.</Muted>
+          <SubHead>Database connection check</SubHead>
+          <Muted>Checks the Hub can reach its database, and shows its size and row counts.</Muted>
         </div>
 
         {integrityResult && (
@@ -216,7 +216,7 @@ export default function DiagnosticsPanel() {
 
         <div>
           <button type="button" onClick={handleIntegrityCheck} disabled={integrityRunning} className={B.secondary}>
-            {integrityRunning ? 'Checking…' : 'Run integrity check'}
+            {integrityRunning ? 'Checking…' : 'Run connection check'}
           </button>
         </div>
       </div>

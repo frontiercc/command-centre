@@ -13,7 +13,8 @@ import { buildFinopsProjection, monthShareElapsed } from '@/lib/finance/finops-p
 import { buildInsightFacts, composeInsightNarrative, type InsightFacts } from '@/lib/finance/insights';
 import { getSeatsSummary, getChatgptSeatsSummary } from '@/lib/finance/seats';
 import { logError } from '@/lib/api/errors';
-import { getEnterpriseCost } from '@/lib/finance/enterprise-cost';
+import { getEnterpriseCost, listedPeople } from '@/lib/finance/enterprise-cost';
+import { loadExcludedEmails } from '@/lib/ingestion/excluded-emails';
 import { chatLeftOut } from '@/lib/finance/chat-use';
 
 /** The FinOps report for a 'YYYY-MM' month, the same for every viewer allowed in. */
@@ -86,10 +87,11 @@ export async function buildChargebackView(period: string) {
     officeShown
       ? officeSpendByUser(start, end).then(rows => summariseOfficeSpend(rows, { allApps: true })).catch(() => FAILED)
       : null,
-    getEnterpriseCost(period).then(r => ({
+    getEnterpriseCost(period).then(async r => ({
       source: r.source,
       byProduct: r.data?.byProduct ?? [],
-      byPerson: r.data?.byPerson ?? [],
+      // Never kept or saved with the rest of the view: people excluded from monitoring.
+      ...listedPeople(r.data?.byPerson ?? [], await loadExcludedEmails()),
     })).catch(() => FAILED),
   ]);
   // Listed in the same order as the panels: seats, the ChatGPT licence (also 'seats'), Office.
@@ -103,7 +105,7 @@ export async function buildChargebackView(period: string) {
   const seats = seatsResult === FAILED ? null : seatsResult;
   const chatgptSeats = chatgptSeatsResult === FAILED ? null : chatgptSeatsResult;
   const office = officeResult === FAILED ? null : officeResult;
-  const anthropicCost = anthropicResult === FAILED ? null : anthropicResult;
+  const anthropicCost = anthropicResult === FAILED ? null : anthropicResult as Exclude<typeof anthropicResult, symbol>;
 
   // Claude Chat was used and nothing here gives its spend: "Where it goes" says so.
   const chatNotIncluded = await chatLeftOut(start, end, anthropicResult === FAILED ? [] : (anthropicResult as { byProduct: Array<{ product: string }> }).byProduct)

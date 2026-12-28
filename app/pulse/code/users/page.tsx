@@ -98,6 +98,8 @@ function CodeUsersContent() {
 
   const [users, setUsers] = useState<UserListRow[]>([]);
   const [usersLoading, setUsersLoading] = useState(true);
+  /** The server's reason when the viewer has no department. */
+  const [noDepartment, setNoDepartment] = useState<string | null>(null);
   /** The view `users` was read for. */
   const [usersView, setUsersView] = useState<Vendor | null>(null);
   const [data, setData] = useState<UserData | null>(null);
@@ -134,6 +136,7 @@ function CodeUsersContent() {
       .then(r => r.json())
       .then(d => {
         if (!current) return;
+        setNoDepartment(d.error === 'no_department' ? d.message : null);
         setUsersView(vendor);
         setCodexPresent(!!d.codexPresent);
         const list: UserListRow[] = (d.users ?? []).map((u: UserListRow) => ({
@@ -179,6 +182,13 @@ function CodeUsersContent() {
   const displayName = selectedUser?.display_name ?? selectedUser?.email ?? '';
 
   const who: Who = { you: false, name: data?.displayName ?? 'This person' };
+
+  if (noDepartment) return (
+    <>
+      <TopBar title="Developer Pulse: Users" />
+      <PageBody><Notice tone="warn">{noDepartment}</Notice></PageBody>
+    </>
+  );
 
   return (
     <>

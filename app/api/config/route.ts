@@ -397,6 +397,8 @@ export async function POST(request: NextRequest) {
   try {
     // When recording starts, so nothing from before it is recorded (OpenAI's log reaches back).
     if (values.agentActionsEnabled === 'true' && (await getAllConfig()).agentActionsEnabled !== 'true') values.agentActionsSince = String(Math.floor(Date.now() / 1000));
+    // Department sync switched on or off: it needs a fresh preview and Apply before it changes anything.
+    if (values.departmentSyncEnabled !== undefined && values.departmentSyncEnabled !== (await getAllConfig()).departmentSyncEnabled) values.departmentSyncAppliedAt = '';
     await saveConfig(values);
     await logAccess({
       actorId: adminSession.userId!,

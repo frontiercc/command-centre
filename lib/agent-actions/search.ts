@@ -7,6 +7,7 @@
  * command and outcome, grouped by session, newest first. Each step carries the
  * prompt that led to it.
  */
+import { departmentMembersSql } from '@/lib/pulse/department-members';
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
@@ -121,7 +122,7 @@ export async function searchAgentActions(f: ActionFilters & { hideText?: boolean
          ${command ? sql`AND (${f.hideText ? sql`` : sql`a.command ILIKE ${like(command)} OR`} a.connector ILIKE ${like(command)} OR a.tool_name ILIKE ${like(command)})` : sql``}
          ${f.problemsOnly ? sql`AND a.outcome IN ('failed', 'refused')` : sql``}
          ${f.tool === 'codex' ? sql`AND a.source = 'codex'` : f.tool === 'claude_code' ? sql`AND a.source = 'otel' AND a.surface = 'code'` : f.tool === 'claude_cowork' ? sql`AND a.surface = 'cowork'` : sql``}
-         ${f.department ? sql`AND COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) = ${f.department}` : sql``}
+         ${f.department ? sql`AND a.user_id IN (${departmentMembersSql(f.department)})` : sql``}
        ORDER BY a.occurred_at DESC, a.id
        LIMIT ${MAX_STEPS + 1}
     )

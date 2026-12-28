@@ -78,6 +78,8 @@ export default function DeptPickerPage() {
 
   const [depts, setDepts] = useState<DeptListRow[]>([]);
   const [deptsLoading, setDeptsLoading] = useState(true);
+  /** The server's reason when the viewer has no department. */
+  const [noDepartment, setNoDepartment] = useState<string | null>(null);
   const [deptData, setDeptData] = useState<DeptData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [delegationWeeks] = useState<13 | 26 | 52>(13);
@@ -101,6 +103,7 @@ export default function DeptPickerPage() {
     fetch('/api/pulse/depts')
       .then(r => r.json())
       .then(d => {
+        setNoDepartment(d.error === 'no_department' ? d.message : null);
         const list: DeptListRow[] = (d.depts ?? []).map((row: { department?: string; member_count?: number }) => ({
           dept: row.department ?? '',
           member_count: row.member_count ?? 0,
@@ -149,6 +152,13 @@ export default function DeptPickerPage() {
     params.set('dept', dept);
     router.push(`/pulse/dept?${params.toString()}`);
   };
+
+  if (noDepartment) return (
+    <>
+      <TopBar title="Departments" />
+      <PageBody><Notice tone="warn">{noDepartment}</Notice></PageBody>
+    </>
+  );
 
   return (
     <>

@@ -212,6 +212,32 @@ describe('GET /api/pulse/skills-overview', () => {
       Object.assign(mockSession, saved);
     }
   });
+
+  it('keeps a department-only entry out of "stuck with one person" for other departments, and counts them all', async () => {
+    const at = Math.floor(Date.now() / 1000) - 3600;
+    const names = ['finance-only-skill', ...Array.from({ length: 14 }, (_, i) => `solo-skill-${i}`)];
+    await client.insert(schema.coworkSkillInvocations).values(names.flatMap((skill_name, i) =>
+      Array.from({ length: i === 0 ? 3 : 1 }, (_, n) => ({ id: `solo-${i}-${n}`, user_id: 'u2', session_id: 'solo', skill_name, occurred_at: at, invocation_type: 'user_typed' }))));
+    const { GET } = await import('../app/api/pulse/skills-overview/route');
+    const read = async () => (await (await GET(makeRequest('/api/pulse/skills-overview'))).json()) as { sole: Array<{ name: string }>; soleOf: number };
+    const saved = { ...mockSession };
+    try {
+      const all = await read(); // an admin sees every one
+      expect(all.sole.map(r => r.name)).toContain('finance-only-skill');
+      expect(all.sole).toHaveLength(12);
+      expect(all.soleOf).toBeGreaterThanOrEqual(15);
+      Object.assign(mockSession, { role: 'pulse', department: 'Engineering' });
+      const member = await read();
+      expect(member.sole.map(r => r.name)).not.toContain('finance-only-skill');
+      expect(member.soleOf).toBe(all.soleOf - 1);
+      // Nor is it named in what is spreading, the top lists or the gap worked out from them.
+      expect(JSON.stringify(all)).toContain('finance-only-skill');
+      expect(JSON.stringify(member)).not.toContain('finance-only-skill');
+    } finally {
+      Object.assign(mockSession, saved);
+      await client.delete(schema.coworkSkillInvocations).where(eq(schema.coworkSkillInvocations.session_id, 'solo'));
+    }
+  });
 });
 
 describe('GET /api/pulse/skill-exchange', () => {

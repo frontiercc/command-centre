@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.6 (2026-12-28)
+
+- Bug fixes.
+
 ## 1.10.5 (2026-12-28)
 
 - Bug fix. Departments that are already set stay set, and nobody has to confirm them.

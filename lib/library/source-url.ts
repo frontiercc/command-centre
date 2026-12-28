@@ -24,3 +24,8 @@ export function normaliseSourceUrl(value: unknown): string | null | undefined {
 }
 
 export const SOURCE_URL_ERROR = 'The source link must be a web address starting with http:// or https://';
+
+/** A codified skill's source link, which points at the use case it was drafted from. */
+export function isUseCaseLink(url: string | null | undefined): boolean {
+  return /(^|\/)use-cases\/[^/]+$/.test((url ?? '').trim());
+}

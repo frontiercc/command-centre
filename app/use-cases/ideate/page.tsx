@@ -9,6 +9,7 @@ import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { PageBody, Toolbar, Panel, Tag, Pill, B, Notice, Muted, cx } from '@/components/precision/ui';
+import { DraftedDepartments, draftedDepartments, useRealDepartments } from '@/components/usecases/ScopeFields';
 import { sharedGet } from '@/components/shared/shared-get';
 import { pageRole } from '@/lib/auth/nav-catalogue';
 
@@ -40,6 +41,8 @@ export default function IdeateChatPage() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [candidateStates, setCandidateStates] = useState<Record<string, CandidateState>>({});
+  const realDepartments = useRealDepartments();
+  const [chosenDepartments, setChosenDepartments] = useState<Record<string, string[]>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [mode, setMode] = useState<'scratch' | 'telemetry' | null>(null);
   const [extracting, setExtracting] = useState(false);
@@ -48,6 +51,7 @@ export default function IdeateChatPage() {
   const resetChat = () => {
     setMessages([]);
     setCandidateStates({});
+    setChosenDepartments({});
     setInput('');
     setError(null);
     setMode(null);
@@ -117,7 +121,12 @@ export default function IdeateChatPage() {
     }
   };
 
+  /** What a candidate would be saved with; null while its departments are still to be chosen. */
+  const departmentsFor = (key: string, candidate: Candidate) => draftedDepartments(candidate.departments, chosenDepartments[key], realDepartments.list).chosen;
+
   const handleAdd = async (key: string, candidate: Candidate) => {
+    const departments = departmentsFor(key, candidate);
+    if (departments === null) return; // still to be chosen
     setSavingKey(key);
     setError(null);
     try {
@@ -128,7 +137,7 @@ export default function IdeateChatPage() {
           title: candidate.title,
           description: candidate.description,
           keywords: candidate.keywords ?? [],
-          departments: candidate.departments ?? [],
+          departments,
           surfaces: candidate.surfaces ?? [],
           status: 'candidate',
           captureMethod: 'ideation',
@@ -253,13 +262,22 @@ export default function IdeateChatPage() {
                                   {candidate.keywords.map(k => <Tag key={k}>{k}</Tag>)}
                                 </div>
                               )}
+                              {state === 'pending' && (
+                                <DraftedDepartments
+                                  id={`ideate-depts-${key}`}
+                                  given={candidate.departments}
+                                  picked={chosenDepartments[key]}
+                                  onChange={d => setChosenDepartments(prev => ({ ...prev, [key]: d }))}
+                                  real={realDepartments}
+                                />
+                              )}
                               <div className="pt-0.5">
                                 {state === 'pending' && (
                                   <div className="flex items-center gap-2">
                                     <button
                                       type="button"
                                       onClick={() => handleAdd(key, candidate)}
-                                      disabled={savingKey === key}
+                                      disabled={savingKey === key || departmentsFor(key, candidate) === null}
                                       className={B.primary}
                                     >
                                       {savingKey === key ? 'Adding...' : 'Add'}

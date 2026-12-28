@@ -41,7 +41,7 @@ export default function SecurityPage() {
       setAgents(data.agents || []);
       setAdminUsers(data.users || []);
     })
-    .catch(() => showToast('Failed to load admin users', 'error'));
+    .catch(() => showToast('Failed to load the sign-in accounts', 'error'));
 
   const loadSessions = () => getJson<{ sessions: ActiveSession[] }>('/api/admin/sessions')
     .then(data => setActiveSessions(data.sessions || []))

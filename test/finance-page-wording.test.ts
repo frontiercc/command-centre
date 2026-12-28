@@ -214,6 +214,9 @@ describe('a folded section', () => {
 describe('panels for a past month', () => {
   it('name the month', () => {
     const data = { source: 'live', byProduct: [{ product: 'chat', usd: 3 }], byPerson: [] };
+    // People excluded from monitoring: said once, and only when someone was left out.
+    expect(html(AnthropicCostPanel, { data: { ...data, peopleLeftOut: true } })).toContain('People excluded from monitoring are not listed; the totals include them.');
+    expect(html(AnthropicCostPanel, { data })).not.toContain('excluded from monitoring');
     expect(html(AnthropicCostPanel, { data, month: 'October 2026' })).toContain('October 2026, not included in the totals above');
     expect(html(AnthropicCostPanel, { data, month: 'October 2026', alone: true })).not.toContain('totals above');
     expect(html(OfficeSpendPanel, { data: null, scope: 'person', month: 'October 2026' })).toContain('No use of Claude in Office or Google in October 2026.');

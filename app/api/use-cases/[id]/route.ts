@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { grantPage } from '@/lib/auth/nav-access';
-import { getUseCase, updateUseCase, deleteUseCase } from '@/lib/usecases/queries';
+import { getUseCase, listUseCases, updateUseCase, deleteUseCase } from '@/lib/usecases/queries';
 import { getMeasuredCompletedWeeks, getCurrentWeek, withoutHidden } from '@/lib/usecases/weeks';
 import { openaiShown } from '@/lib/sources/openai-visibility';
 import { findSpreadCandidates } from '@/lib/usecases/spread';
@@ -15,6 +15,8 @@ import type { UseCase } from '@/lib/usecases/queries';
 import { bootstrapUseCase } from '@/lib/usecases/tracker';
 import { shownLifecycle } from '@/lib/usecases/lifecycle';
 import { buildSkillDraftView } from '@/lib/usecases/skill-draft-service';
+import { inRealSpelling } from '@/lib/usecases/departments';
+import { judgingState, sharesSessions } from '@/lib/usecases/judging-state';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,8 +85,12 @@ export async function GET(
     ? await buildSkillDraftView(uc, nowS).catch(err => { console.error('[UseCases] skillDraft view failed:', err instanceof Error ? err.message : err); return null; })
     : null;
 
+  // Whether finished sessions are being read at the moment, so the page never promises activity that cannot come.
+  const judging = await judgingState();
+  const sharesSessionsWithOthers = sharesSessions(uc, await listUseCases());
+
   // An archived use case is no longer tracked, so it shows no stage (lib/usecases/lifecycle.ts).
-  return NextResponse.json({ ...uc, lifecycle: shownLifecycle(uc), weeks, spread, impact, impactSummary, liveEvidence, skillDraft });
+  return NextResponse.json({ ...uc, lifecycle: shownLifecycle(uc), weeks, spread, impact, impactSummary, liveEvidence, skillDraft, judging, sharesSessionsWithOthers });
 }
 
 export async function PATCH(
@@ -154,6 +160,8 @@ export async function PATCH(
   for (const field of ALLOWED_FIELDS) {
     if (field in body) patch[field] = body[field];
   }
+
+  if ('departments' in patch) patch.departments = await inRealSpelling(patch.departments);
 
   if ('strategic' in patch) {
     patch.strategic = patch.strategic ? 1 : 0;

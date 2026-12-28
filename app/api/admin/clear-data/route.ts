@@ -6,6 +6,7 @@ import { GENERIC_ERROR_MESSAGE, logError } from '@/lib/api/errors';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 import { clearAuditAndAlerts } from '@/lib/admin/clear-data';
 import { logAuthEvent } from '@/lib/db/auth-events';
+import { logAccess } from '@/lib/audit/log';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,6 +51,8 @@ export async function POST(request: NextRequest) {
       ipAddress: ip,
       details: JSON.stringify({ by: session.email ?? session.role, total, counts }),
     });
+
+    await logAccess({ actorId: session.userId ?? '', actorEmail: session.email ?? '', actorIp: ip, resource: 'audit log and alerts', action: 'DELETE', outcome: 'success', detail: `cleared: count=${total}` });
 
     return NextResponse.json({ ok: true, total, counts });
   } catch (err) {

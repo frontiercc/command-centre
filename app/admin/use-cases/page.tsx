@@ -314,7 +314,7 @@ export default function UseCasesAdminPage() {
             <Field
               className="md:col-span-2"
               label="Session judging model"
-              hint="Reads each finished session and judges which use cases it is doing. Sonnet 5 by default; it was validated on real data before release."
+              hint="Reads each finished session and judges which use cases it is doing. Sonnet 5 by default."
             >
               <ModelSelect
                 value={useCaseJudgeModel}
@@ -338,7 +338,7 @@ export default function UseCasesAdminPage() {
             <Field
               className="md:col-span-2"
               label="Commodity skills left out of clues"
-              hint="Skills and connectors too common to help recognise a process (Word, PowerPoint and the like). Left off a mined use case's clues. One per line or comma-separated."
+              hint="Skills and connectors too common to be worth noting (Word, PowerPoint and the like). Left off a suggested use case's clues. One per line or comma-separated."
             >
               <textarea
                 value={useCasesSuggestExcludedSignals}
@@ -359,7 +359,7 @@ export default function UseCasesAdminPage() {
           <div className="px-4 py-3.5 border-t border-[#F2F2F2]">
             <Field
               label="Process suggestion denylist"
-              hint="Generic, tool-shaped titles that must never surface as department process opportunities. JSON array of phrases."
+              hint="Titles that must never be suggested. One exact title per line or comma-separated; capitals make no difference. What you enter replaces the built-in list."
             >
               <textarea
                 value={processMiningDenylist}
@@ -378,9 +378,6 @@ export default function UseCasesAdminPage() {
           subtitle={<>How much evidence a confirmed use case needs before &ldquo;Turn this into a skill&rdquo; is offered</>}
           flush
         >
-          <p className="m-0 px-4 pt-3.5 text-[13px] text-[#B54708] leading-5">
-            Proposed defaults, not yet measured against a live department. Raise or lower once real drafts have been reviewed.
-          </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4">
             {[
               ['Minimum people', skillDraftMinPeople, setSkillDraftMinPeople, 'Distinct people whose prompts matched the use case.'],
@@ -399,7 +396,7 @@ export default function UseCasesAdminPage() {
             <Field
               className="md:col-span-2"
               label="Drafting model"
-              hint="Model that writes the skill draft. Only this capability uses it; everything else stays on the Core AI model set on Admin → System."
+              hint="Model that writes the skill draft. Nothing else uses it."
             >
               <ModelSelect
                 value={skillDraftModel}

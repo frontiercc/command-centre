@@ -12,9 +12,12 @@
  *   whole directory, including people who never sign in.
  *
  * Nothing is written until an admin applies the first-run preview
- * (departmentSyncAppliedAt). Only departments are ever written: never a role,
- * single sign-on access, or an account. For a non-admin account the department
- * is also its access scope, so a move changes what that person can see.
+ * (departmentSyncAppliedAt), and again after it has been switched off and on
+ * (app/api/config/route.ts clears the mark). Only departments are ever written:
+ * never a role, single sign-on access, or an account. For a non-admin account
+ * the department is also its access scope, and someone who follows their
+ * department takes its role (lib/auth/roles.ts), so a move changes what that
+ * person can see.
  * A person is their login account
  * (admin_users) plus their monitored record(s) (users), joined by the account
  * link and by email; both are written together, and every change is recorded
@@ -26,6 +29,8 @@ import { getTypedClient } from '@/lib/db/client';
 import * as schema from '@/lib/db/schema.pg';
 import { getAllConfig, getConfigValue, setConfigValue } from '@/lib/config';
 import { insertErrorEvents } from '@/lib/db/error-queries';
+import { resolveAccess } from '@/lib/auth/roles';
+import { countRoleChanges, type RoleChange } from '@/lib/auth/role-changes';
 import {
   DepartmentResolver, decideDepartment, parseDepartmentMap, tidyDepartment,
   type DepartmentSource, type MatchedBy,
@@ -53,7 +58,10 @@ export async function getDirectoryProvider(): Promise<DirectoryProvider> {
 
 // ─── People ─────────────────────────────────────────────────────────────────
 
-interface AdminRow { id: string; email: string; department: string | null; department_source: string | null; linked_cowork_user_id: string | null }
+interface AdminRow {
+  id: string; email: string; department: string | null; department_source: string | null; linked_cowork_user_id: string | null;
+  role: string; custom_role: string | null; role_from_department: number;
+}
 interface UserRow { id: string; email: string | null; display_name: string | null; department: string | null; department_source: string | null }
 
 interface Person {
@@ -71,6 +79,7 @@ async function loadPeople(): Promise<Person[]> {
   const admins = await db.select({
     id: schema.adminUsers.id, email: schema.adminUsers.email, department: schema.adminUsers.department,
     department_source: schema.adminUsers.department_source, linked_cowork_user_id: schema.adminUsers.linked_cowork_user_id,
+    role: schema.adminUsers.role, custom_role: schema.adminUsers.custom_role, role_from_department: schema.adminUsers.role_from_department,
   }).from(schema.adminUsers) as AdminRow[];
   const users = await db.select({
     id: schema.users.id, email: schema.users.email, display_name: schema.users.display_name,
@@ -162,6 +171,8 @@ export interface SyncStats {
   names: NameRow[];
   /** Names that became new departments and are not yet in the name map. */
   newNames: string[];
+  /** People whose role changes with their department, because they follow it. Absent from runs before this was counted. */
+  roleChanges?: RoleChange[];
   error?: { kind: 'permission' | 'failed'; message: string };
 }
 
@@ -194,6 +205,7 @@ export async function applyDirectoryEntries(entries: DirectoryEntry[], opts: App
     manual: 0, emptyInDirectory: 0, notFound: 0, notFoundIds: [], names: [], newNames: [],
   };
   const names = new Map<string, NameRow>();
+  const rolePairs: Array<{ from: string; to: string }> = [];
   const db = await getTypedClient();
 
   for (const p of people) {
@@ -223,6 +235,12 @@ export async function applyDirectoryEntries(entries: DirectoryEntry[], opts: App
       names.set(directoryName.toLowerCase(), row);
     }
     if (decision.action === 'unchanged') stats.unchanged += 1; else stats.updated += 1;
+    // Someone who follows their department takes its role too. An unchanged department counts as
+    // well: the directory confirms one only their own computer had named.
+    if (p.admin && Number(p.admin.role_from_department) === 1) {
+      const after = { ...p.admin, department: decision.department, department_source: 'directory' };
+      rolePairs.push({ from: (await resolveAccess(p.admin)).name, to: (await resolveAccess(after)).name });
+    }
     if (!opts.write) continue;
 
     const set = { department: decision.department, department_source: 'directory', department_synced_at: nowS };
@@ -243,6 +261,7 @@ export async function applyDirectoryEntries(entries: DirectoryEntry[], opts: App
     }
   }
 
+  stats.roleChanges = countRoleChanges(rolePairs);
   stats.names = [...names.values()].sort((a, b) => b.people - a.people || a.directoryName.localeCompare(b.directoryName));
   const mapKeys = new Set(Object.keys(map).map(k => k.toLowerCase()));
   stats.newNames = stats.names.filter(n => n.matchedBy === 'new' && !mapKeys.has(n.directoryName.toLowerCase())).map(n => n.directoryName);

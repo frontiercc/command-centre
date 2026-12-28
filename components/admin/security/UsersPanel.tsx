@@ -10,6 +10,9 @@ import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-pol
 import { Panel, Tag, Muted, T, B, cx } from '@/components/precision/ui';
 import { sortByLabel, sortLabels } from '@/lib/ui/alphabetical';
 import PersonSelect from '@/components/shared/PersonSelect';
+import { confirmDepartmentsQuestion, countRoleChanges, departmentRoleNote, roleInDepartment, type DepartmentRoleLookup } from '@/lib/auth/role-changes';
+import { tidyDepartment } from '@/lib/directory/department-rules';
+import { asksForDepartment, departmentAccessNote, newUserDepartmentHint, savedSpelling } from '@/lib/auth/department-access';
 import { CHECKBOX, ROW_LINK, FormField, Modal, RoleOptions, RolePill, Switch, roleChoiceLabel, type CustomRole, relativeTime, type AdminUser, type AgentRow } from './parts';
 
 export default function UsersPanel({ initialUsers, agents, currentUserId, departments }: {
@@ -29,10 +32,16 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
   const [newRole, setNewRole] = useState<string>('admin');
   // Roles added on Admin → Roles, for the role pickers.
   const [customRoles, setCustomRoles] = useState<CustomRole[]>([]);
+  /** Every role, and the departments that have one; null until loaded. */
+  const [roleLookup, setRoleLookup] = useState<DepartmentRoleLookup | null>(null);
   useEffect(() => {
     fetch('/api/admin/roles')
       .then(r => (r.ok ? r.json() : null))
-      .then((d: { roles?: Array<CustomRole & { builtIn: boolean }> } | null) => setCustomRoles((d?.roles ?? []).filter(r => !r.builtIn).map(r => ({ key: r.key, name: r.name }))))
+      .then((d: { roles?: Array<DepartmentRoleLookup['roles'][number] & { builtIn: boolean }>; departmentRoles?: Record<string, string> } | null) => {
+        if (!d?.roles) return;
+        setCustomRoles(d.roles.filter(r => !r.builtIn).map(r => ({ key: r.key, name: r.name, base: r.base })));
+        setRoleLookup({ roles: d.roles, departmentRoles: d.departmentRoles ?? {} });
+      })
       .catch(() => {});
   }, []);
   const [newDepartment, setNewDepartment] = useState('');
@@ -92,7 +101,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
         showToast(`Role updated to ${roleChoiceLabel(newRole, customRoles)}`, 'success');
       } else {
         const data = await res.json();
-        showToast(data.message || data.error || 'Failed to update role', 'error');
+        showToast(data.message || 'Failed to update role', 'error');
       }
     } catch {
       showToast('Failed to update role', 'error');
@@ -100,7 +109,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
   };
 
   const handleDeleteUser = async (user: AdminUser) => {
-    if (!window.confirm(`Delete user "${user.email}"? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete the sign-in account ${user.email}? They can no longer sign in. Any activity recorded about them stays. This cannot be undone.`)) return;
     try {
       const res = await fetch(`/api/admin/users/${user.id}`, { method: 'DELETE' });
       if (res.ok) {
@@ -108,7 +117,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
         showToast('User deleted', 'success');
       } else {
         const data = await res.json();
-        showToast(data.error || 'Failed to delete user', 'error');
+        showToast(data.message || 'Failed to delete user', 'error');
       }
     } catch {
       showToast('Failed to delete user', 'error');
@@ -134,7 +143,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
           password: newPassword,
           displayName: newDisplayName || undefined,
           role: newRole,
-          department: newRole !== 'admin' ? (newDepartment || null) : null,
+          department: asksForDepartment(newRole, roleLookup) ? (newDepartment || null) : null,
         }),
       });
       if (res.ok) {
@@ -146,10 +155,10 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
         setNewPassword('');
         setNewRole('admin');
         setNewDepartment('');
-        showToast('Admin user created', 'success');
+        showToast(savedSpelling(newDepartment, data.user.department) ?? 'User created', 'success');
       } else {
         const data = await res.json();
-        showToast(data.error || 'Failed to create user', 'error');
+        showToast(data.message || 'Failed to create user', 'error');
       }
     } catch {
       showToast('Failed to create user', 'error');
@@ -171,7 +180,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
         setSettingDeptFor(null);
         setNewDeptValue('');
         setDeptAddingNew(false);
-        showToast(data.user.department ? `Department set to "${data.user.department}"` : 'Department restriction removed', 'success');
+        showToast(savedSpelling(newDeptValue, data.user.department) ?? (data.user.department ? `Department set to "${data.user.department}"` : 'Department removed'), 'success');
       } else {
         const data = await res.json();
         showToast(data.message || 'Failed to update department', 'error');
@@ -183,6 +192,22 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
 
   /** Confirms departments that only the people's own computers have sent. */
   const handleConfirmDepartments = async (ids: string[]) => {
+    const chosen = adminUsers.filter(u => ids.includes(u.id));
+    if (ids.length === 1) {
+      // Asked only when their role changes with it, or might.
+      const [u] = chosen;
+      const changes = !roleLookup || (roleInDepartment(u, u.department ?? '', roleLookup) ?? u.roleName) !== u.roleName;
+      const note = changes ? departmentRoleNote(u, u.department ?? '', roleLookup) : null;
+      if (note && !window.confirm(`Confirm ${u.department} for ${u.email}?\n\n${note}`)) return;
+    } else {
+      const pairs = chosen.map(u => {
+        const from = u.roleName ?? '';
+        return { from, to: roleLookup ? roleInDepartment(u, u.department ?? '', roleLookup) ?? from : from };
+      });
+      const question = roleLookup ? confirmDepartmentsQuestion(ids.length, countRoleChanges(pairs))
+        : `Confirm the departments of ${ids.length} people?\n\nAnyone who follows their department also gets its role.`;
+      if (!window.confirm(question)) return;
+    }
     try {
       let done = 0;
       for (const id of ids) {
@@ -317,18 +342,21 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
   };
 
   const handleResetMfa = async (userId: string, email: string) => {
-    if (!confirm(`Reset MFA for ${email}? They will need to set it up again next login.`)) return;
+    const isAdmin = adminUsers.find(u => u.id === userId)?.role === 'admin';
+    if (!window.confirm(`Turn off two-factor for ${email}?\n\n${isAdmin
+      ? 'They sign in with just their password until they turn it on again, on Admin → Access & Keys.'
+      : 'They will sign in with just their password. Only admins have a page to turn it back on, so they cannot do it themselves.'}`)) return;
     setResettingMfaFor(userId);
     try {
       const res = await fetch(`/api/admin/users/${userId}/reset-mfa`, { method: 'POST' });
       if (res.ok) {
-        showToast(`MFA reset for ${email}`, 'success');
+        showToast(`Two-factor turned off for ${email}`, 'success');
         setAdminUsers(prev => prev.map(u => u.id === userId ? { ...u, totpEnabled: false } : u));
       } else {
-        showToast('Failed to reset MFA', 'error');
+        showToast('Could not turn off two-factor', 'error');
       }
     } catch {
-      showToast('Failed to reset MFA', 'error');
+      showToast('Could not turn off two-factor', 'error');
     } finally {
       setResettingMfaFor(null);
     }
@@ -351,7 +379,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
         {/* Add user form */}
         {showAddForm && (
           <div className="px-4 py-4 border-b border-[#EAEAEA] bg-[#FAFAFA]">
-            <p className="m-0 mb-3 text-[14px] font-semibold text-[#0A0A0A]">New admin user</p>
+            <p className="m-0 mb-3 text-[14px] font-semibold text-[#0A0A0A]">New user</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl">
               <FormField label={<>Email <span className="text-[#B42318]">*</span></>}>
                 <input
@@ -390,19 +418,17 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                   <RoleOptions customRoles={customRoles} />
                 </select>
               </FormField>
-              {(newRole === 'viewer' || newRole === 'cowork' || newRole === 'department' || customRoles.some(r => r.key === newRole)) && (
+              {asksForDepartment(newRole, roleLookup) && (
                 <FormField
-                  label={<>Department restriction <span className="text-[#8F8F8F] font-normal">(optional, leave blank for all departments)</span></>}
-                  hint={newRole === 'cowork' ? (
-                    <span className="text-[#B54708]">Required for Cowork users: scopes their Pulse data to this department.</span>
-                  ) : undefined}
+                  label={<>Department <span className="text-[#8F8F8F] font-normal">(optional)</span></>}
+                  hint={newUserDepartmentHint(newRole, newDepartment, roleLookup)}
                 >
                   <select
                     value={newDepartment}
                     onChange={e => setNewDepartment(e.target.value)}
                     className={cx(B.select, 'w-full text-[14px]')}
                   >
-                    <option value="">No restriction (all departments)</option>
+                    <option value="">Not set</option>
                     {allDepartments.map(d => (
                       <option key={d} value={d}>{d}</option>
                     ))}
@@ -439,7 +465,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
 
         {/* Users table */}
         {adminUsers.length === 0 ? (
-          <div className="p-4"><Muted>No admin users found.</Muted></div>
+          <div className="p-4"><Muted>No sign-in accounts.</Muted></div>
         ) : (
           <>
             {selectedUserIds.size > 0 && (
@@ -518,7 +544,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                               <span className="text-[13px] text-[#8F8F8F]">(you)</span>
                             )}
                             {user.autoEnrolled && (
-                              <Tag title="Auto-enrolled via OTel, password not yet set">auto-enrolled</Tag>
+                              <Tag title="Added from their activity or an import. No password set yet.">auto-enrolled</Tag>
                             )}
                           </div>
                         </td>
@@ -530,9 +556,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                           {user.roleChoice === 'department' && <span className="block mt-1 text-[12px] text-[#8F8F8F]">Follows department</span>}
                         </td>
                         <td className={cx(T.tdMute, 'text-[13px]')}>
-                          {user.role !== 'admin'
-                            ? (user.department || <span className="text-[#B3B3B3]">All</span>)
-                            : <span className="text-[#B3B3B3]">not applicable</span>}
+                          {user.department || <span className="text-[#8F8F8F]">Not set</span>}
                           {user.departmentUnconfirmed && (
                             <span className="block mt-1 whitespace-nowrap text-[12px] text-[#B54708]" title="Sent by their own computer. It gives no access until you confirm it.">
                               Not confirmed{' '}
@@ -595,7 +619,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                                 disabled={resettingMfaFor === user.id}
                                 className="text-[13px] font-medium text-[#B54708] hover:underline disabled:text-[#B3B3B3] disabled:no-underline disabled:cursor-not-allowed"
                               >
-                                {resettingMfaFor === user.id ? 'Resetting...' : 'Reset MFA'}
+                                {resettingMfaFor === user.id ? 'Turning off...' : 'Turn off two-factor'}
                               </button>
                             )}
                             <select
@@ -694,11 +718,16 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
       {/* Set Department Modal */}
       {settingDeptFor && (() => {
         const target = adminUsers.find(u => u.id === settingDeptFor);
+        // Saving the same department again does not confirm it (app/api/admin/users/[id]/route.ts).
+        const stillUnconfirmed = !!target?.departmentUnconfirmed && tidyDepartment(newDeptValue) === tidyDepartment(target.department);
+        const roleNote = !target ? null : stillUnconfirmed
+          ? 'Nobody has confirmed this department, and saving it again does not. Select Confirm beside it in the table.'
+          : departmentRoleNote(target, newDeptValue.trim(), roleLookup);
         return (
           <Modal title="Set department" subtitle={target?.email} labelId="set-department-title">
             <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-1.5">
-                <label htmlFor="set-dept-select" className="text-[14px] font-medium text-[#0A0A0A]">Department restriction</label>
+                <label htmlFor="set-dept-select" className="text-[14px] font-medium text-[#0A0A0A]">Department</label>
                 <select
                   id="set-dept-select"
                   autoFocus
@@ -714,7 +743,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                   }}
                   className={cx(B.select, 'w-full text-[14px]')}
                 >
-                  <option value="">No restriction (all departments)</option>
+                  <option value="">Not set</option>
                   {allDepartments.map(d => (
                     <option key={d} value={d}>{d}</option>
                   ))}
@@ -733,10 +762,9 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                 )}
               </div>
               <p className="m-0 text-[13px] text-[#8F8F8F]">
-                {newDeptValue
-                  ? `This user will only see data for "${newDeptValue}".`
-                  : 'This user will see data for all departments.'}
+                {target && !stillUnconfirmed && departmentAccessNote(target, tidyDepartment(newDeptValue), roleLookup)}
               </p>
+              {roleNote && <p className="m-0 text-[13px] text-[#B54708]">{roleNote}</p>}
               <div className="flex gap-2 pt-1">
                 <button
                   type="button"

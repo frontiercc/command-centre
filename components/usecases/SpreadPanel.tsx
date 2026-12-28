@@ -43,7 +43,7 @@ export default function SpreadPanel({ spread, archived = false }: { spread: Spre
     return (
       <Panel title="Spread opportunities">
         <Muted>
-          No one needs showing the skill: everyone doing this work regularly in the last 4 weeks has already used it.
+          No one to show it to at the moment.
         </Muted>
       </Panel>
     );
@@ -53,7 +53,7 @@ export default function SpreadPanel({ spread, archived = false }: { spread: Spre
     <Panel
       title="Spread opportunities"
       subtitle="People doing this work who haven't used its skill yet, last 4 completed weeks"
-      right={<Tag tone="measured">Measured</Tag>}
+      right={<Tag tone="judged" title="Claude judges which sessions are this work; skill use is measured">AI-judged</Tag>}
       flush
     >
       {spread.departments.map(d => {
@@ -97,7 +97,6 @@ export default function SpreadPanel({ spread, archived = false }: { spread: Spre
       })}
       <PanelFoot>
         Sessions judged to be this work (AI-judged) in the last 4 completed weeks; skill use is measured.
-        Task types come from the AI classifier.
       </PanelFoot>
     </Panel>
   );
