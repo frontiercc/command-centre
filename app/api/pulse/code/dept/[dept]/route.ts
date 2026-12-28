@@ -5,6 +5,8 @@
 // standard pattern: getTypedClient() + schema.<table>.
 // `code_metrics.spend_usd` is numeric on pg, so it is coerced.
 import { NextRequest, NextResponse } from 'next/server';
+import { rollingSpendHidden, withoutSmallTeamSpend } from '@/lib/pulse/team-spend';
+import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { and, desc, eq, gte, inArray, ne } from 'drizzle-orm';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
@@ -47,7 +49,7 @@ export async function GET(
   if (isDeptScoped(session.role)) {
     if (!session.department) {
       return NextResponse.json(
-        { error: 'no_department', message: 'Your account has no department assigned. Ask your admin to set one.' },
+        { error: 'no_department', message: NO_DEPARTMENT_MESSAGE },
         { status: 422 }
       );
     }
@@ -195,14 +197,26 @@ export async function GET(
 
   const humanTime = await readHumanTime('code', memberIds, vendor);
   // Each member's spend: admins and managers see everyone's; anyone else sees only their own row's,
-  // and a colleague's reads as hidden, in name order so the order does not say who spent most. The department's own total above is not about one person.
+  // and a colleague's reads as hidden, in name order so the order does not say who spent most.
+  let periodWorkOut: unknown = periodWork;
+  let spendHidden = false;
   let membersOut: Array<(typeof members)[number] & { spend_hidden?: boolean }> = members;
   if (!canAccessPulseAdmin(session.role)) {
     const me = await ownUserId(session);
     membersOut = members
       .map(m => (m.user_id === me ? m : { ...m, spend_usd: null, spend_hidden: true }))
       .sort((a, b) => (a.display_name ?? a.email ?? '').localeCompare(b.display_name ?? b.email ?? ''));
+    // The department's own total, when one or two people spent it, is near enough one person's.
+    const hidden = await rollingSpendHidden(dept, vendor, codexPresent, async v =>
+      Number((await readCodeMetrics(v, codexPresent, latestDeptRow))[0]?.spend_usd ?? 0));
+    spendHidden = hidden.total;
+    if (metrics && hidden.total) metrics.spend_usd = null;
+    if (metricsSplit && hidden.split) {
+      if (metricsSplit.claude) metricsSplit.claude.spend_usd = null;
+      if (metricsSplit.openai) metricsSplit.openai.spend_usd = null;
+    }
+    if (periodWork) periodWorkOut = await withoutSmallTeamSpend(periodWork, dept, memberIds, vendor, codexPresent);
   }
 
-  return NextResponse.json({ dept, vendor, codexPresent, metricsSplit, metrics, members: membersOut, journeyGrid, tierWeeks, tierGrid, tierNames, periodWork, workMix, githubRepos, humanTime });
+  return NextResponse.json({ dept, vendor, codexPresent, metricsSplit, metrics, spendHidden, members: membersOut, journeyGrid, tierWeeks, tierGrid, tierNames, periodWork: periodWorkOut, workMix, githubRepos, humanTime });
 }

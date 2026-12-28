@@ -10,6 +10,7 @@
 // row-value `(a, b) IN (SELECT a, MAX(b) ... GROUP BY a)` natively.
 // AVG(...) results are Number()-coerced (numeric/double precision aggregates can come back as STRINGS on Postgres).
 import { NextRequest, NextResponse } from 'next/server';
+import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/admin-auth';
@@ -40,7 +41,7 @@ export async function GET(request: NextRequest) {
   // rule as the department page's route and Developer Pulse's department list.
   if (isDeptScoped(session.role) && !session.department) {
     return NextResponse.json(
-      { error: 'no_department', message: 'Your account has no department assigned. Ask your admin to set one.' },
+      { error: 'no_department', message: NO_DEPARTMENT_MESSAGE },
       { status: 422 }
     );
   }

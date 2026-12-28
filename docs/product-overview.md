@@ -460,7 +460,7 @@ Departments shows one department, chosen from a list with each department's memb
 
 - **Best work this week**: how many people did top-tier work in the last 7 days, and the three strongest sessions, one per person.
 - **Who is in it**, AI-judged: each person's meaningful or frontier tasks, their share, their share then and now over the last quarter, and when they were last active. For those who can open Users, a name opens that person.
-- **Their spend**: the department's spend this calendar month by product, naming nobody. Everyone who can open the department sees it.
+- **Their spend**: the department's spend this calendar month by product, naming nobody. Everyone who can open the department sees it, except when only one or two people spent it: then it is for administrators and managers only.
 - **Work only one person does**, AI-judged, over the last 30 days: kinds of work and skills that exactly one person in the department has used, by the same rule as Team Coaching.
 - **Coaching**, updated weekly: people doing a use case's work without its skill. **Mark done** records that the conversation took place, and that person and use case do not come back.
 - **New ways of working**, with Confirm and Dismiss for administrators.
@@ -640,7 +640,7 @@ A feature counts once in a department, however many people and sessions work on 
 - Did the AI's answers work first time?, AI-judged, for Claude Code and Codex, following the switch: as on the Work Pulse Overview, from the reply openings that Claude Code's telemetry and the Compliance API syncs store. My Developer Pulse shows each developer's own figures and the answers that didn't work. Percentages show once 20 answers have been judged.
 - Repo coverage: active and quiet repositories. Where there is no repository data, Language mix shows edits by programming language instead.
 - Top skills in Code and Top connectors in Code.
-- Leverage: Claude Code spend and prompts by the skill active at the time.
+- Leverage: Claude Code spend and prompts by the skill active at the time. The spend is for administrators and managers; other roles see prompts.
 - Efficiency: lines per engaged hour and tokens per accepted edit, from Claude Code only. Cost per commit and per pull request are on Value.
 - Spend concentration: the share of spend held by the top 1, 5 and 10 spenders.
 
@@ -1013,7 +1013,7 @@ Command Centre starts with six roles, enforced on the server for every page and 
 | Work Pulse | As above, Work Pulse only (Claude Cowork, Claude Chat, Claude in Office/Google and ChatGPT) | Their own and their department's Work Pulse views, the Board, their own Spend Review |
 | Developer Pulse | As above, Developer Pulse only (Claude Code and Codex) | Their own and their department's Developer Pulse views, the Board, their own Spend Review |
 
-FinOps is for administrators and managers only. Anyone else who opens it is told so, and the page asks for no figures. A person who is not an administrator or manager reaches their own Spend Review from My Pulse or My Developer Pulse, when FinOps is switched on. A person's own spend, on Work Pulse and Developer Pulse alike, is shown to them, administrators and managers, never to a colleague or a viewer.
+FinOps is for administrators and managers only. Anyone else who opens it is told so, and the page asks for no figures. A person who is not an administrator or manager reaches their own Spend Review from My Pulse or My Developer Pulse, when FinOps is switched on. A person's own spend, on Work Pulse and Developer Pulse alike, is shown to them, administrators and managers, never to a colleague or a viewer. A department total that only one or two people spent, and spend by skill or subagent, follow the same rule.
 
 ![Admin → Roles: a role being edited, with a tick for each page and one for prompt text](images/admin-roles.png)
 

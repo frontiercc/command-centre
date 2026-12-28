@@ -67,8 +67,8 @@ function change(now: number, before: number, prior: string, fmt: (v: number) => 
 
 /* ── 1: The coding work of the period ──────────────────────────── */
 
-export function CodeWorkPanel({ w, who, period, onPeriod, product }: {
-  w: CodePeriodWork; who: Who; period: PulsePeriod; onPeriod: (p: PulsePeriod) => void; product: string;
+export function CodeWorkPanel({ w, who, period, onPeriod, product, spendNote }: {
+  w: CodePeriodWork; who: Who; period: PulsePeriod; onPeriod: (p: PulsePeriod) => void; product: string; spendNote?: string;
 }) {
   const shipped = w.commits.now + w.prs.now;
   const answer = w.sessions.now === 0
@@ -124,7 +124,7 @@ export function CodeWorkPanel({ w, who, period, onPeriod, product }: {
           notMeasured={w.engagedSecs.now === 0 ? 'Not measured in this period' : undefined}
         />
         {w.spendUsd === null ? (
-          <QuestionCard question="Spend" hidden="Shown only to the person, admins and managers." />
+          <QuestionCard question="Spend" hidden={spendNote ?? 'Shown only to the person, admins and managers.'} />
         ) : (
           <QuestionCard
             question="Spend"

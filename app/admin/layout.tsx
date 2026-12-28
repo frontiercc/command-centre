@@ -30,7 +30,7 @@ const adminNavItems = [
   { href: '/admin/system', label: 'System' },
 ];
 
-const authPages = ['/admin/login', '/admin/setup'];
+const authPages = ['/admin/login', '/admin/setup', '/admin/reset-password'];
 
 interface AdminUser {
   username: string;

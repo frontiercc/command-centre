@@ -42,7 +42,7 @@ async function report(id: string, md: string, by = 'Grace Hopper', at = NOW - 10
 const readReport = (id: string) => sql.get<{ md: string; summary: string; by: string }>('SELECT content_md AS md, content_summary AS summary, generated_by AS by FROM reports WHERE id = ?', [id]);
 
 beforeEach(async () => {
-  for (const t of ['alerts', 'reports', 'chargeback_periods', 'admin_users', 'users']) await sql.run(`DELETE FROM ${t}`);
+  for (const t of ['alerts', 'coaching_actions', 'decision_log', 'ask_log', 'reports', 'chargeback_periods', 'admin_users', 'users']) await sql.run(`DELETE FROM ${t}`);
   for (const [id, email, name] of [['u-ada', 'ada@test.local', 'Ada Lovelace'], ['u-grace', 'grace@test.local', 'Grace Hopper']]) {
     await sql.run(`INSERT INTO users (id, email, display_name, source, first_seen_at, last_seen_at) VALUES (?, ?, ?, 'otel', ?, ?)`, [id, email, name, NOW, NOW]);
   }
@@ -86,6 +86,27 @@ describe('erasing a person', () => {
     expect(r1?.summary).not.toContain('Ada');
     expect(r1?.by).toBe('Erased person');
     expect((await readReport('r2'))?.md).toBe('Nothing about her: Grace Hopper only.');
+  });
+});
+
+describe('what leads typed and marked done about an erased person', () => {
+  it('loses every name they are known by, in both Pulses, and keeps the record and its figures', async () => {
+    await sql.run(`INSERT INTO admin_users (id, email, password_hash, display_name, role, linked_cowork_user_id) VALUES ('a-ada', 'ada.l@test.local', 'x', 'Countess Lovelace', 'pulse', 'u-ada')`);
+    const action = (surface: string, key: string, text: string, note: string | null) => sql.run(
+      `INSERT INTO coaching_actions (surface, department, action_key, action_text, metric, baseline, note, done_by, done_at) VALUES (?, 'Legal', ?, ?, 'deep_share', 0.4, ?, 'lead@test.local', ?)`, [surface, key, text, note, NOW]);
+    await action('code', 'learn_from', 'Ask Countess Lovelace and Grace Hopper to show the team how they work.', 'Ada Lovelace agreed.');
+    await action('cowork', 'learn_from', 'Ask ada@test.local to show the team how they work.', null);
+    await action('code', 'other', 'Ask Grace Hopper to show the team how they work.', null);
+    await sql.run(`INSERT INTO decision_log (card, department, recommended, chosen, headline, figures_json, note, decided_by, decided_at, look_again_at) VALUES ('c', 'Legal', 'a', 'a', 'Rest on Ada Lovelace', '{"who":"Ada Lovelace","share":0.4}', 'Agreed with Ada Lovelace', 'lead@test.local', ?, ?)`, [NOW, NOW]);
+    await sql.run(`INSERT INTO ask_log (id, asked_at, asked_by, question, lookups_json, outcome, model) VALUES ('q', ?, 'lead@test.local', 'What did Ada Lovelace spend?', '[{"name":"people","input":{"person":"Ada Lovelace"}}]', 'answered', 'm')`, [NOW]);
+    await deleteUserData('u-ada');
+    expect(await sql.get(`SELECT headline, figures_json AS f, note FROM decision_log`)).toEqual({ headline: 'Rest on Erased person', f: '{"who":"Erased person","share":0.4}', note: 'Agreed with Erased person' });
+    expect(await sql.get(`SELECT question, lookups_json AS l FROM ask_log`)).toEqual({ question: 'What did Erased person spend?', l: '[{"name":"people","input":{"person":"Erased person"}}]' });
+    expect(await sql.all(`SELECT surface, action_key AS key, action_text AS text, note, baseline, done_by AS by FROM coaching_actions ORDER BY surface, action_key`)).toEqual([
+      { surface: 'code', key: 'learn_from', text: 'Ask Erased person and Grace Hopper to show the team how they work.', note: 'Erased person agreed.', baseline: 0.4, by: 'lead@test.local' },
+      { surface: 'code', key: 'other', text: 'Ask Grace Hopper to show the team how they work.', note: null, baseline: 0.4, by: 'lead@test.local' },
+      { surface: 'cowork', key: 'learn_from', text: 'Ask Erased person to show the team how they work.', note: null, baseline: 0.4, by: 'lead@test.local' },
+    ]);
   });
 });
 

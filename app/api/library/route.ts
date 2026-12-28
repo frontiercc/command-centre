@@ -23,6 +23,7 @@ import { entryProducts } from '@/lib/library/products';
 import { boardFigures, usesTable } from '@/lib/library/board-figures';
 import { boardUses, hideOpenAiOnlyEntries } from '@/lib/library/visible-uses';
 import { NextRequest, NextResponse } from 'next/server';
+import { confirmedPersonDepartment } from '@/lib/auth/person-department';
 import { normaliseSourceUrl, SOURCE_URL_ERROR } from '@/lib/library/source-url';
 import { callerPersonId } from '@/lib/library/author';
 import { and, desc, eq, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
@@ -107,7 +108,7 @@ export async function GET(req: NextRequest) {
   // Dedupe: the common case is both sources
   // agreeing, which without this would produce a redundant
   // `e.department = $1 OR e.department = $2` with identical values.
-  const callerDepts = [...new Set([session.department, userDept].filter((d): d is string => Boolean(d)))];
+  const callerDepts = [...new Set([session.department, await confirmedPersonDepartment(personId)].filter((d): d is string => Boolean(d)))];
   const seesEverything = canAccessOrgOverview(session.role);
   // Shared OR-fragment ("department matches any of the caller's known
   // departments"), reused by the main listing condition below AND by

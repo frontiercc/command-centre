@@ -12,9 +12,10 @@
 // it as a STRING from node-postgres, so it is coerced too (mirrors lib/pulse/
 // trends.ts's rawAll reads).
 import { NextRequest, NextResponse } from 'next/server';
+import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { sql } from 'drizzle-orm';
-import { getAdminSession, canAccessCodePulse, isDeptScoped } from '@/lib/auth/admin-auth';
+import { getAdminSession, canAccessCodePulse, canAccessPulseAdmin, isDeptScoped } from '@/lib/auth/admin-auth';
 import { rawAll } from '@/lib/db/raw';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
@@ -48,7 +49,7 @@ export async function GET(request: NextRequest) {
 
   if (isDeptScoped(session.role) && !session.department) {
     return NextResponse.json(
-      { error: 'no_department', message: 'Your account has no department assigned. Ask your admin to set one.' },
+      { error: 'no_department', message: NO_DEPARTMENT_MESSAGE },
       { status: 422 }
     );
   }
@@ -81,9 +82,12 @@ export async function GET(request: NextRequest) {
      ORDER BY cm.spend_usd DESC NULLS LAST
   `);
 
+  // The list is used to pick a department. Its spend goes to admins and managers only: a department
+  // where one or two people spent would show what one of them did. The page applies that rule itself.
+  const seesSpend = canAccessPulseAdmin(session.role);
   const depts = rawRows.map(r => ({
     department: r.department,
-    spend_usd: r.spend_usd !== null && r.spend_usd !== undefined ? Number(r.spend_usd) : null,
+    spend_usd: seesSpend && r.spend_usd !== null && r.spend_usd !== undefined ? Number(r.spend_usd) : null,
     autonomy_ratio: r.autonomy_ratio,
     cache_hit_ratio: r.cache_hit_ratio,
     session_count: Number(r.session_count),
@@ -95,6 +99,8 @@ export async function GET(request: NextRequest) {
     computed_at: Number(r.computed_at),
     member_count: Number(r.member_count),
   }));
+
+  if (!seesSpend) depts.sort((a, b) => a.department.localeCompare(b.department));
 
   return NextResponse.json({ depts, vendor, codexPresent });
 }

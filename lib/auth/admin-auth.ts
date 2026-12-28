@@ -81,6 +81,8 @@ export interface AdminSessionResult {
   role?: UserRole;
   displayName?: string | null;
   department?: string | null;
+  /** Only the person's own computer has named a department, so `department` is null until the directory or an admin sets or confirms it. */
+  departmentUnconfirmed?: boolean;
   /** The account's role right now (lib/auth/roles.ts). */
   access?: RoleAccess;
 }
@@ -96,13 +98,15 @@ export async function getAdminSession(request: NextRequest): Promise<AdminSessio
   if (!session) return { authenticated: false };
 
   const access = await resolveAccess(session.user);
+  const departmentUnconfirmed = access.base !== 'admin' && session.user.department_source === 'telemetry';
   return {
     authenticated: true,
     userId: session.user.id,
     email: session.user.email,
     role: access.base as UserRole,
     displayName: session.user.display_name,
-    department: session.user.department,
+    department: departmentUnconfirmed ? null : session.user.department,
+    departmentUnconfirmed,
     access,
   };
 }

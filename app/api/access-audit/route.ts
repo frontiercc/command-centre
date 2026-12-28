@@ -7,6 +7,7 @@
 // getClient()/schema. The actorEmail filter is a case-insensitive
 // partial match, so it uses ILIKE (Postgres LIKE is case-sensitive).
 import { NextRequest, NextResponse } from 'next/server';
+import { csvCell } from '@/lib/csv';
 import { and, desc, eq, gte, ilike, lte } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { getAuditClient } from '@/lib/db/client';
@@ -72,11 +73,11 @@ export async function GET(request: NextRequest) {
     const header = 'id,actor_id,actor_email,actor_ip,resource,action,outcome,detail,occurred_at\n';
     const csv = header + rows.map(r =>
       [
-        r.id, r.actor_id, r.actor_email, r.actor_ip ?? '',
+        r.id, r.actor_id, r.actor_email, r.actor_ip,
         r.resource, r.action, r.outcome,
-        String(r.detail ?? '').replace(/,/g, ';'),
+        r.detail,
         r.occurred_at,
-      ].join(',')
+      ].map(csvCell).join(',')
     ).join('\n');
     return new NextResponse(csv, {
       headers: {

@@ -163,6 +163,7 @@ export async function resolveOtelUser(client: Client, input: ResolveInput): Prom
     source: input.userSource ?? 'otel',
     account_uuid: input.accountUuid ?? null,
     department: input.department,
+    department_source: input.department ? 'telemetry' : null,
     first_seen_at: input.nowS,
     last_seen_at: input.nowS,
   }).onConflictDoNothing();
@@ -186,6 +187,9 @@ export async function resolveOtelUser(client: Client, input: ResolveInput): Prom
       display_name: input.displayName,
       role: 'pulse',
       department: input.department ?? null,
+      // The sender's own claim: it opens nothing until the directory or an admin
+      // confirms it (lib/auth/roles.ts).
+      department_source: input.department ? 'telemetry' : null,
       linked_cowork_user_id: userId,
       sso_enabled: 0,
     }).onConflictDoNothing();

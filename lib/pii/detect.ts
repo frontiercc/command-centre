@@ -60,7 +60,9 @@ export const PII_PATTERNS: Array<{
   validate?: (match: string) => boolean;
 }> = [
   // ── Existing patterns ──
-  { name: 'email', pattern: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g },
+  // At most 64 characters before the @, the longest an address can have: with no limit, a long
+  // unbroken word took seconds.
+  { name: 'email', pattern: /[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g },
   // Leading (?<![\w+.]) stops the bare-0 branch matching INSIDE a longer digit
   // run — a production defect, where a Slack permalink (…/p1785507487786939)
   // and a LinkedIn activity URN both contained "0 + 10 digits". The [1235789]
@@ -106,7 +108,9 @@ export const PII_PATTERNS: Array<{
   { name: 'aws_key', pattern: /AKIA[0-9A-Z]{16}/g },
   { name: 'github_token', pattern: /gh[ps]_[a-zA-Z0-9]{36,}/g },
   { name: 'jwt_token', pattern: /eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}/g },
-  { name: 'private_key', pattern: /-----BEGIN [\w\s]* PRIVATE KEY-----/g },
+  // The whole key, to its END line; to the end where key text follows and was cut before one; or
+  // just the header where it is only mentioned.
+  { name: 'private_key', pattern: /-----BEGIN (?:[\w ]+ )?PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END (?:[\w ]+ )?PRIVATE KEY(?: BLOCK)?-----|(?:[\s>|:#\d.,"'`+-]|\\[rn])*(?:[A-Za-z0-9+/=]{16}|(?:Proc-Type|Version|Comment):)[\s\S]*|)/g },
   { name: 'connection_string', pattern: /(postgres|mysql|mongodb|redis):\/\/[^\s]+/g },
   { name: 'generic_secret', pattern: /(?:password|secret|token|api_key)\s*[:=]\s*['"][^'"]{8,}['"]/gi },
   // ── LGPD — Brazilian personal data (Lei 13.709/2018, Art. 5(I)) ──

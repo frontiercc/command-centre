@@ -38,7 +38,7 @@ function PeopleInner() {
     if (!vendorReady) return;
     setData(null);
     fetch(`/api/pulse/people?list=${list}&window=${windowParam}&vendor=${vendor}`)
-      .then(async r => { if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || "Couldn't load this page. Try again."); return r.json(); })
+      .then(async r => { if (!r.ok) { const b = await r.json().catch(() => null); throw new Error(b?.message || b?.error || "Couldn't load this page. Try again."); } return r.json(); })
       .then(setData)
       .catch(e => setError(e.message));
   }, [list, windowParam, vendor, vendorReady]);

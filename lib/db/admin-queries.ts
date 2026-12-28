@@ -49,6 +49,8 @@ export interface AdminUserRow {
   custom_role?: string | null;
   /** 1 = follows the department's role when the department has one. */
   role_from_department?: number | null;
+  /** Where the department came from: 'directory', 'manual', 'telemetry' (unconfirmed) or null. */
+  department_source: string | null;
 }
 
 export interface AdminSessionRow {
@@ -368,6 +370,7 @@ export async function findValidSession(
       u_sso_enabled: schema.adminUsers.sso_enabled,
       u_custom_role: schema.adminUsers.custom_role,
       u_role_from_department: schema.adminUsers.role_from_department,
+      u_department_source: schema.adminUsers.department_source,
     })
     .from(schema.adminSessions)
     .innerJoin(schema.adminUsers, eq(schema.adminUsers.id, schema.adminSessions.user_id))
@@ -412,6 +415,7 @@ export async function findValidSession(
     sso_enabled: row.u_sso_enabled ?? 0,
     custom_role: row.u_custom_role ?? null,
     role_from_department: row.u_role_from_department ?? 0,
+    department_source: row.u_department_source ?? null,
   };
 
   return { ...session, user };

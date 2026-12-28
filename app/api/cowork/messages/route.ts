@@ -38,6 +38,6 @@ export async function GET(request: NextRequest) {
   // the tool's name, not text.
   const withheld = messages.map(m => (m.message_type === 'cowork_tool_metadata'
     ? m
-    : withholdText(m as typeof m & { pii_verdict_reason?: string | null }, ['content_preview', 'content_full', 'tool_input_preview', 'tool_output_preview', 'pii_verdict_reason'])));
+    : withholdText(m as typeof m & { pii_verdict_reason?: string | null; reply_opening?: string | null; miss_note?: string | null }, ['content_preview', 'content_full', 'reply_opening', 'miss_note', 'tool_input_preview', 'tool_output_preview', 'pii_verdict_reason'])));
   return NextResponse.json({ messages: withheld, sessionId });
 }

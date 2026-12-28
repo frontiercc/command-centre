@@ -16,7 +16,7 @@ import { schema } from '@/lib/db/schema';
 import { logAuthEvent } from '@/lib/db/auth-events';
 import { logAccess } from '@/lib/audit/log';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
-import { FOLLOW_DEPARTMENT, getRole, resolveAccess, roleChoiceOf } from '@/lib/auth/roles';
+import { FOLLOW_DEPARTMENT, departmentUnconfirmed, getRole, resolveAccess, roleChoiceOf } from '@/lib/auth/roles';
 
 // ─── Safe user shape (no password_hash) ──────────────────────────────────────
 
@@ -31,6 +31,7 @@ async function toSafeUser(user: AdminUserRow) {
     /** The role the account has right now, its department's included. */
     roleName: (await resolveAccess(user)).name,
     department: user.department ?? null,
+    departmentUnconfirmed: departmentUnconfirmed(user),
     linkedCoworkUserId: user.linked_cowork_user_id ?? null,
     createdAt: user.created_at,
     updatedAt: user.updated_at,

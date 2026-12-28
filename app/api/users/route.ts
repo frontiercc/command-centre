@@ -4,7 +4,7 @@
 // Async Drizzle on Postgres. The PUT handler runs its own inline UPDATE;
 // every function imported from lib/db/queries.ts is async.
 import { NextRequest, NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import {
   getUsers,
   getUsersPage,
@@ -158,7 +158,11 @@ export async function PUT(request: NextRequest) {
   // returns it to the directory. This form saves the name and department
   // together, so only a real change of department counts.
   if (tidyDepartment(user.department) !== tidyDepartment(department ?? null)) {
-    await recordManualDepartment({ userIds: [id], from: user.department ?? null, to: department ?? null });
+    // The sign-in account's too, where only their own computer had named one: this is the admin's answer to it.
+    const [claimed] = await client.select({ id: schema.adminUsers.id }).from(schema.adminUsers)
+      .where(and(eq(schema.adminUsers.linked_cowork_user_id, id), eq(schema.adminUsers.department_source, 'telemetry'))).limit(1);
+    if (claimed) await client.update(schema.adminUsers).set({ department: department ?? null }).where(eq(schema.adminUsers.id, claimed.id));
+    await recordManualDepartment({ adminUserId: claimed?.id ?? null, userIds: [id], from: user.department ?? null, to: department ?? null });
   }
 
   return NextResponse.json({ ok: true });

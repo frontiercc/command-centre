@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession } from '@/lib/auth/admin-auth';
-import { sessionCan } from '@/lib/auth/nav-access';
+import { grantPage, sessionCan } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { promptTextVisibleFor } from '@/lib/auth/content-access';
 import { errorResponse } from '@/lib/api/errors';
@@ -87,9 +87,10 @@ export async function GET(
       // The organisation's depth tier names, so the page names tiers as every other page does:
       // Cowork and ChatGPT work on the Work Pulse rubric, Code and Codex on the Code rubric.
       tierNames: { cowork: await getTierNames(), code: await getCodeTierNames() },
-      // The session click-through shows prompts, which follow the Audit Log
-      // rule: admins for anyone, managers for their own department.
-      canSeePrompts: sessionCan(session, 'finops.spendreview') && (await promptTextVisibleFor(session, [userId])).has(userId),
+      // What the session click-through would answer (gateContentRead): the page itself, a
+      // Manager's reach where the role was given the page, then the Audit Log rule: admins
+      // for anyone, everyone else for their own department.
+      canSeePrompts: grantPage(session, ['finops.spendreview']) && (await promptTextVisibleFor(session, [userId])).has(userId),
       canSeeIndex: sessionCan(session, 'finops.spendreview'),
     });
   } catch (err) {

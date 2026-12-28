@@ -203,11 +203,12 @@ async function buildMe(
 
   // Department comes from the admin account linked to this cowork user (Access & Keys page)
   const adminRows = await client
-    .select({ department: schema.adminUsers.department })
+    .select({ department: schema.adminUsers.department, source: schema.adminUsers.department_source })
     .from(schema.adminUsers)
     .where(eq(schema.adminUsers.linked_cowork_user_id, userId))
     .limit(1);
-  const department = adminRows[0]?.department ?? null;
+  // Not one that only their own computer has named: the comparisons below read that department's figures.
+  const department = adminRows[0]?.source === 'telemetry' ? null : adminRows[0]?.department ?? null;
   const displayName = userRow?.display_name ?? userRow?.email ?? null;
 
   // ORS: prefer dept-level (scope_type='function') but always fall back to team-level

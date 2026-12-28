@@ -625,3 +625,8 @@ export function EmptyPeriodPanels({ who, failed, team = false }: { who: Who; fai
 export function SpendFailed({ who }: { who: Who }) {
   return <Frame title={who.you ? 'Your spend' : 'Their spend'}><Muted>{LOAD_FAILED}</Muted></Frame>;
 }
+
+/** The total would show what one or two people spent. */
+export function SpendHidden() {
+  return <Frame title="Their spend" period="This month"><Muted>Hidden because it would show what one or two people spent. Admins and managers can see it.</Muted></Frame>;
+}

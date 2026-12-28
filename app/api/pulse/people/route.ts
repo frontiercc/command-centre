@@ -18,6 +18,7 @@
  */
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { NextRequest, NextResponse } from 'next/server';
+import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/admin-auth';
 import { grantPage } from '@/lib/auth/nav-access';
@@ -64,7 +65,7 @@ export async function GET(request: NextRequest) {
     if (!grantPage(session, ['pulse.overview', 'pulse.dept']) || !canAccessCoworkPulse(session.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     const deptOnly = isDeptScoped(session.role) ? session.department ?? null : null;
     if (isDeptScoped(session.role) && !deptOnly) {
-      return NextResponse.json({ error: 'no_department', message: 'Your account has no department assigned. Ask your admin to set one.' }, { status: 422 });
+      return NextResponse.json({ error: 'no_department', message: NO_DEPARTMENT_MESSAGE }, { status: 422 });
     }
 
     const list = request.nextUrl.searchParams.get('list');

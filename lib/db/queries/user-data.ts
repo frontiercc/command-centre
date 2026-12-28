@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Data protection: export or delete everything held about one person.
-import { and, desc, eq, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { getTypedClient } from '../client';
 import { schema } from '../schema';
 import { jsonToText } from '../json';
@@ -264,6 +264,15 @@ export async function deleteUserData(userId: string): Promise<{
     // to be considered complete, matching the original code (no try/catch).
     counts.cowork_messages = rowsAffected(await tx.delete(schema.coworkMessages).where(eq(schema.coworkMessages.user_id, userId)));
     counts.cowork_sessions = rowsAffected(await tx.delete(schema.coworkSessions).where(eq(schema.coworkSessions.user_id, userId)));
+    // What they did as a lead or admin is kept by email: the record stays, their email goes. Their
+    // own questions to Ask the data go with them.
+    const emails = person.emails.map(e => e.toLowerCase());
+    if (emails.length > 0) {
+      const done = schema.coachingActions, dl = schema.decisionLog, ask = schema.askLog;
+      await tx.delete(ask).where(inArray(sql`lower(${ask.asked_by})`, emails));
+      await tx.update(dl).set({ decided_by: 'erased' }).where(inArray(sql`lower(${dl.decided_by})`, emails));
+      await tx.update(done).set({ done_by: 'erased' }).where(inArray(sql`lower(${done.done_by})`, emails));
+    }
     // users.manager_id is a NO ACTION self-FK — erasing a manager must not
     // fail, and reports must not point at a deleted user.
     await tx.update(schema.users).set({ manager_id: null }).where(eq(schema.users.manager_id, userId));

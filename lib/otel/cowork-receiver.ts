@@ -261,6 +261,8 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
             last_seen_at: nowS,
             account_uuid: sql`COALESCE(${schema.users.account_uuid}, ${accountUuid})`,
             department: sql`COALESCE(${schema.users.department}, ${department})`,
+            // Named by their own computer: it opens no restricted Board entry (lib/auth/roles.ts).
+            department_source: sql`CASE WHEN ${schema.users.department} IS NULL AND ${department}::text IS NOT NULL THEN 'telemetry' ELSE ${schema.users.department_source} END`,
             source: sql`CASE WHEN ${schema.users.source} = 'agent' THEN 'agent' ELSE 'otel' END`,
           })
           .where(eq(schema.users.id, resolvedUserId));
@@ -276,6 +278,7 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
           .update(schema.users)
           .set({
             department: sql`COALESCE(${schema.users.department}, (SELECT department FROM admin_users WHERE email = ${email.toLowerCase()} AND department IS NOT NULL LIMIT 1))`,
+            department_source: sql`CASE WHEN ${schema.users.department} IS NULL THEN COALESCE((SELECT department_source FROM admin_users WHERE email = ${email.toLowerCase()} AND department IS NOT NULL LIMIT 1), ${schema.users.department_source}) ELSE ${schema.users.department_source} END`,
           })
           .where(eq(schema.users.id, resolvedUserId));
       }

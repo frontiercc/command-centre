@@ -3,6 +3,7 @@
 
 // The Work Pulse Users list. Built by lib/pulse/users-list.ts.
 import { NextRequest, NextResponse } from 'next/server';
+import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/admin-auth';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { keptFigures } from '@/lib/kept-figures';
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
   // cowork must have a department to access user lists
   if (isDeptScoped(session.role) && !session.department) {
     return NextResponse.json(
-      { error: 'no_department', message: 'Your account has no department assigned. Ask your admin to set one.' },
+      { error: 'no_department', message: NO_DEPARTMENT_MESSAGE },
       { status: 422 }
     );
   }

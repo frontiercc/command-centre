@@ -235,6 +235,8 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
           .set({
             last_seen_at: nowS,
             department: sql`COALESCE(${schema.users.department}, ${department})`,
+            // Named by their own computer: it opens no restricted Board entry (lib/auth/roles.ts).
+            department_source: sql`CASE WHEN ${schema.users.department} IS NULL AND ${department}::text IS NOT NULL THEN 'telemetry' ELSE ${schema.users.department_source} END`,
             source: sql`CASE WHEN ${schema.users.source} = 'agent' THEN 'agent' ELSE 'otel' END`,
           })
           .where(eq(schema.users.id, resolvedUserId));

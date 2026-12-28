@@ -195,7 +195,7 @@ const SHORT_FLAGS: Record<string, Record<string, 'all' | 'user'>> = {
   sshpass: { p: 'all' }, ldapsearch: { w: 'all' }, ldapmodify: { w: 'all' }, zip: { P: 'all' }, unzip: { P: 'all' }, security: { w: 'all', p: 'all' }, psexec: { p: 'all' }, xfreerdp: { p: 'all' },
   ansible: {}, clickhouse: {}, influx: { p: 'all' }, cqlsh: { p: 'all' }, sshfs: {}, kinit: {}, htpasswd: {},
 };
-const MYSQL = /^(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump|mycli|7z|7za)$/;
+const MYSQL = /^(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlcheck|mysqlpump|mysqlsh|mariadb|mariadb-dump|mycli|7z|7za)$/;
 /** Programs where a short flag means the secret only when signing in: `docker run -p 80:80` is a port. */
 const ONLY_LOGIN = new Set(['docker', 'podman', 'buildah', 'helm', 'az', 'oc']);
 /** Programs whose --secret names a stored secret rather than giving one. */
@@ -286,6 +286,11 @@ function maskWords(words: string[], ctx: Context, pipedTo: string, afterHere: bo
       out[i] = masked === v ? words[i] : requote(words[i], masked);
       continue;
     }
+    // A password written against its flag, as in mysql -pSecret: before the flag's name is read as a word.
+    const against = /^-([A-Za-z])[^-]/.exec(v)?.[1];
+    if (i > p && against && ((MYSQL.test(program) && against === 'p') || (program !== 'curl' && short[against] === 'all'))
+      && !/^-(?:pass|passwd|password|passin|passout|port|proto|protocol|auth|askpass)$/i.test(v)) { out[i] = `-${against}${HIDDEN}`; continue; }
+    if (program === 'openssl' && /^-[kK]$/.test(v) && /^(?:enc|aes|des|camellia|aria|chacha|sm4|bf|rc)/.test(does)) { out[i] = words[i]; hideAt(next); continue; }
     // name=value and --name=value, the whole value however it is quoted.
     const eq = /^(--?|\/)?([$A-Za-z_][\w.:$/@-]*?)=([\s\S]*)$/.exec(v);
     // "TOKEN=x psql ..." and "token=x&action=y" hold more than the secret: only it is hidden, below.
@@ -324,7 +329,6 @@ function maskWords(words: string[], ctx: Context, pipedTo: string, afterHere: bo
         else if (program === 'curl' || how === 'all') out[i] = v.slice(0, at + 2) + (how === 'user' ? hideUser(attached) : HIDDEN);
         continue;
       }
-      if (MYSQL.test(program) && /^-p./.test(v)) { out[i] = `-p${HIDDEN}`; continue; }
     }
     if (SLASH_FLAGS.has(program) && /^\/(?:pass|password|p):/i.test(v)) { out[i] = `${v.slice(0, v.indexOf(':') + 1)}${HIDDEN}`; continue; }
     // Somebody's login on a machine, and a repository's address, say where a command went.

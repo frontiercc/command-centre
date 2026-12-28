@@ -100,8 +100,7 @@ async function subagentUse(since: number, nowS: number, userIds?: string[]): Pro
     people: people.size, peopleUsing: using.size, total: by.size, spendUsd: sub,
     shareOfSpend: sub !== null && all ? sub / all : null,
     rows: [...by].map(([name, a]) => ({ name, source: classifySubagent(name, a.qs).source, people: a.people.size, sessions: a.sessions.size, spendUsd: a.spend }))
-      .sort((a, b) => (b.spendUsd ?? 0) - (a.spendUsd ?? 0) || b.sessions - a.sessions || a.name.localeCompare(b.name))
-      .slice(0, WAYS_ROWS),
+      .sort((a, b) => (b.spendUsd ?? 0) - (a.spendUsd ?? 0) || b.sessions - a.sessions || a.name.localeCompare(b.name)),
   };
 }
 

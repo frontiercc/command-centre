@@ -58,6 +58,7 @@ interface OrgSummary {
   topSkills: Array<{ skill_name: string; uses: number; agent_chained: number }>;
   topConnectors: Array<{ mcp_server: string; uses: number }>;
   skillLeverage: Array<{ name: string; turns: number; tokens: number; spend_usd: number | null }>;
+  leverageSpendHidden?: boolean;
   subagentShare: number | null;
   spendConcentration: {
     spenderCount: number;
@@ -384,10 +385,10 @@ function leverageValue(item: { turns: number; spend_usd: number | null }): strin
   return `${item.spend_usd == null ? 'unpriced' : formatCurrency(item.spend_usd)} · ${item.turns.toLocaleString('en-GB')} prompt${item.turns === 1 ? '' : 's'}${costPerPromptDisplay ? ` · ${costPerPromptDisplay}` : ''}`;
 }
 
-function LeverageRow({ item, max }: { item: { name: string; turns: number; spend_usd: number | null }; max: number }) {
-  const val = item.spend_usd ?? 0;
+function LeverageRow({ item, max, spendHidden = false }: { item: { name: string; turns: number; spend_usd: number | null }; max: number; spendHidden?: boolean }) {
+  const val = item.spend_usd ?? (spendHidden ? item.turns : 0);
   const pct = max > 0 ? Math.round((val / max) * 100) : 0;
-  return <BarRow label={item.name.replace(':', ' · ')} value={leverageValue(item)} pct={pct} tone="measured" />;
+  return <BarRow label={item.name.replace(':', ' · ')} value={spendHidden ? `${item.turns.toLocaleString('en-GB')} prompt${item.turns === 1 ? '' : 's'}` : leverageValue(item)} pct={pct} tone="measured" />;
 }
 
 export default function CodePulseOverviewPage() {
@@ -590,15 +591,15 @@ export default function CodePulseOverviewPage() {
 
             <WaysPanels subject={{ kind: 'org' }} vendor={view} />
 
-            <Panel title={codexPresent ? 'Leverage: Claude Code spend by skill' : 'Leverage: spend by skill'} subtitle="30 days" flush={(data?.skillLeverage?.length ?? 0) > 0}>
+            <Panel title={data?.leverageSpendHidden ? 'Leverage: prompts by skill' : codexPresent ? 'Leverage: Claude Code spend by skill' : 'Leverage: spend by skill'} subtitle="30 days" flush={(data?.skillLeverage?.length ?? 0) > 0}>
               {(data?.skillLeverage?.length ?? 0) > 0 ? (
                 <>
-                  <div className="px-4 pt-3 pb-2"><Muted>What each skill costs, and how much work it does.</Muted></div>
+                  <div className="px-4 pt-3 pb-2"><Muted>{data?.leverageSpendHidden ? 'How much work each skill does. What it costs is shown to admins and managers.' : 'What each skill costs, and how much work it does.'}</Muted></div>
                   {data!.skillLeverage.map(s => (
-                    <LeverageRow key={s.name} item={s} max={data!.skillLeverage[0].spend_usd ?? data!.skillLeverage[0].turns} />
+                    <LeverageRow key={s.name} item={s} spendHidden={data?.leverageSpendHidden} max={data!.skillLeverage[0].spend_usd ?? data!.skillLeverage[0].turns} />
                   ))}
                 </>
-              ) : <Muted>{view === 'openai' ? "Codex doesn't send this." : 'No spend on skills in the last 30 days yet.'}</Muted>}
+              ) : <Muted>{view === 'openai' ? "Codex doesn't send this." : data?.leverageSpendHidden ? 'No skills used in the last 30 days yet.' : 'No spend on skills in the last 30 days yet.'}</Muted>}
             </Panel>
 
             <EfficiencyCard metrics={data!.metrics} claude={claudeRow} codexView={view === 'openai'} />

@@ -16,6 +16,7 @@
 // Postgres).
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { NextRequest, NextResponse } from 'next/server';
+import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { and, desc, eq, gte, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
 import { getAdminSession, isDeptScoped, canAccessCoworkPulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
@@ -65,7 +66,7 @@ export async function GET(
   if (isDeptScoped(session.role)) {
     if (!session.department) {
       return NextResponse.json(
-        { error: 'no_department', message: 'Your account has no department assigned. Ask your admin to set one.' },
+        { error: 'no_department', message: NO_DEPARTMENT_MESSAGE },
         { status: 422 }
       );
     }
@@ -346,7 +347,7 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
   // This month's spend for the department, from the same figures FinOps uses.
   (async () => {
     try {
-      return await monthSpend(memberIds, vendor, now);
+      return await monthSpend(memberIds, vendor, now, { holdBackSmall: !canAccessPulseAdmin(session.role) });
     } catch (err) {
       console.error('[pulse/dept] month spend failed', err);
       failed.push('spend');
@@ -521,7 +522,8 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
     failed,
     humanTime,
     period,
-    spendThisMonth,
+    spendThisMonth: spendThisMonth === 'hidden' ? null : spendThisMonth,
+    spendHidden: spendThisMonth === 'hidden',
     memberRows,
     tierNames,
     dept,

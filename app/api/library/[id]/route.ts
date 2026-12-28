@@ -19,6 +19,7 @@
 import { entryProducts } from '@/lib/library/products';
 import { boardUses } from '@/lib/library/visible-uses';
 import { NextRequest, NextResponse } from 'next/server';
+import { confirmedPersonDepartment } from '@/lib/auth/person-department';
 import { normaliseSourceUrl, SOURCE_URL_ERROR } from '@/lib/library/source-url';
 import { isEntryAuthor } from '@/lib/library/author';
 import { and, eq, sql } from 'drizzle-orm';
@@ -92,10 +93,7 @@ export async function GET(
   // session.department (admin_users) and the users-table department for
   // this userId — matches the browse route's callerDepts (an entry
   // restricted to either one is visible to that caller).
-  const usersDeptRows = userId
-    ? await client.select({ department: u.department }).from(u).where(eq(u.id, userId))
-    : [];
-  const usersTableDept = usersDeptRows[0]?.department ?? null;
+  const usersTableDept = await confirmedPersonDepartment(userId);
   // Dedupe: the common case is both sources
   // agreeing, which without this would produce a redundant
   // `callerDepts.includes(...)` check against duplicate identical values.

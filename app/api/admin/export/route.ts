@@ -7,6 +7,8 @@
 // folded through `and()`, which avoids raw-SQL/bigint coercion (Drizzle's own
 // bigint({mode:'number'}) column codec decodes occurred_at correctly).
 import { NextRequest, NextResponse } from 'next/server';
+import { logAccess } from '@/lib/audit/log';
+import { csvCell } from '@/lib/csv';
 import { and, asc, eq, gte, isNull, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
@@ -16,17 +18,8 @@ import { PRODUCTS, PRODUCT_IDS, type ProductId } from '@/lib/dashboard/vendor';
 
 export const dynamic = 'force-dynamic';
 
-function escapeCSV(val: unknown): string {
-  if (val === null || val === undefined) return '';
-  const s = String(val);
-  if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
 function rowToCSV(cols: unknown[]): string {
-  return cols.map(escapeCSV).join(',');
+  return cols.map(csvCell).join(',');
 }
 
 const productLabel = (id: string) => PRODUCTS.find(p => p.id === id)?.label ?? '';
@@ -36,6 +29,9 @@ export async function GET(request: NextRequest) {
   if (!session.authenticated || session.role !== 'admin') {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
+
+  // It holds what people typed, so who downloaded it, and which filter, is on the record.
+  await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'prompts', action: 'EXPORT', outcome: 'success', detail: request.nextUrl.search || undefined });
 
   const params = request.nextUrl.searchParams;
   // `product` narrows to one product (Claude Cowork, ChatGPT Chat, Codex...);
