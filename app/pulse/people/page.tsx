@@ -14,14 +14,15 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
-import { PageBody, Panel, Notice, Muted, T, Tag } from '@/components/precision/ui';
-import { useVendor } from '@/components/shared/VendorSwitch';
+import { PageBody, Toolbar, Panel, Notice, Muted, T, Tag } from '@/components/precision/ui';
+import { useVendor, VendorSwitch } from '@/components/shared/VendorSwitch';
+import { WORK_PULSE_VENDOR_LABELS } from '@/lib/dashboard/vendor';
 import { tierNamesOr, deepWords, type TierNames } from '@/lib/pulse/tier-names';
 
 interface PersonRow {
   userId: string; name: string; department: string | null; product: 'claude' | 'openai'; tasks: number; share: number | null;
 }
-interface PeopleData { list: 'admin-only' | 'frontier-half'; window: 'quarter' | 'month'; vendor: string; start: number; end: number; people: PersonRow[]; departmentOnly: string | null; tierNames?: TierNames | null }
+interface PeopleData { list: 'admin-only' | 'frontier-half'; window: 'quarter' | 'month'; vendor: string; openaiPresent?: boolean; start: number; end: number; people: PersonRow[]; departmentOnly: string | null; tierNames?: TierNames | null }
 
 const PRODUCT: Record<PersonRow['product'], string> = { claude: 'Claude', openai: 'ChatGPT' };
 const day = (s: number) => new Date(s * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -30,17 +31,22 @@ function PeopleInner() {
   const params = useSearchParams();
   const list = params.get('list') === 'frontier-half' ? 'frontier-half' : 'admin-only';
   const windowParam = params.get('window') === 'quarter' ? 'quarter' : 'month';
-  const [vendor, , vendorReady] = useVendor();
+  const [vendor, setVendor, vendorReady] = useVendor();
+  // Kept while another view loads, so the switch does not come and go.
+  const [openaiPresent, setOpenaiPresent] = useState(false);
   const [data, setData] = useState<PeopleData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!vendorReady) return;
     setData(null);
+    setError(null);
+    let current = true; // false once another view is chosen: its answer is not this one's
     fetch(`/api/pulse/people?list=${list}&window=${windowParam}&vendor=${vendor}`)
       .then(async r => { if (!r.ok) { const b = await r.json().catch(() => null); throw new Error(b?.message || b?.error || "Couldn't load this page. Try again."); } return r.json(); })
-      .then(setData)
-      .catch(e => setError(e.message));
+      .then((d: PeopleData) => { if (current) { setData(d); setOpenaiPresent(d.openaiPresent ?? false); } })
+      .catch(e => { if (current) setError(e.message); });
+    return () => { current = false; };
   }, [list, windowParam, vendor, vendorReady]);
 
   const t = tierNamesOr(data?.tierNames ?? undefined);
@@ -52,7 +58,9 @@ function PeopleInner() {
     <>
       <TopBar title="People behind the figures" subtitle={title} />
       <PageBody>
-        <Link href={back.href} className="text-[13px] font-medium text-[#1F6F8B] hover:underline w-fit">{back.label}</Link>
+        <Toolbar left={<Link href={back.href} className="text-[13px] font-medium text-[#1F6F8B] hover:underline w-fit">{back.label}</Link>}>
+          <VendorSwitch vendor={vendor} onChange={setVendor} openaiPresent={openaiPresent} labels={WORK_PULSE_VENDOR_LABELS} />
+        </Toolbar>
         {error ? <Notice tone="error">{error}</Notice> : !data ? <LoadingSpinner /> : (
           <Panel
             title={title}

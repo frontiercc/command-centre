@@ -32,10 +32,10 @@ export async function GET(request: NextRequest) {
   const rows = await listOpenSuggestions();
   // Cross-department process suggestions are department NULL with a
   // canvas; the retired tray's rows have no canvas and stay hidden.
-  // The sessions-by-product line shows only while ChatGPT and Codex are shown,
-  // the rule the register's Claude / OpenAI column follows.
+  // The sessions-by-product line is left out while ChatGPT and Codex are hidden
+  // and some of the sessions were there.
   const shown = await openaiShown();
   return NextResponse.json(rows
     .filter(r => r.department !== null || r.canvas !== null)
-    .map(r => (shown ? r : { ...r, products: null })));
+    .map(r => (shown || !(r.products?.chatgpt || r.products?.codex) ? r : { ...r, products: null })));
 }

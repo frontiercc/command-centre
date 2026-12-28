@@ -36,11 +36,13 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
-import { cleanOutputName, cleanPromptText, type SessionClues } from '@/lib/usecases/prompt-text';
+import { cleanOutputName, cleanPromptText, PROMPT_READ_CHARS, type SessionClues } from '@/lib/usecases/prompt-text';
 import { chunk } from '@/lib/usecases/impact-rollup';
 import { isBuiltInTool } from '@/lib/finance/spend-review-builtins';
 import type { DeptExcerpt } from '@/lib/usecases/process-validate';
 import { rawAll } from '@/lib/db/raw';
+import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
+import { claudeChatSecs } from '@/lib/usecases/platform-sessions';
 
 export interface DeptCorpus {
   department: string;
@@ -87,14 +89,18 @@ const WEEK_SECS = 7 * 86400;
  */
 export const READ_PROMPTS = MAX_EXCERPTS_PER_DEPT;
 export const MAX_READS = 6;
+/** Prompts loaded per department: twice the most six reads use, as room for the ones left with nothing once cleaned. */
+export const MAX_PROMPTS_READ_PER_DEPT = 2 * MAX_READS * MAX_EXCERPTS_PER_DEPT;
 export const readsForPrompts = (prompts: number): number =>
   Math.min(MAX_READS, Math.max(1, Math.ceil(prompts / READ_PROMPTS)));
 
-/** Prompts mined per surface: Cowork's user messages, and Claude Code's. */
+/** Prompts mined together: everyday work (Claude Cowork, Claude Chat and ChatGPT), and coding work (Claude Code and Codex). */
 export type MinedSurface = 'cowork' | 'code';
 const MESSAGE_TYPE: Record<MinedSurface, string> = { cowork: 'cowork_user_message', code: 'code_user_message' };
 
 const IN_LIST_CHUNK = 500;
+/** Prompts cleaned before the hub answers other requests again. */
+const PAGE = 100;
 
 export interface DeptRow {
   dept: string;
@@ -117,20 +123,43 @@ export async function gatherDeptCorpora(
   const client = await getTypedClient();
   const since = nowS - windowDays * 86400;
 
-  const rows = await rawAll<DeptRow>(client, sql`
-    SELECT COALESCE(NULLIF(TRIM(au.department), ''), NULLIF(TRIM(u.department), '')) AS dept,
-           cm.user_id AS user_id, cm.session_id AS session_id,
-           cm.content_full AS content_full, cm.occurred_at AS occurred_at
-      FROM cowork_messages cm
-      JOIN users u ON u.id = cm.user_id
-      LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id
-     WHERE cm.surface = ${surface} AND cm.message_type = ${MESSAGE_TYPE[surface]}
-       AND cm.occurred_at >= ${since} AND cm.session_id IS NOT NULL
-       AND cm.content_full IS NOT NULL AND TRIM(cm.content_full) != ''
-       AND COALESCE(NULLIF(TRIM(au.department), ''), NULLIF(TRIM(u.department), '')) IS NOT NULL
-     ORDER BY cm.occurred_at DESC`);
+  // Which prompts to read, chosen in the database so a busy hub loads thousands, not every prompt of
+  // the window: weeks take turns, then days within a week, then people within a day, newest first.
+  const picked = await rawAll<{ id: string; dept: string }>(client, sql`
+    WITH p AS (
+      SELECT cm.id, COALESCE(NULLIF(TRIM(au.department), ''), NULLIF(TRIM(u.department), '')) AS dept,
+             cm.user_id, cm.occurred_at AS at, cm.occurred_at / 86400 AS day, (${nowS} - cm.occurred_at) / ${WEEK_SECS} AS week,
+             md5(LEFT(cm.content_full, ${PROMPT_READ_CHARS})) AS text
+        FROM cowork_messages cm
+        JOIN users u ON u.id = cm.user_id
+        LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id
+       WHERE ${surface === 'code' ? sql`cm.surface = 'code'` : isWorkPulseSurface(sql`cm.surface`)} AND cm.message_type = ${MESSAGE_TYPE[surface]}
+         AND cm.occurred_at >= ${since} AND cm.session_id IS NOT NULL
+         AND cm.content_full IS NOT NULL AND TRIM(LEFT(cm.content_full, ${PROMPT_READ_CHARS})) != ''
+         AND COALESCE(NULLIF(TRIM(au.department), ''), NULLIF(TRIM(u.department), '')) IS NOT NULL
+    ),
+    copies AS (SELECT *, row_number() OVER (PARTITION BY dept, text ORDER BY at DESC, id) AS copy FROM p),
+    mine AS (SELECT *, row_number() OVER (PARTITION BY dept, day, user_id ORDER BY at DESC, id) AS turn FROM copies WHERE copy <= ${maxIdentical}),
+    days AS (SELECT *, row_number() OVER (PARTITION BY dept, day ORDER BY turn, at DESC, id) AS day_turn FROM mine),
+    weeks AS (SELECT *, row_number() OVER (PARTITION BY dept, week ORDER BY day_turn, at DESC, id) AS week_turn FROM days),
+    ranked AS (SELECT *, row_number() OVER (PARTITION BY dept ORDER BY week_turn, at DESC, id) AS pick FROM weeks)
+    SELECT id, dept FROM ranked WHERE pick <= ${MAX_PROMPTS_READ_PER_DEPT}`);
 
-  const corpora = sampleDeptCorpora(rows, nowS, windowDays, maxIdentical, opts.scaled ? readsForPrompts : () => 1);
+  // Read and cleaned a page at a time, so the hub answers other requests in between.
+  const cleaned: CleanRow[] = [];
+  for (const page of chunk(picked, PAGE)) {
+    const deptsById = new Map<string, string[]>(); // someone with two accounts can count in two departments
+    for (const p of page) deptsById.set(p.id, [...(deptsById.get(p.id) ?? []), p.dept]);
+    const rows = await rawAll<Omit<DeptRow, 'dept'> & { id: string }>(client, sql`
+      SELECT id, user_id, session_id, LEFT(content_full, ${PROMPT_READ_CHARS}) AS content_full, occurred_at
+        FROM cowork_messages WHERE id = ANY(${sql.param([...deptsById.keys()])}::text[])`);
+    for (const { id, ...row } of rows) {
+      const text = cleanPromptText(row.content_full);
+      if (text) for (const dept of deptsById.get(id)!) cleaned.push({ row: { ...row, content_full: '', dept }, text });
+    }
+  }
+
+  const corpora = sampleCleaned(cleaned, nowS, windowDays, maxIdentical, opts.scaled ? readsForPrompts : () => 1);
   const clues = await loadSessionClues([...new Set(corpora.flatMap(c => c.excerpts.map(e => e.sessionId)))]);
   for (const c of corpora) {
     const mine: Record<string, SessionClues> = {};
@@ -249,17 +278,23 @@ export function sampleDeptCorpora(
   /** Reads a department gets from its usable prompt count; each read is one more MAX_EXCERPTS_PER_DEPT (1 = today's single read). */
   readsFor: (sessions: number) => number = () => 1,
 ): DeptCorpus[] {
+  const cleaned = rows.map(row => ({ row, text: cleanPromptText(row.content_full) })).filter(r => r.text !== '');
+  return sampleCleaned(cleaned, nowS, windowDays, maxIdentical, readsFor);
+}
+
+/** A prompt with the person's own words already picked out of it. */
+interface CleanRow { row: DeptRow; text: string }
+
+function sampleCleaned(rows: CleanRow[], nowS: number, windowDays: number, maxIdentical: number, readsFor: (prompts: number) => number): DeptCorpus[] {
   const buckets = Math.max(1, Math.ceil(windowDays / 7));
   const bucketOf = (at: number) => Math.min(buckets - 1, Math.max(0, Math.floor((nowS - at) / WEEK_SECS)));
 
-  interface Cand { row: DeptRow; text: string; at: number; bucket: number }
+  interface Cand { row: DeptRow; text: string; key: string; at: number; bucket: number }
   const byDept = new Map<string, Cand[]>();
-  for (const row of rows) {
-    const text = cleanPromptText(row.content_full);
-    if (!text) continue;
+  for (const { row, text } of rows) {
     const at = Number(row.occurred_at);
     const list = byDept.get(row.dept) ?? [];
-    list.push({ row, text, at, bucket: bucketOf(at) });
+    list.push({ row, text, key: text.toLowerCase(), at, bucket: bucketOf(at) });
     byDept.set(row.dept, list);
   }
 
@@ -270,9 +305,8 @@ export function sampleDeptCorpora(
     const copies = new Map<string, number>();
     let usable = 0;
     for (const c of cands) {
-      const k = c.text.toLowerCase();
-      const n = (copies.get(k) ?? 0) + 1;
-      copies.set(k, n);
+      const n = (copies.get(c.key) ?? 0) + 1;
+      copies.set(c.key, n);
       if (n <= maxIdentical) usable++;
     }
     const reads = Math.max(1, readsFor(usable));
@@ -286,12 +320,11 @@ export function sampleDeptCorpora(
     const tryKeep = (c: Cand, respectBucket: boolean): void => {
       if (kept.size >= maxDept || kept.has(c)) return;
       if ((perUser.get(c.row.user_id) ?? 0) >= maxUser) return;
-      const key = c.text.toLowerCase();
-      if ((perText.get(key) ?? 0) >= maxIdentical) return;
+      if ((perText.get(c.key) ?? 0) >= maxIdentical) return;
       if (respectBucket && (perBucketCount.get(c.bucket) ?? 0) >= perBucket) return;
       kept.add(c);
       perUser.set(c.row.user_id, (perUser.get(c.row.user_id) ?? 0) + 1);
-      perText.set(key, (perText.get(key) ?? 0) + 1);
+      perText.set(c.key, (perText.get(c.key) ?? 0) + 1);
       perBucketCount.set(c.bucket, (perBucketCount.get(c.bucket) ?? 0) + 1);
     };
     // Days take turns: each day's newest prompt, then each day's second, and so
@@ -380,6 +413,12 @@ export async function gatherSessionFacts(sessionIds: string[]): Promise<SessionF
     if (Number(gptRows[0]?.n ?? 0) > 0) {
       anyActiveNonNull = true;
       activeSum += Number(gptRows[0]?.s ?? 0);
+    }
+
+    // Claude Chat conversations have no session row: their time is read from their prompts and replies.
+    for (const secs of (await claudeChatSecs(ids)).values()) {
+      anyActiveNonNull = true;
+      activeSum += secs;
     }
 
     const pc = schema.pulseClassifications;

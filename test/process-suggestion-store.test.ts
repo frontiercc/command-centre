@@ -63,7 +63,7 @@ describe('dept process suggestion storage (migration 077/0018)', () => {
     // cc-1 is a Claude Code session: it has a code_session_stats row.
     await sql.run(`INSERT INTO code_session_stats (session_id, first_at, last_at, computed_at) VALUES ('cc-1', 1, 2, 1)`);
     const all = await store.listOpenSuggestions();
-    expect(all.find(s => s.signalKey === 'k-dept-products')!.products).toEqual({ cowork: 1, code: 1, chatgpt: 2, codex: 1 });
+    expect(all.find(s => s.signalKey === 'k-dept-products')!.products).toEqual({ cowork: 1, code: 1, chat: 0, chatgpt: 2, codex: 1 });
     // Stored without its sessions (older rows): no product line, never a guess.
     expect(all.find(s => s.signalKey === 'k-dept-1')!.products).toBeNull();
   });
@@ -78,7 +78,7 @@ describe('dept process suggestion storage (migration 077/0018)', () => {
     });
     const all = await store.listOpenSuggestions();
     const p = all.find(s => s.signalKey === 'k-code-lost')!.products!;
-    expect(p).toEqual({ cowork: 0, code: 2, chatgpt: 1, codex: 0 });
+    expect(p).toEqual({ cowork: 0, code: 2, chat: 0, chatgpt: 1, codex: 0 });
     expect(p.cowork + p.code + p.chatgpt + p.codex).toBe(3);
   });
 

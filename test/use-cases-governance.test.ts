@@ -155,6 +155,26 @@ describe('governance rollup', () => {
   });
 });
 
+describe('measured time on Governance and the use case page', () => {
+  it('reads the same on both, however small', async () => {
+    const { measuredTimeText } = await import('@/lib/usecases/value');
+    const weeks = weekStarts(NOW - 7 * 86400, 13);
+    const uc = await createUseCase({ title: 'Small', status: 'confirmed' });
+    await seedImpactWeek(uc.id, weeks[12], { durationSecs: 120 });
+    const hours = (await buildGovernanceRollup(NOW, cal)).allWorkflows[0].measuredHours!;
+    const { buildUseCaseImpact } = await import('@/lib/usecases/impact');
+    const secs = (await buildUseCaseImpact(uc.id, NOW)).totals.durationSecs!;
+    expect(secs).toBe(120);
+    expect(Math.round(hours * 3600)).toBe(secs);
+    for (const s of [1, 120, 359, 360, 8820, 8999, 4_500_000]) {
+      const { secsToHours } = await import('@/lib/usecases/platform-sessions');
+      expect(measuredTimeText(Math.round(secsToHours(s)! * 3600))).toBe(measuredTimeText(s));
+    }
+    expect(measuredTimeText(120)).toBe('2m');
+    expect(measuredTimeText(9000)).toBe('2.5h');
+  });
+});
+
 describe('governance rollup: sessions and hours by vendor', () => {
   async function seedSessions(useCaseId: string, week: number) {
     const match = (sid: string) => sql.run(
@@ -169,7 +189,7 @@ describe('governance rollup: sessions and hours by vendor', () => {
     await sql.run(`INSERT INTO chatgpt_session_time (session_id, user_id, source, first_at, last_at, computed_at, active_secs) VALUES ('chatgpt:gv-a', 'gu1', 'chatgpt_work', 1, 2, 1, 7200) ON CONFLICT DO NOTHING`);
     await match('codex:gv-b');
     await sql.run(`INSERT INTO code_session_stats (session_id, first_at, last_at, computed_at, active_secs) VALUES ('codex:gv-b', 1, 2, 1, 3600) ON CONFLICT DO NOTHING`);
-    await match('chatgpt:gv-nostats'); // no session row: not counted, as on the use case page
+    await match('chatgpt:gv-nostats'); // its own row is gone: still a ChatGPT session
   }
   async function clearSessions() {
     await sql.exec(`DELETE FROM use_case_week_matches;
@@ -194,15 +214,15 @@ describe('governance rollup: sessions and hours by vendor', () => {
     try {
       const rollup = await buildGovernanceRollup(NOW, cal, { openaiShown: true });
       const b = rollup.bets[0];
-      expect(b.measured.platformSessions).toEqual({ claude: 2, openai: 2 });
+      expect(b.measured.platformSessions).toEqual({ claude: 2, openai: 3 });
       expect(b.measured.platformHours).toEqual({ claude: 1.5, openai: 3 });
       expect(b.measured.hours).toBe(4.5); // existing field unchanged
       // The same sessions and hours per product, which the page shows.
-      expect(b.measured.productSessions).toEqual({ cowork: 1, code: 1, chatgpt: 1, codex: 1 });
-      expect(b.measured.productHours).toEqual({ cowork: 1, code: 0.5, chatgpt: 2, codex: 1 });
+      expect(b.measured.productSessions).toEqual({ cowork: 1, code: 1, chat: 0, chatgpt: 2, codex: 1, unrecorded: 0 });
+      expect(b.measured.productHours).toEqual({ cowork: 1, code: 0.5, chat: null, chatgpt: 2, codex: 1, unrecorded: null });
       const w = rollup.allWorkflows.find(x => x.title === 'Vendor workflow')!;
-      expect(w.platformSessions).toEqual({ claude: 2, openai: 2 });
-      expect(w.productSessions).toEqual({ cowork: 1, code: 1, chatgpt: 1, codex: 1 });
+      expect(w.platformSessions).toEqual({ claude: 2, openai: 3 });
+      expect(w.productSessions).toEqual({ cowork: 1, code: 1, chat: 0, chatgpt: 2, codex: 1, unrecorded: 0 });
       const q = rollup.allWorkflows.find(x => x.title === 'Quiet workflow')!;
       expect(q.platformSessions).toEqual({ claude: 0, openai: 0 });
       expect(quiet.id).toBeTruthy();
@@ -226,30 +246,29 @@ describe('governance rollup: sessions and hours by vendor', () => {
       const hidden = rollup.bets.find(b => b.title === 'Hidden bet')!;
       expect(hidden.measured.platformSessions).toEqual({ claude: 2, openai: null });
       expect(hidden.measured.platformHours).toEqual({ claude: 1.5, openai: null });
-      expect(hidden.measured.productSessions).toEqual({ cowork: 1, code: 1, chatgpt: null, codex: null });
-      expect(hidden.measured.productHours).toEqual({ cowork: 1, code: 0.5, chatgpt: null, codex: null });
+      expect(hidden.measured.productSessions).toEqual({ cowork: 1, code: 1, chat: 0, chatgpt: null, codex: null, unrecorded: 0 });
+      expect(hidden.measured.productHours).toEqual({ cowork: 1, code: 0.5, chat: null, chatgpt: null, codex: null, unrecorded: null });
       const n = rollup.bets.find(b => b.title === 'Null-time bet')!;
       expect(n.measured.platformSessions).toEqual({ claude: 1, openai: null });
       expect(n.measured.platformHours).toEqual({ claude: null, openai: null });
-      expect(n.measured.productHours).toEqual({ cowork: null, code: null, chatgpt: null, codex: null });
+      expect(n.measured.productHours).toEqual({ cowork: null, code: null, chat: null, chatgpt: null, codex: null, unrecorded: null });
     } finally {
       await clearSessions();
     }
   });
 
-  it('counts a session in both of Claude\'s tables once for Claude, and rounds the hours after adding them', async () => {
+  it('counts a session in both of Claude\'s tables once, with the time from both', async () => {
     const { getUseCaseSessions, getUseCaseHours } = await import('@/lib/usecases/platform-sessions');
     const weeks = weekStarts(NOW - 7 * 86400, 13);
     const uc = await createUseCase({ title: 'Both-tables workflow', status: 'confirmed' });
     await sql.run(`INSERT INTO users (id, email, display_name) VALUES ('gu1', 'gu1@example.com', 'GU1') ON CONFLICT DO NOTHING`);
     await sql.run(`INSERT INTO use_case_week_matches (use_case_id, week_start, user_id, session_id) VALUES (?, ?, 'gu1', 'gv-both')`, [uc.id, weeks[5]]);
     await sql.run(`INSERT INTO cowork_sessions (id, conversation_id, user_id) VALUES ('gv-both', 'gv-both', 'gu1')`);
-    // 160 seconds each: nothing when rounded apart, 0.1 hours together.
     await sql.run(`INSERT INTO cowork_session_stats (session_id, user_id, computed_at, active_secs) VALUES ('gv-both', 'gu1', 1, 160)`);
     await sql.run(`INSERT INTO code_session_stats (session_id, first_at, last_at, computed_at, active_secs) VALUES ('gv-both', 1, 2, 1, 160)`);
     try {
-      expect((await getUseCaseSessions(NOW, { openaiShown: true })).get(uc.id)).toEqual({ platforms: { claude: 1, openai: 0 }, products: { cowork: 1, code: 1, chatgpt: 0, codex: 0 } });
-      expect((await getUseCaseHours(NOW, { openaiShown: true })).get(uc.id)!.platforms.claude).toBe(0.1);
+      expect((await getUseCaseSessions(NOW, { openaiShown: true })).get(uc.id)).toEqual({ platforms: { claude: 1, openai: 0 }, products: { cowork: 1, code: 0, chat: 0, chatgpt: 0, codex: 0, unrecorded: 0 } });
+      expect((await getUseCaseHours(NOW, { openaiShown: true })).get(uc.id)!.secs.cowork).toBe(320);
     } finally {
       await sql.exec(`DELETE FROM use_case_week_matches;
         DELETE FROM cowork_session_stats WHERE session_id = 'gv-both';

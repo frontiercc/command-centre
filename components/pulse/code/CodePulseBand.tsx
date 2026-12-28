@@ -13,6 +13,8 @@ import Link from 'next/link';
 import { Tag, Muted, LOAD_FAILED } from '@/components/precision/ui';
 import { formatCurrency, type CodeMetricsRow } from '@/components/pulse/code/CodeStatStrip';
 import { QuestionCard, changeFrom } from '@/components/dashboard/QuestionCard';
+import { figuresState } from '@/components/shared/figures-state';
+import type { Vendor } from '@/lib/dashboard/vendor';
 
 interface WeeklyPoint { weekStart: number; value: number | null; partial: boolean }
 
@@ -29,25 +31,30 @@ interface BandData {
 export default function CodePulseBand({ vendor = 'all' }: { vendor?: 'all' | 'claude' | 'openai' }) {
   const [data, setData] = useState<BandData | null>(null);
   const [forbidden, setForbidden] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [loadedView, setLoadedView] = useState<Vendor | null>(null);
+  const [failedView, setFailedView] = useState<Vendor | null>(null);
 
   useEffect(() => {
+    let current = true; // false once another view is chosen: its answer is not this one's
+    setFailedView(null);
     fetch(`/api/pulse/code/org-summary?vendor=${vendor}`)
       .then(r => {
         if (r.status === 403 || r.status === 401) { setForbidden(true); return null; }
         if (!r.ok) throw new Error(String(r.status));
         return r.json();
       })
-      .then(d => { if (d) { setData(d); setFailed(false); } })
-      .catch(() => { setData(null); setFailed(true); });
+      .then(d => { if (d && current) { setData(d); setLoadedView(vendor); } })
+      .catch(() => { if (current) { setData(null); setLoadedView(null); setFailedView(vendor); } });
+    return () => { current = false; };
   }, [vendor]);
 
   // Not this role's to see: no band. Loading or failed: the band keeps its place and says which.
   if (forbidden) return null;
-  if (!data) return (
+  const state = figuresState(vendor, loadedView, failedView);
+  if (!data || state !== 'ready') return (
     <section className="bg-white border border-[#EAEAEA] rounded-[14px] px-4 py-3.5">
       <h2 className="m-0 mb-2 text-[14px] font-semibold text-[#0A0A0A]">Developer Pulse</h2>
-      <Muted>{failed ? LOAD_FAILED : 'Loading…'}</Muted>
+      <Muted>{state === 'failed' ? LOAD_FAILED : 'Loading…'}</Muted>
     </section>
   );
   const m = data.metrics;

@@ -33,14 +33,14 @@ export function formatSuggestionEvidenceLine(draft: SuggestionDraftEvidenceLine)
 }
 
 /** Sessions behind a suggestion by product, read from the session ids it was found in. */
-export interface SuggestionProducts { cowork: number; code: number; chatgpt: number; codex: number }
+export interface SuggestionProducts { cowork: number; code: number; chat: number; chatgpt: number; codex: number }
 
 /**
  * `chatgpt:` ids are ChatGPT and `codex:` ids Codex (the OpenAI sync's
  * prefixes). Every other id is Claude's: Claude Code when it is in
- * `claudeCodeIds` (sessions with a code_session_stats row), Claude Cowork
- * when it is in `found.coworkIds` (Cowork, Claude Chat and Claude in Office
- * and Google). An id found in neither takes the suggestion's own surface
+ * `claudeCodeIds` (sessions with a code_session_stats row), Claude Chat when
+ * it is in `found.chatIds`, Claude Cowork when it is in `found.coworkIds`
+ * (Cowork, and Claude in Office and Google). An id found in neither takes the suggestion's own surface
  * (`found.surface`, Claude Code for a code suggestion), so every cited
  * session is counted once and the split adds up to the session count shown.
  * Without `found.coworkIds`, every id not in `claudeCodeIds` is Claude Cowork.
@@ -48,13 +48,14 @@ export interface SuggestionProducts { cowork: number; code: number; chatgpt: num
 export function productsOfSessions(
   ids: string[],
   claudeCodeIds: ReadonlySet<string> = new Set(),
-  found: { coworkIds?: ReadonlySet<string>; surface?: 'cowork' | 'code' | null } = {},
+  found: { coworkIds?: ReadonlySet<string>; chatIds?: ReadonlySet<string>; surface?: 'cowork' | 'code' | null } = {},
 ): SuggestionProducts {
-  const out: SuggestionProducts = { cowork: 0, code: 0, chatgpt: 0, codex: 0 };
+  const out: SuggestionProducts = { cowork: 0, code: 0, chat: 0, chatgpt: 0, codex: 0 };
   for (const id of new Set(ids)) {
     if (id.startsWith('chatgpt:')) out.chatgpt += 1;
     else if (id.startsWith('codex:')) out.codex += 1;
     else if (claudeCodeIds.has(id)) out.code += 1;
+    else if (found.chatIds?.has(id)) out.chat += 1;
     else if (!found.coworkIds || found.coworkIds.has(id)) out.cowork += 1;
     else if (found.surface === 'code') out.code += 1;
     else out.cowork += 1;
@@ -68,7 +69,15 @@ export function formatSuggestionProducts(p: SuggestionProducts): string {
   const parts: string[] = [];
   if (p.cowork > 0) parts.push(`Claude Cowork ${n(p.cowork)}`);
   if (p.code > 0) parts.push(`Claude Code ${n(p.code)}`);
+  if (p.chat > 0) parts.push(`Claude Chat ${n(p.chat)}`);
   if (p.chatgpt > 0) parts.push(`ChatGPT ${n(p.chatgpt)}`);
   if (p.codex > 0) parts.push(`Codex ${n(p.codex)}`);
   return parts.join(' · ');
+}
+
+/** What the page says after Refresh suggestions when it did not fully run; null when it did. */
+export function refreshNoteFor(r: { failed?: boolean; throttled?: boolean } | null): string | null {
+  if (r?.failed) return "Some of the work couldn't be read, so suggestions may be missing. Try again later.";
+  if (r?.throttled) return 'Suggestions were refreshed less than two minutes ago. Try again shortly.';
+  return null;
 }

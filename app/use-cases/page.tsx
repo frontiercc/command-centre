@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
-import { type SuggestionProducts } from '@/lib/usecases/suggestion-format';
+import { refreshNoteFor, type SuggestionProducts } from '@/lib/usecases/suggestion-format';
 import ProcessCanvasCard from '@/components/usecases/ProcessCanvasCard';
 import type { ProcessCanvas } from '@/lib/usecases/suggestion-store';
 import { surfaceLabels, surfaceOf } from '@/lib/usecases/dept-boxes';
@@ -40,7 +40,7 @@ interface UseCase {
   hiddenActivity?: boolean;
 }
 
-interface ProductSessions { cowork: number; code: number; chatgpt: number | null; codex: number | null }
+interface ProductSessions { cowork: number; code: number; chat: number; chatgpt: number | null; codex: number | null; unrecorded: number }
 
 interface SuggestionDraft {
   id: string;
@@ -98,7 +98,7 @@ const LIFECYCLE_DOT: Record<LifecycleTone, string> = {
 const LIFECYCLE_FACETS: Array<NonNullable<UseCase['lifecycle']>> = ['adopted', 'piloting', 'at_risk', 'not_seen'];
 
 /**
- * "Claude Cowork 40", "Claude Code 21", "Codex 13", one per line: a use
+ * "Claude Cowork 40", "Claude Code 21", "Claude Chat 8", one per line: a use
  * case's matched sessions in the last 13 weeks, by product, listing only products with
  * sessions. ChatGPT and Codex count only once OpenAI is connected and shown;
  * a use case with no sessions reads 0. One with none in the 13 weeks but some
@@ -110,8 +110,10 @@ function PlatformCell({ p, showOpenAi, thisWeek, hidden }: { p?: ProductSessions
   const all: Array<[string, number | null]> = [
     ['Claude Cowork', p.cowork],
     ['Claude Code', p.code],
+    ['Claude Chat', p.chat],
     ['ChatGPT', showOpenAi ? p.chatgpt : null],
     ['Codex', showOpenAi ? p.codex : null],
+    ['Product not recorded', p.unrecorded],
   ];
   const parts = all.filter((x): x is [string, number] => x[1] !== null && x[1] > 0).map(([label, n]) => `${label} ${n}`);
   if (parts.length === 0) {
@@ -139,6 +141,7 @@ export default function UseCasesRegisterPage() {
   const [suggestionsFailed, setSuggestionsFailed] = useState(false);
   const [actingId, setActingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
   const [openSuggestionId, setOpenSuggestionId] = useState<string | null>(null);
   const [suggestFilter, setSuggestFilter] = useState<string>(ALL);
   const [showAllSuggestions, setShowAllSuggestions] = useState(false);
@@ -239,9 +242,11 @@ export default function UseCasesRegisterPage() {
 
   const handleRefreshSuggestions = async () => {
     setRefreshing(true);
+    setRefreshNote(null);
     try {
       const res = await fetch('/api/use-cases/suggestions/refresh', { method: 'POST' });
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Failed to refresh suggestions');
+      setRefreshNote(refreshNoteFor(await res.json()));
       loadSuggestions();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to refresh suggestions');
@@ -289,7 +294,7 @@ export default function UseCasesRegisterPage() {
       ?? ['Across departments', ...(s.evidence.departments.length > 0 ? [s.evidence.departments.join(', ')] : [])].join(' · ');
     // Product names only: the sessions are counted once, beside the bar.
     const names = s.products
-      ? ([['Claude Cowork', s.products.cowork], ['Claude Code', s.products.code], ['ChatGPT', s.products.chatgpt], ['Codex', s.products.codex]] as const)
+      ? ([['Claude Cowork', s.products.cowork], ['Claude Code', s.products.code], ['Claude Chat', s.products.chat], ['ChatGPT', s.products.chatgpt], ['Codex', s.products.codex]] as const)
           .filter(([, n]) => n > 0).map(([name]) => name)
       : [];
     const products = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] ?? '';
@@ -345,6 +350,7 @@ export default function UseCasesRegisterPage() {
         </Toolbar>
 
         {error && <Notice tone="error">{error}</Notice>}
+        {refreshNote && <Notice tone="warn">{refreshNote}</Notice>}
 
         {suggestions !== null && (
           <Panel

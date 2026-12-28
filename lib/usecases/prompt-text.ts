@@ -20,6 +20,9 @@ import { redactPii } from '@/lib/pii/detect';
 export const SCHEDULED_TASK_PREAMBLE =
   'This is an automated run of a scheduled task. The user is not present to answer questions. For implementation details, execute autonomously without asking clarifying questions — make reasonable choices and note them in your output. "write" actions (e.g. MCP tools that send, post, create, update, or delete), only take them if the task file asks for that specific action. When in doubt, producing a report of what you found is the correct output.';
 
+/** The most of a stored prompt worth loading: Claude Chat's are kept whole, however long, and no reader uses more than 600 characters. */
+export const PROMPT_READ_CHARS = 4000;
+
 /** Wrapper blocks added by Cowork around or before the person's words; removed whole. */
 const WRAPPER_TAGS = ['system-reminder', 'artifact-view-context', 'uploaded_files', 'task-notification'] as const;
 

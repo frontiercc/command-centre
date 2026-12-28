@@ -4,7 +4,7 @@
 import { getAllConfig, getConfigValue, setConfigValue } from '@/lib/config';
 import { runComplianceSyncJob } from '@/lib/compliance/job';
 import { ingestAnalyticsSnapshots } from '@/lib/anthropic/analytics';
-import { runRetentionCleanup } from '@/lib/retention/cleanup';
+import { runRetentionJob } from '@/lib/retention/job';
 import { runJob, JOB_SKIPPED, JOB_DISABLED, type JobResult } from '@/lib/ingestion/job-runs';
 import { isDepartmentSyncActive, departmentSyncDue, runDepartmentSync } from '@/lib/directory/department-sync';
 import { deleteExpiredSessions } from '@/lib/db/admin-queries';
@@ -47,11 +47,19 @@ const besideRunning = new Set<string>();
  * or can take minutes: one slow job must never hold up the rest. Does nothing while the last run
  * is still going. runJob records the real outcome when it ends, as for any job.
  */
-function startJob(name: string, label: string, fn: () => Promise<JobResult>): void {
-  if (besideRunning.has(name)) return;
+function startJob(name: string, label: string, fn: () => Promise<JobResult>): Promise<void> | undefined {
+  if (besideRunning.has(name)) return undefined;
   besideRunning.add(name);
-  void runJob(name, label, fn).finally(() => { besideRunning.delete(name); });
+  return runJob(name, label, fn).finally(() => { besideRunning.delete(name); });
 }
+
+/**
+ * The retention clean-up copies to the archive beside the cycle, which can take long on a first
+ * run, but deletes in its place in the cycle: the classifiers and the figures made from their grades
+ * must not run while the rows they read are going. `go` is set while it waits for that place, and
+ * `deleting` from then until it ends.
+ */
+const cleanup: { run?: Promise<void>; go?: (yes: boolean) => void; deleting: boolean } = { deleting: false };
 // Session descriptions run alongside the cycle, never inside it (see runCycle).
 let descriptionRunInFlight = false;
 let judgeRunInFlight = false;
@@ -111,6 +119,9 @@ export function startScheduler(): void {
 export function stopScheduler(): void {
   schedulerRunning = false;
   schedulerGeneration++;
+  // A clean-up waiting to delete stops here, and gives up its lock to whichever copy runs the jobs next.
+  cleanup.go?.(false);
+  cleanup.go = undefined;
   if (schedulerTimeout) {
     clearTimeout(schedulerTimeout);
     schedulerTimeout = null;
@@ -310,14 +321,19 @@ async function runCycle(): Promise<void> {
     if (result.errors.length > 0) throw new Error(`Analytics API errors: ${result.errors.join('; ')}`);
   });
 
-  // Retention cleanup (once per day — after ingest to avoid table locks)
-  await runJob('retention_cleanup', 'Retention cleanup', async () => {
-    const lastRun = await getConfigValue('retentionLastRun');
-    const oneDayAgo = new Date(Date.now() - 86400 * 1000).toISOString();
-    if (lastRun && lastRun >= oneDayAgo) return JOB_SKIPPED;
-    console.log('[Scheduler] Running daily retention cleanup...');
-    await runRetentionCleanup();
-  });
+  // Retention cleanup (once per day; an hour's wait after a failure). It copies beside the cycle and
+  // deletes here, in the first cycle after the copy is done (see `cleanup` above).
+  if (cleanup.go) {
+    cleanup.deleting = true;
+    cleanup.go(true);
+    cleanup.go = undefined;
+  }
+  if (cleanup.deleting) await cleanup.run;
+  cleanup.run = startJob('retention_cleanup', 'Retention cleanup', () => runRetentionJob(
+    () => new Promise<boolean>(resolve => {
+      if (generation === schedulerGeneration) cleanup.go = resolve; else resolve(false);
+    }),
+  ))?.finally(() => { cleanup.deleting = false; }) ?? cleanup.run;
 
   // A stop/start pair (the leader election demoting then re-electing this
   // instance) may have happened during the cleanup above. If so, this cycle's

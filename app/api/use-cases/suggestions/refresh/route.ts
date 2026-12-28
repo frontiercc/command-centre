@@ -41,7 +41,8 @@ export async function POST(request: NextRequest) {
   let failed = false;
   try {
     processGenerated = (await runProcessMiningJob({ force: true })).generated;
-  } catch {
+  } catch (err) {
+    console.error('[UseCases] refreshing suggestions:', err instanceof Error ? err.message : err);
     failed = true;
   }
   return NextResponse.json({ generated: processGenerated, processGenerated, throttled: false, failed });

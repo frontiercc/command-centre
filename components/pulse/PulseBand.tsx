@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { Panel, Tag, Muted, Empty, Segmented, LOAD_FAILED } from '@/components/precision/ui';
 import { WORK_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 import { useOpenAiOnly } from '@/components/shared/VendorSwitch';
+import { figuresState } from '@/components/shared/figures-state';
 import { useSessionRole } from '@/components/shared/useSessionRole';
 import { useAskPageNote } from '@/components/ask/useAskAvailable';
 import { deepWords, tierNamesOr, type TierNames } from '@/lib/pulse/tier-names';
@@ -164,7 +165,7 @@ export function WorkPulsePanel({ data, product, title = 'Work Pulse', actions = 
 
 /* ── 11: How deep is the work? This month against last ─────────── */
 
-function DepthPanel({ now, before, product, names }: { now: Tier; before: Tier | null; product: string; names?: TierNames }) {
+export function DepthPanel({ now, before, product, names }: { now: Tier; before: Tier | null; product: string; names?: TierNames }) {
   const tn = tierNamesOr(names);
   if (total(now) === 0) {
     return <Panel title="How deep is the work?" right={<Tag tone="neutral">AI-judged</Tag>}><Muted>No classified work in the last 30 days.</Muted></Panel>;
@@ -172,7 +173,7 @@ function DepthPanel({ now, before, product, names }: { now: Tier; before: Tier |
   const f = (t: Tier) => (total(t) > 0 ? t.t3 / total(t) : 0);
   const hasBefore = before !== null && total(before) > 0;
   const answer = hasBefore
-    ? <>{tn.t3} work {f(now) > f(before!) ? 'rose' : f(now) < f(before!) ? 'fell' : 'held'} {Math.round(f(now) * 100) === Math.round(f(before!) * 100) ? 'at' : `from ${pct(f(before!))} to`} <b>{pct(f(now))}</b> of everything people handed {product}.</>
+    ? <>{tn.t3} work {Math.round(f(now) * 100) === Math.round(f(before!) * 100) ? 'held at' : `${f(now) > f(before!) ? 'rose' : 'fell'} from ${pct(f(before!))} to`} <b>{pct(f(now))}</b> of everything people handed {product}.</>
     : <>{tn.t3} work was <b>{pct(f(now))}</b> of everything people handed {product} in the last 30 days.</>;
   const row = (label: string, t: Tier, bold: boolean) => (
     <div className="grid grid-cols-[96px_minmax(0,1fr)_44px] gap-2.5 items-center text-[13px] py-1.5">
@@ -281,16 +282,22 @@ export default function PulseBand({ children, vendor = 'all', showVendor = false
 }) {
   const openaiOnly = useOpenAiOnly();
   const [data, setData] = useState<OrgSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const [loadedView, setLoadedView] = useState<Vendor | null>(null);
+  const [failedView, setFailedView] = useState<Vendor | null>(null);
 
   useEffect(() => {
+    let current = true; // false once another view is chosen: its answer is not this one's
+    setFailedView(null);
     fetch(`/api/pulse/org-summary?vendor=${vendor}`)
       .then(r => r.ok ? r.json() : Promise.reject())
-      .then(d => { setData(d); setFailed(false); })
-      .catch(() => { setData(null); setFailed(true); })
-      .finally(() => setLoading(false));
+      .then(d => { if (current) { setData(d); setLoadedView(vendor); } })
+      .catch(() => { if (current) { setData(null); setLoadedView(null); setFailedView(vendor); } });
+    return () => { current = false; };
   }, [vendor]);
+
+  const state = figuresState(vendor, loadedView, failedView);
+  const loading = state === 'loading';
+  const failed = state === 'failed';
 
   const product = vendor === 'openai' ? 'ChatGPT' : vendor === 'claude' || !showVendor ? 'Claude' : 'Claude and ChatGPT';
   const hasData = data && (
@@ -303,7 +310,7 @@ export default function PulseBand({ children, vendor = 'all', showVendor = false
       {loading && <Panel><Muted>Loading Work Pulse…</Muted></Panel>}
       {!loading && failed && <Panel title="Work Pulse"><Muted>{LOAD_FAILED}</Muted></Panel>}
       {!loading && !failed && !hasData && <Empty title="No Work Pulse data yet">Work appears here once Claude has classified it.</Empty>}
-      {!loading && hasData && data && (
+      {!loading && !failed && hasData && data && (
         <>
           {vendor !== 'all' && !openaiOnly && (
             <p className="m-0 -mb-2 text-[13px] text-[#8F8F8F]">
@@ -321,7 +328,7 @@ export default function PulseBand({ children, vendor = 'all', showVendor = false
           loading and once loaded, React would treat it as a new panel and fetch its data again. */}
       {children}
 
-      {!loading && hasData && data?.dashboard && (
+      {!loading && !failed && hasData && data?.dashboard && (
         <SpreadPanel skills={data.dashboard.skillSpread} connectors={data.dashboard.connectorSpread} activePeople={data.dashboard.activePeople30d} split={data.dashboard.activePeopleByVendor30d} product={product} />
       )}
     </div>

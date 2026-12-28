@@ -11,11 +11,10 @@
  *   ChatGPT       source chatgpt_chat / chatgpt_work: one row, because OpenAI
  *                 reports ChatGPT spend as one product
  *
- * Read over the last 30 days, the window of the overview's Meaningful work
- * headline, per product, plus an All products row that equals it:
+ * Read over the last 30 days, per product, plus an All products row:
  *
  *   people / sessions   measured, from each product's prompts
- *   meaningfulPct       AI-judged, share of classified prompts at Tier 2 or 3,
+ *   meaningfulPct       AI-judged, share of the window's prompts at Tier 2 or 3,
  *                       held back below MIN_JUDGED_FOR_RATE judged prompts
  *   producedPct         measured, share of the sessions started in the window
  *                       that produced something (cowork_session_stats.produced_output),
@@ -49,7 +48,7 @@ import type { Vendor } from '@/lib/dashboard/vendor';
 /** Fewest judged prompts a product needs before its Meaningful work share shows. */
 export const MIN_JUDGED_FOR_RATE = 5;
 
-/** Same window as the overview's "Meaningful work" headline, so the panel breaks that figure down. */
+/** The days the panel covers. */
 export const BY_PRODUCT_WINDOW_DAYS = 30;
 
 /** A row on the panel: Claude Chat, Cowork, an Office or Google app, or ChatGPT. */
@@ -85,10 +84,9 @@ function isPanelProduct(v: string, order: readonly PanelProduct[]): v is PanelPr
 export interface ByProduct {
   rows: ProductRow[];
   /**
-   * All products together, for the view shown. Its meaningfulPct is worked
-   * out exactly as the overview headline is (app/api/pulse/cio: classifications
-   * made in the last 30 days, in that view), so the two always match. spendUsd
-   * adds every row's spend; it is an estimate whenever an estimate is part of it.
+   * All products together, for the view shown. Its meaningfulPct covers every
+   * judged prompt typed in the window, in that view. spendUsd adds every row's
+   * spend; it is an estimate whenever an estimate is part of it.
    */
   total: ProductRow;
   /** False until any Office or Google activity arrives. */
@@ -168,13 +166,12 @@ export async function buildByProduct(
   const seen = { office: officeActive('office'), google: officeActive('google') };
   const hasOffice = seen.office || seen.google;
 
-  // Meaningful work: classified prompts at Tier 2 or 3, by when they were
-  // classified, which is the overview headline's rule (app/api/pulse/cio).
-  // A product with fewer than MIN_JUDGED_FOR_RATE judged prompts stays blank,
-  // so one prompt never reads as 0% or 100%. All products has no floor: it
-  // equals the headline.
+  // Meaningful work: judged prompts at Tier 2 or 3, by when they were typed,
+  // like the people and sessions beside it. A product with fewer than
+  // MIN_JUDGED_FOR_RATE judged prompts stays blank, so one prompt never reads
+  // as 0% or 100%. All products has no floor.
   const pc = schema.pulseClassifications;
-  const classifiedInWindow = and(gte(pc.classified_at, since), eq(pc.classifier_status, 'classified'));
+  const judgedInWindow = and(gte(pc.msg_occurred_at, since), eq(pc.classifier_status, 'classified'));
   const tiers = await client
     .select({
       product: rowKey,
@@ -183,7 +180,7 @@ export async function buildByProduct(
     })
     .from(pc)
     .innerJoin(cm, eq(cm.id, pc.cowork_message_id))
-    .where(and(classifiedInWindow, viewVendor === 'all' ? undefined : messageVendor(viewVendor)))
+    .where(and(judgedInWindow, viewVendor === 'all' ? undefined : messageVendor(viewVendor)))
     .groupBy(rowKey);
   for (const t of tiers) {
     const row = isPanelProduct(t.product, order) ? rows.get(t.product) : undefined;
@@ -304,7 +301,7 @@ export async function buildByProduct(
     })
     .from(pc)
     .innerJoin(cm, eq(cm.id, pc.cowork_message_id))
-    .where(and(classifiedInWindow, viewVendor === 'all' ? undefined : messageVendor(viewVendor)));
+    .where(and(judgedInWindow, viewVendor === 'all' ? undefined : messageVendor(viewVendor)));
   const tierTotal = Number(allTiers?.total ?? 0);
   const producedTotal = produced.reduce((n, r) => n + Number(r.measured), 0) + chatProduced.measured + gptProduced.measured;
   const producedYes = produced.reduce((n, r) => n + Number(r.yes), 0) + chatProduced.yes + gptProduced.yes;

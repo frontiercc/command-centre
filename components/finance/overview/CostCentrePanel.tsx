@@ -7,6 +7,7 @@
 // open when the month changes.
 import { Fragment, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { Panel, T, B, Bar, cx } from '@/components/precision/ui';
+import { peopleIn, UNMATCHED_LABEL, UNMATCHED_USER_ID } from '@/lib/finance/unmatched';
 import { compactTokens, splitTokens } from '@/lib/ui/tokens';
 import { fmtUsd, hasTokens, tokensBreakdown } from './helpers';
 import type { ChargebackReport, ChargebackUser } from './types';
@@ -15,7 +16,8 @@ import type { ChargebackReport, ChargebackUser } from './types';
 const CENTRE_ROWS_SHOWN = 3;
 
 /** The people inside one cost centre, as a nested flush table under its row. */
-function UserTable({ users, openai, openaiOnly }: { users: ChargebackUser[]; openai: boolean; openaiOnly: boolean }) {
+function UserTable({ users, openai, openaiOnly, missing }: { users: ChargebackUser[]; openai: boolean; openaiOnly: boolean; missing: ChargebackReport['missing'] }) {
+  const usd = (u: ChargebackUser, p: NonNullable<ChargebackReport['missing']>[number], n: number) => (missing?.includes(p) ? 'not read' : u.unpricedOnly ? '-' : fmtUsd(n));
   const claude = !openai || !openaiOnly;
   const cell = 'px-2 py-2 text-right text-[#666666] tabular-nums';
   return (
@@ -35,7 +37,7 @@ function UserTable({ users, openai, openaiOnly }: { users: ChargebackUser[]; ope
       <tbody>
         {users.map(u => (
           <tr key={u.userId} className="border-t border-[#F2F2F2]">
-            <td className="px-2 py-2 pl-10 text-[#0A0A0A]">{u.displayName}</td>
+            <td className="px-2 py-2 pl-10 text-[#0A0A0A]">{u.userId === UNMATCHED_USER_ID ? UNMATCHED_LABEL : u.displayName}</td>
             {claude && (
               <td
                 className="px-2 py-2 text-right text-[#8F8F8F] tabular-nums"
@@ -49,11 +51,11 @@ function UserTable({ users, openai, openaiOnly }: { users: ChargebackUser[]; ope
                 {u.tokens && hasTokens(u.tokens) ? compactTokens(splitTokens(u.tokens).cached) : 'not measured'}
               </td>
             )}
-            {claude && <td className={cell}>{fmtUsd(u.codeUsd)}</td>}
-            {claude && <td className={cell}>{fmtUsd(u.coworkUsd)}</td>}
-            {openai && <td className={cell}>{fmtUsd(u.chatgptUsd ?? 0)}</td>}
-            {openai && <td className={cell}>{fmtUsd(u.codexUsd ?? 0)}</td>}
-            <td className="px-2 py-2 pr-4 text-right font-medium text-[#0A0A0A] tabular-nums">{fmtUsd(u.totalUsd)}</td>
+            {claude && <td className={cell}>{usd(u, 'code', u.codeUsd)}</td>}
+            {claude && <td className={cell}>{usd(u, 'cowork', u.coworkUsd)}</td>}
+            {openai && <td className={cell}>{usd(u, 'chatgpt', u.chatgptUsd ?? 0)}</td>}
+            {openai && <td className={cell}>{usd(u, 'codex', u.codexUsd ?? 0)}</td>}
+            <td className="px-2 py-2 pr-4 text-right font-medium text-[#0A0A0A] tabular-nums">{u.unpricedOnly ? 'Not priced' : fmtUsd(u.totalUsd)}</td>
           </tr>
         ))}
       </tbody>
@@ -72,6 +74,7 @@ function CentreRow({
   onToggle,
   openai,
   openaiOnly,
+  missing,
 }: {
   name: string;
   code?: string | null;
@@ -83,6 +86,7 @@ function CentreRow({
   onToggle: () => void;
   openai: boolean;
   openaiOnly: boolean;
+  missing: ChargebackReport['missing'];
 }) {
   const share = grandTotalUsd > 0 ? totalUsd / grandTotalUsd : 0;
   return (
@@ -100,7 +104,7 @@ function CentreRow({
           </button>
           {code && <span className="ml-2 font-mono text-[12px] text-[#8F8F8F]" title="GL code">{code}</span>}
         </td>
-        <td className={cx(T.tdRight, 'text-[#666666]')}>{users.length}</td>
+        <td className={cx(T.tdRight, 'text-[#666666]')}>{peopleIn(users)}</td>
         <td className={cx(T.td, 'w-[30%]')}>
           <div className="flex items-center gap-2">
             <div className="flex-1"><Bar pct={share * 100} tone={unallocated ? 'warn' : 'measured'} height={6} /></div>
@@ -112,7 +116,7 @@ function CentreRow({
       {open && (
         <tr className="border-t border-[#F2F2F2]">
           <td colSpan={4} className="p-0">
-            <div className="overflow-x-auto"><UserTable users={users} openai={openai} openaiOnly={openaiOnly} /></div>
+            <div className="overflow-x-auto"><UserTable users={users} openai={openai} openaiOnly={openaiOnly} missing={missing} /></div>
           </td>
         </tr>
       )}
@@ -188,6 +192,7 @@ export default function CostCentrePanel({
                 onToggle={() => toggleCentre(`centre:${centre.name}`)}
                 openai={openai}
                 openaiOnly={openaiOnly}
+                missing={report.missing}
               />
             ))}
             {report.unallocated.users.length > 0 && (
@@ -201,6 +206,7 @@ export default function CostCentrePanel({
                 onToggle={() => toggleCentre('unallocated')}
                 openai={openai}
                 openaiOnly={openaiOnly}
+                missing={report.missing}
               />
             )}
           </tbody>

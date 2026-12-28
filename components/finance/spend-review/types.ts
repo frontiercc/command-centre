@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The data one person's spend review page reads.
-import type { SpendReviewSurface } from '@/lib/finance/spend-review-format';
+import type { LongPrompts, SpendReviewSurface } from '@/lib/finance/spend-review-format';
 import type { CostDriverFigures } from '@/components/finance/ModelEfficiencySection';
 import type { LimitsStatus } from '@/components/spend-review/shared';
 import type { OfficeSpendData } from '@/components/finance/OfficeSpendPanel';
@@ -52,6 +52,7 @@ export interface ModelAdvice {
   estSavingUsd: number | null;
   priceRatio: number;
   savingShare: number | null;
+  longPrompts?: LongPrompts;
 }
 
 export interface WorkRow {
@@ -106,6 +107,8 @@ export interface Review {
   /** ChatGPT or Codex spend has arrived from OpenAI's Compliance API. */
   openai?: boolean;
   unpricedModels: string[];
+  /** Products they used where nothing had a price. Absent from reviews kept by an earlier version. */
+  notPriced?: Surface[];
   work: WorkRow[];
   sessions: Session[];
   sessionsTotal: number;

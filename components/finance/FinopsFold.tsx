@@ -5,15 +5,21 @@
 
 /**
  * A folded section on the FinOps page: one row that opens in place. Closed by
- * default. The content is always mounted (hidden while closed), so a section
+ * default; the page holds which are open (OpenFolds), so they stay open while
+ * another month loads. The content is always mounted (hidden while closed), so a section
  * that fetches its own figures loads as it did before it was folded, and with
  * `hideWhenEmpty` a section that renders nothing (Model efficiency when it is
  * switched off) hides its row too.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { cx } from '@/components/precision/ui';
 
-export default function FinopsFold({ title, tag, summary, hideWhenEmpty = false, children }: {
+/** The open sections, by title (or by `id`, for one whose title names the month). */
+export const OpenFolds = createContext<{ open: ReadonlySet<string>; toggle: (title: string) => void }>({ open: new Set(), toggle: () => {} });
+
+export default function FinopsFold({ id: foldId, title, tag, summary, hideWhenEmpty = false, children }: {
+  /** What the page remembers the section by, when its title changes. */
+  id?: string;
   title: string;
   /** A small tag beside the title, e.g. an Estimate tag. */
   tag?: ReactNode;
@@ -23,7 +29,8 @@ export default function FinopsFold({ title, tag, summary, hideWhenEmpty = false,
   hideWhenEmpty?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const folds = useContext(OpenFolds);
+  const open = folds.open.has(foldId ?? title);
   const [empty, setEmpty] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -46,7 +53,7 @@ export default function FinopsFold({ title, tag, summary, hideWhenEmpty = false,
           type="button"
           aria-expanded={open}
           aria-controls={id}
-          onClick={() => setOpen(o => !o)}
+          onClick={() => folds.toggle(foldId ?? title)}
           className="w-full flex items-center gap-2 px-4 py-3 bg-white border border-[#EAEAEA] rounded-[14px] text-left hover:bg-[#FAFAFA]"
         >
           <span className="text-[#B3B3B3] inline-block w-3 text-[13px]" aria-hidden="true">{open ? '▾' : '▸'}</span>

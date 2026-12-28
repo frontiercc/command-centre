@@ -12,6 +12,8 @@
 import { useEffect, useState } from 'react';
 import Sparkline from '@/components/pulse/Sparkline';
 import { weekStart } from '@/lib/pulse/period';
+import { measuredTimeText } from '@/lib/usecases/value';
+import { depthFootnote } from '@/lib/usecases/activate-evidence-format';
 import { Panel, PanelFoot, SubHead, Tag, B, Muted, cx } from '@/components/precision/ui';
 
 interface ImpactWeek {
@@ -32,13 +34,14 @@ export interface UseCaseImpact {
   weeks: ImpactWeek[];
   totals: {
     durationSecs: number | null; engagedSecs: number | null; sessions: number; estimateHours: number | null;
-    coworkDurationSecs: number | null; codeDurationSecs: number | null; chatgptDurationSecs?: number | null; codexDurationSecs?: number | null;
+    coworkDurationSecs: number | null; codeDurationSecs: number | null; chatDurationSecs?: number | null;
+    chatgptDurationSecs?: number | null; codexDurationSecs?: number | null; unrecordedDurationSecs?: number | null;
   };
   participation: {
     skills: ImpactParticipationItem[];
     connectors: ImpactParticipationItem[];
     models: ImpactParticipationItem[];
-    surfaces: { cowork: number; code: number; chatgpt?: number; codex?: number };
+    surfaces: { cowork: number; code: number; chat?: number; chatgpt?: number; codex?: number; unrecorded?: number };
     cappedAt: number | null;
   };
   depth: { weeks: ImpactDepthWeek[]; rubricChangesAt: number[] };
@@ -60,38 +63,39 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-/** Measured time: hours to one decimal, or minutes when under 0.1h, so a real minute never reads "0.0h". */
-function timeText(secs: number): string {
-  if (secs > 0 && secs < 360) return `${Math.max(1, Math.round(secs / 60))}m`;
-  return `${round1(secs / 3600).toFixed(1)}h`;
-}
-
 function hoursLabel(secs: number | null): string {
-  return secs === null ? 'Not measured' : timeText(secs);
+  return secs === null ? 'Not measured' : measuredTimeText(secs);
 }
 
 /**
  * "(Cowork 2.1h · Code 1.1h)" — surface parts omitted individually when null;
- * null when none is measured. With ChatGPT or Codex in the window each part
- * names its product ("Claude Cowork", "ChatGPT").
+ * null when none is measured. With Claude Chat, ChatGPT or Codex in the window
+ * each part names its product ("Claude Cowork", "ChatGPT").
  */
-function surfaceSplitLabel(coworkSecs: number | null, codeSecs: number | null, chatgptSecs: number | null = null, codexSecs: number | null = null): string | null {
-  const openai = chatgptSecs !== null || codexSecs !== null;
+function surfaceSplitLabel(t: UseCaseImpact['totals']): string | null {
+  const [chat, chatgpt, codex] = [t.chatDurationSecs ?? null, t.chatgptDurationSecs ?? null, t.codexDurationSecs ?? null];
+  const named = chat !== null || chatgpt !== null || codex !== null;
   const parts: string[] = [];
-  const add = (label: string, secs: number | null) => { if (secs !== null) parts.push(`${label} ${timeText(secs)}`); };
-  add(openai ? 'Claude Cowork' : 'Cowork', coworkSecs);
-  add(openai ? 'Claude Code' : 'Code', codeSecs);
-  add('ChatGPT', chatgptSecs);
-  add('Codex', codexSecs);
+  const add = (label: string, secs: number | null) => { if (secs !== null) parts.push(`${label} ${measuredTimeText(secs)}`); };
+  add(named ? 'Claude Cowork' : 'Cowork', t.coworkDurationSecs);
+  add(named ? 'Claude Code' : 'Code', t.codeDurationSecs);
+  add('Claude Chat', chat);
+  add('ChatGPT', chatgpt);
+  add('Codex', codex);
+  add('Product not recorded', t.unrecordedDurationSecs ?? null);
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
-/** "Cowork 4 sessions · Code 2 sessions", plus ChatGPT and Codex when they have any. */
-function surfaceSessionsLabel(s: { cowork: number; code: number; chatgpt?: number; codex?: number }): string {
+/** "Cowork 4 sessions · Code 2 sessions", plus Claude Chat, ChatGPT and Codex when they have any. */
+function surfaceSessionsLabel(s: UseCaseImpact['participation']['surfaces']): string {
   const openai = (s.chatgpt ?? 0) > 0 || (s.codex ?? 0) > 0;
   const n = (k: number) => `${k} session${k === 1 ? '' : 's'}`;
-  const parts = [`${openai ? 'Claude Cowork' : 'Cowork'} ${n(s.cowork)}`, `${openai ? 'Claude Code' : 'Code'} ${n(s.code)}`];
+  const chat = (s.chat ?? 0) > 0;
+  const named = openai || chat;
+  const parts = [`${named ? 'Claude Cowork' : 'Cowork'} ${n(s.cowork)}`, `${named ? 'Claude Code' : 'Code'} ${n(s.code)}`];
+  if (chat) parts.push(`Claude Chat ${n(s.chat ?? 0)}`);
   if (openai) parts.push(`ChatGPT ${n(s.chatgpt ?? 0)}`, `Codex ${n(s.codex ?? 0)}`);
+  if (s.unrecorded) parts.push(`Product not recorded ${n(s.unrecorded)}`);
   return parts.join(' · ');
 }
 
@@ -123,7 +127,8 @@ export default function ImpactPanel({ impact, summary, useCaseId, canRegenerate 
 
   const rubricWeekStarts = new Set(impact.depth.rubricChangesAt.map(ts => weekStart(ts)));
   const depthByWeek = new Map(impact.depth.weeks.map(w => [w.weekStart, w]));
-  const split = surfaceSplitLabel(impact.totals.coworkDurationSecs, impact.totals.codeDurationSecs, impact.totals.chatgptDurationSecs ?? null, impact.totals.codexDurationSecs ?? null);
+  const split = surfaceSplitLabel(impact.totals);
+  const footnote = depthFootnote(impact.participation.surfaces);
 
   return (
     <Panel title="Workflow impact" flush>
@@ -228,7 +233,7 @@ export default function ImpactPanel({ impact, summary, useCaseId, canRegenerate 
           <span className="flex items-center gap-1.5"><span className={`w-2.5 h-2.5 ${TIER_CLS[2]} rounded-full inline-block`} aria-hidden="true" /> Tier 2</span>
           <span className="flex items-center gap-1.5"><span className={`w-2.5 h-2.5 ${TIER_CLS[3]} rounded-full inline-block`} aria-hidden="true" /> Tier 3</span>
         </div>
-        <p className="m-0 text-[13px] text-[#8F8F8F]">Claude Cowork and ChatGPT work is counted per message, Claude Code and Codex per session.</p>
+        {footnote && <p className="m-0 text-[13px] text-[#8F8F8F]">{footnote}</p>}
       </div>
 
       {impact.participation.cappedAt !== null && (

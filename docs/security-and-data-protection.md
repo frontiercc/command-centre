@@ -236,7 +236,7 @@ Every prompt is checked at ingest, in full before any truncation, against 20 pat
 
 The number and identifier patterns carry token boundaries so that identifiers inside longer strings (record identifiers, hashes, timestamps) do not match. Card numbers must pass the Luhn checksum and CPF numbers their check digits.
 
-A match flags the message in the Audit Log and raises an alert; on Claude Cowork, Claude in Office/Google, Claude Code, ChatGPT and Codex prompts, a repeat of the same identifier type for the same person within 24 hours is flagged without a further alert. Seven patterns identify a value by shape alone: National Insurance number, UK, US and Brazilian phone numbers, IBAN, IP address and US Social Security number. For these, on Claude Cowork, Claude in Office/Google, Claude Code, ChatGPT and Codex prompts, a Claude call first asks whether the match is genuinely that identifier in context. A dismissed match raises no alert but stays flagged, with the dismissal and a one-sentence reason recorded. Every failure of the check (no key, an error, a timeout, an unexpected answer) raises the alert as normal, so the check can reduce false alerts but never silence a real one. The other thirteen patterns are identified by a checksum, a distinctive prefix, a required label or, for email addresses, an unambiguous format.
+A match flags the message in the Audit Log and raises an alert; on Claude Cowork, Claude in Office/Google, Claude Code, ChatGPT and Codex prompts, a repeat of the same identifier type for the same person in the same tool within 24 hours is flagged without a further alert. Seven patterns identify a value by shape alone: National Insurance number, UK, US and Brazilian phone numbers, IBAN, IP address and US Social Security number. For these, on Claude Cowork, Claude in Office/Google, Claude Code, ChatGPT and Codex prompts, a Claude call first asks whether the match is genuinely that identifier in context. A dismissed match raises no alert but stays flagged, with the dismissal and a one-sentence reason recorded. Every failure of the check (no key, an error, a timeout, an unexpected answer) raises the alert as normal, so the check can reduce false alerts but never silence a real one. The other thirteen patterns are identified by a checksum, a distinctive prefix, a required label or, for email addresses, an unambiguous format.
 
 Detection also covers twelve intent categories, among them data exfiltration, credential harvesting, access escalation, policy evasion and destructive actions, with an AI severity assessment that takes account of your acceptable use policy where one is configured. Like PII detection, it flags and alerts; it cannot stop a prompt.
 
@@ -280,7 +280,23 @@ Of these, records tied to a person are removed by erasure. The register, drafted
 
 ### Archive before purge
 
-Archiving to your Amazon S3 bucket is off by default; Azure Blob Storage and Google Cloud Storage are not yet supported. When it is on, rows due for removal are written as compressed JSON Lines, with a manifest, before anything is deleted. That covers the message, raw telemetry, Compliance activity, chat and error tables, the ChatGPT and Codex reply, turn, action, spend and conversation-time tables, and agent actions. A failed archive stops that day's run. The archive authenticates with credentials that you create, stored encrypted. Apply your own encryption, access policy and lifecycle to the bucket.
+Archiving to your Amazon S3 bucket is off by default; Azure Blob Storage and Google Cloud Storage are not yet supported. When it is on, rows due for removal are written as compressed JSON Lines, with a manifest, before anything is deleted. An archive holds:
+
+- prompts and activity messages, raw telemetry, Compliance activity and operational errors;
+- Claude Code's model calls, their daily totals, metrics and sessions, and Claude Cowork's daily totals (purge mode only, as strip mode keeps them). One day's totals can be in more than one archive: use the earliest, which has the whole day;
+- the metadata kept for Claude Chat replies, and ChatGPT and Codex replies, turns, actions, spend and conversation times;
+- skill and connector use, agent actions and features built from a spec;
+- AI-judged results: delegation tiers, session kinds of work, capability events, skill runs, session descriptions, use case judgements and which sessions had their answers judged;
+- resolved and dismissed alerts, daily analytics snapshots and the GitHub counts;
+- weekly metrics and use case history past 400 days.
+
+It leaves out the lists that stop telemetry being counted twice, the running totals behind cumulative metrics, security checks still waiting to run, and the rolling 7-day and 30-day figures, which are worked out again on each run. Two things are cleared without a copy: the names of files attached in a session, and the prompt's words, with the AI's explanation of them, on an alert that is being kept.
+
+Each table has its own folder, with separate folders for Claude Code, Claude Chat and Codex where they have their own periods. A large table is split into numbered files. File names carry the cut-off date and time in UTC, so a second run on the same day adds files and never replaces the first run's. The manifest lists every file and the rows copied from each table. In strip mode a row is copied once, before its words are removed.
+
+If the copy fails, nothing is deleted. The failure shows on System health, and the clean-up tries again after an hour, writing its files again under new names; files the failed run had already written stay in the bucket.
+
+The copy is taken before the deletion, so a record that arrives or becomes due in between is not in it at first. Before the deletion is final, the clean-up counts the records removed from each table, apart from the weekly metrics. If that is more than were copied, it copies the rest and writes the manifest again, so use a run's latest manifest; if some still cannot be copied, it undoes the deletion and tries again after an hour. A record can be in the archive more than once. It counts records and does not match them one by one, so in rare cases a record that changed or arrived in between can be deleted without its latest version in the archive. The archive authenticates with credentials that you create, stored encrypted. Apply your own encryption, access policy and lifecycle to the bucket.
 
 ### Erasure and export of a person's data
 
@@ -292,6 +308,7 @@ An administrator can export a monitored person's data as JSON, and erase that pe
 - their ChatGPT and Codex prompts with their reply records, conversation times, Codex turns and tool calls, and hourly costs;
 - the actions their AI agents took, where Agent actions recorded them;
 - the features they built from a written spec;
+- the use cases their sessions were matched to, with Claude's reason;
 - telemetry events, Compliance activity, analytics snapshots and alerts.
 
 Erasure deletes the person's monitoring record and every record keyed to them in one transaction; if any step fails, nothing is deleted and the failure is recorded. In closed FinOps months, saved reports, coaching actions, decisions, questions to Ask the data and alerts about no one person, their name becomes "Erased person"; the amounts stay as they were. Questions they asked themselves are deleted. A build-pipeline test fails when a new table carrying a person identifier is not covered. The access audit log keeps a record of the erasure (who, when, and the erased person's identifier and email) as evidence.

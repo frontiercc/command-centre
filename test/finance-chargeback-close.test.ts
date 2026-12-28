@@ -14,7 +14,7 @@ const SEED_NOW = Math.floor(Date.now() / 1000);
 const cfg = { chargebackEnabled: true };
 vi.mock('@/lib/config', () => ({
   getAllConfig: () => cfg,
-  // April 2026 stays inside retention; older months than ten years do not.
+  // Ten years, so the month closed here is inside retention.
   getConfigValue: (key: string) => (key.startsWith('retention') ? '3650' : undefined),
 }));
 
@@ -43,9 +43,10 @@ function jsonRequest(url: string, method: string, body?: unknown): NextRequest {
   });
 }
 
-// April 2026 window, UTC epoch seconds.
-const PERIOD = '2026-04';
-const APRIL_15 = Math.floor(Date.UTC(2026, 3, 15) / 1000);
+// The middle of two months ago, UTC: a month can only be closed while it is still offered (the last twelve).
+const MID_MONTH_DATE = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 2, 15));
+const PERIOD = MID_MONTH_DATE.toISOString().slice(0, 7);
+const MID_MONTH = MID_MONTH_DATE.getTime() / 1000;
 
 beforeAll(async () => {
   const t = await createTestDatabase();
@@ -73,7 +74,7 @@ beforeEach(async () => {
   await sql.run(
     `INSERT INTO code_assistant_meta (id, session_id, user_id, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, occurred_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ['cam-close-1', 'sess-close-1', 'u-eng-1', 'claude-haiku-4-5', 1_000_000, 0, 0, 0, APRIL_15]);
+    ['cam-close-1', 'sess-close-1', 'u-eng-1', 'claude-haiku-4-5', 1_000_000, 0, 0, 0, MID_MONTH]);
 });
 
 describe('POST /api/finance/chargeback/close', () => {
@@ -133,7 +134,7 @@ describe('POST /api/finance/chargeback/close', () => {
     await sql.run(
       `INSERT INTO code_assistant_meta (id, session_id, user_id, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, occurred_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ['cam-close-2', 'sess-close-2', 'u-eng-1', 'claude-haiku-4-5', 1_000_000, 0, 0, 0, APRIL_15]);
+      ['cam-close-2', 'sess-close-2', 'u-eng-1', 'claude-haiku-4-5', 1_000_000, 0, 0, 0, MID_MONTH]);
 
     const { buildChargeback } = await import('@/lib/finance/chargeback');
     const report = await buildChargeback(PERIOD);

@@ -43,7 +43,7 @@ beforeEach(async () => {
 const save = async (kind: 'pii' | 'intent' = 'pii', messageId = 'm1') => {
   const base = { messageId, userId: 'u1', surface: 'cowork' as const, text: 'the words\u0000 "quoted"' };
   await withTx(await getTypedClient(), tx => mod.saveAlertCheck(tx, kind === 'pii'
-    ? { ...base, kind, matches: PII, via: 'a Claude reply' } : { ...base, kind, matches: INTENT, product: 'Claude in Excel' }));
+    ? { ...base, kind, matches: PII, via: 'a Claude reply', product: 'Claude in Word' } : { ...base, kind, matches: INTENT, product: 'Claude in Excel' }));
 };
 const waiting = async () => Number((await sql.get<{ n: number }>('SELECT COUNT(*) AS n FROM alert_checks'))!.n);
 
@@ -51,7 +51,7 @@ describe('saved security checks', () => {
   it('are made with everything they were saved with, then deleted', async () => {
     await save('pii'); await save('intent');
     expect((await mod.makeAlertChecks()).made).toBe(2);
-    expect(made.calls).toContainEqual(['pii', 'u1', PII, 'the words\u0000 "quoted"', 'm1', 'cowork', 'a Claude reply']);
+    expect(made.calls).toContainEqual(['pii', 'u1', PII, 'the words\u0000 "quoted"', 'm1', 'cowork', 'a Claude reply', 'Claude in Word']);
     expect(made.calls).toContainEqual(['intent', 'u1', 'cowork', 'm1', 'the words\u0000 "quoted"', INTENT, 'Claude in Excel']);
     expect(await waiting()).toBe(0);
   });

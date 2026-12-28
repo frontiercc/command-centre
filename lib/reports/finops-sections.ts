@@ -13,6 +13,7 @@
 // the output rather than silently implying the figures match the report window.
 import { partMonthNote } from '@/lib/finance/months';
 import { buildChargeback, type ChargebackReport, type SurfaceSpend } from '@/lib/finance/chargeback';
+import { peopleIn, unmatchedUsd } from '@/lib/finance/unmatched';
 import { splitTokens, tokensText } from '@/lib/ui/tokens';
 import { buildModelEfficiency, type ModelEfficiencyReport } from '@/lib/finance/model-efficiency';
 import { officeSpendByUser, summariseOfficeSpend, type OfficeSpendSummary } from '@/lib/finance/office-spend';
@@ -190,6 +191,8 @@ export function renderFinopsSection(
 ): string {
   const period = monthOf(periodEnd);
   const officeText = officeBlock(office);
+  const unallocatedPeople = peopleIn(report.unallocated.users);
+  const noPersonUsd = unmatchedUsd(report.unallocated.users);
 
   const scopeNote = periodMatchesMonth(periodStart, periodEnd)
     ? `Figures cover the calendar month **${period}**.`
@@ -216,7 +219,7 @@ ${officeText ? `${officeText}\n` : ''}### Spend by cost centre
 
 ${costCentreTable(report)}
 
-Unallocated (users with no department or no matching cost centre): **${usd(report.unallocated.totalUsd)}** across ${report.unallocated.users.length} user${report.unallocated.users.length === 1 ? '' : 's'}.
+Unallocated (users with no department or no matching cost centre): **${usd(report.unallocated.totalUsd)}** across ${unallocatedPeople} user${unallocatedPeople === 1 ? '' : 's'}${noPersonUsd > 0 ? `, of which ${usd(noPersonUsd)} has no person on it` : ''}.
 
 ### Model efficiency
 

@@ -43,6 +43,19 @@ describe('who goes in which group', () => {
   });
 });
 
+describe('See the work behind this', () => {
+  it('opens the team it is about, and gives no link where no page shows that work', () => {
+    expect(hireCard(team(), 1, undefined, NOW).link).toBe('/pulse/code/dept?dept=Engineering');
+    expect(backfillCard(team(), undefined, NOW).link).toBe('/pulse/code/dept?dept=Engineering');
+    expect(keyPeopleCard({ department: 'R&D', people: 10, holders: 2, share: 0.72 }, undefined, NOW).link).toBe('/pulse/code/coaching?department=R%26D');
+    expect(rarelyUsedCard({ people: 5, costAMonth: null, days: 90 }, undefined, NOW).link).toBeNull();
+    expect(expandCard([{ month: '2023-10', people: 6, reached: 4, weeksToHalf: 3 }], undefined, NOW)!.link).toBeNull();
+    expect(standardJobCard({
+      workType: 'debugging', label: 'Debugging', people: 8, deepPeople: 4, shallowPeople: 4, deepMinutes: 10, shallowMinutes: 20, hoursAMonth: 5,
+    } as Parameters<typeof standardJobCard>[0], undefined, NOW).link).toBeNull();
+  });
+});
+
 describe('the comparison', () => {
   it('prices the gap as people working the first group\'s way', () => {
     const g = team();

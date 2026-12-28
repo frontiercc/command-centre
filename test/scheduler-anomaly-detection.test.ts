@@ -40,7 +40,7 @@ vi.mock('@/lib/ingestion/job-runs', () => ({
 // sync — it's used below to prove a stale cycle exits before reaching it.
 const ingestAnalyticsSnapshotsMock = vi.fn().mockResolvedValue({ snapshotsUpserted: 0, errors: [] });
 vi.mock('@/lib/anthropic/analytics', () => ({ ingestAnalyticsSnapshots: () => ingestAnalyticsSnapshotsMock() }));
-vi.mock('@/lib/retention/cleanup', () => ({ runRetentionCleanup: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@/lib/retention/job', () => ({ runRetentionJob: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@/lib/db/admin-queries', () => ({ deleteExpiredSessions: vi.fn().mockResolvedValue(0) }));
 vi.mock('@/lib/pulse/classifier', () => ({ runClassifierJob: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@/lib/pulse/audit/cycle', () => ({ runAuditDrawJob: vi.fn().mockResolvedValue({ drawn: false, period: '' }) }));

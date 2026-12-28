@@ -99,7 +99,7 @@ function SoWhatBody() {
   const [busy, setBusy] = useState<string | null>(null);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [note, setNote] = useState('');
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
 
   const load = useCallback((dept: string, question: string, asked: string) => {
     setLoading(true);
@@ -137,9 +137,12 @@ function SoWhatBody() {
         note: chosen === 'undo' ? null : note || null,
       }),
     }).catch(() => null);
+    // Say so on the card when it did not save, and keep the note as typed, to try again.
     if (!r || !r.ok) {
       const body = r ? await r.json().catch(() => ({})) : {};
-      setFailed(body.error || "That didn't save. Try again.");
+      setFailed({ key: card.key, message: body.error || "That didn't save. Try again." });
+      setBusy(null);
+      return;
     }
     setBusy(null);
     setNoteFor(null);
@@ -203,7 +206,6 @@ function SoWhatBody() {
         {can('boardpack') && <div className="flex justify-end -mb-2"><Link href="/pulse/board-pack" className={B.link}>Print a board pack</Link></div>}
         {loading && <LoadingSpinner />}
         {error && <Notice tone="warn" title="Not available.">{error}</Notice>}
-        {failed && <Notice tone="warn" title="Not saved.">{failed}</Notice>}
 
         {!loading && !error && (data?.targets?.length ?? 0) > 0 && (
           <Panel title={data!.department ? `${data!.department} against your targets` : 'The organisation against your targets'} subtitle="Last 30 days · targets set under Admin → System">
@@ -239,9 +241,11 @@ function SoWhatBody() {
                 )}
                 <p className={cx('m-0 text-[12px] text-[#8F8F8F] leading-5', card.groups ? 'mt-2' : 'mt-3')}>{card.caption}</p>
                 {card.cannotSee && <p className="m-0 mt-1 text-[12px] text-[#8F8F8F] leading-5">{card.cannotSee}</p>}
-                <p className="m-0 mt-1">
-                  <a href={card.link} className={linkCls}>See the work behind this</a>
-                </p>
+                {card.link && (
+                  <p className="m-0 mt-1">
+                    <a href={card.link} className={linkCls}>See the work behind this</a>
+                  </p>
+                )}
               </>
             )}
 
@@ -283,15 +287,18 @@ function SoWhatBody() {
                 </>
               ) : (
                 <>
-                  <button type="button" onClick={() => { setNoteFor(card.key); setNote(''); }} className={B.primary}>
+                  <button type="button" onClick={() => { setNoteFor(card.key); setNote(''); setFailed(null); }} className={B.primary}>
                     {card.recommended === 'hold' ? card.buttons.hold : card.buttons.go}
                   </button>
-                  <button type="button" onClick={() => { setNoteFor(card.key); setNote(''); }} className={B.secondary}>
+                  <button type="button" onClick={() => { setNoteFor(card.key); setNote(''); setFailed(null); }} className={B.secondary}>
                     {card.recommended === 'hold' ? card.buttons.go : card.buttons.hold}
                   </button>
                 </>
               )}
             </div>
+            {failed?.key === card.key && (
+              <div role="alert" className="mt-2"><Notice tone="warn" title="Not saved.">{failed.message}</Notice></div>
+            )}
           </Panel>
         ))}
       </PageBody>

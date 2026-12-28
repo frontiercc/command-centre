@@ -8,6 +8,8 @@ import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { grantPage } from '@/lib/auth/nav-access';
 import { logAccess } from '@/lib/audit/log';
 import { buildChargeback } from '@/lib/finance/chargeback';
+import { errorResponse } from '@/lib/api/errors';
+import { UNMATCHED_LABEL, UNMATCHED_USER_ID } from '@/lib/finance/unmatched';
 import { currentPeriod } from '@/lib/finance/period';
 
 export const dynamic = 'force-dynamic';
@@ -34,16 +36,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid period (expected YYYY-MM)' }, { status: 400 });
   }
 
-  const report = await buildChargeback(period);
-
-  await logAccess({
+  const audit = (outcome: 'success' | 'failure') => logAccess({
     actorId: session.userId!,
     actorEmail: session.email!,
     actorIp: request.headers.get('x-forwarded-for') || undefined,
     resource: 'finance/chargeback',
     action: 'EXPORT',
-    outcome: 'success',
+    outcome,
   });
+  // It throws when any product cannot be read: a CSV is the whole month or nothing.
+  let report: Awaited<ReturnType<typeof buildChargeback>>;
+  try {
+    report = await buildChargeback(period);
+  } catch (err) {
+    await audit('failure');
+    return errorResponse('api/finance/chargeback/export', err, { status: 503, message: "Some of this month's spend could not be read, so there is nothing to export. Try again." });
+  }
+  await audit('success');
 
   // With OpenAI connected the columns name each product and add ChatGPT and
   // Codex (priced at OpenAI's USD token rates); otherwise unchanged.
@@ -62,9 +71,12 @@ export async function GET(request: NextRequest) {
     totalCowork += user.coworkUsd;
     totalChatgpt += user.chatgptUsd ?? 0;
     totalCodex += user.codexUsd ?? 0;
+    const name = user.userId === UNMATCHED_USER_ID ? UNMATCHED_LABEL : user.displayName;
+    // Nothing they used had a price: blank, never a measured 0.00.
+    const usd = (n: number) => (user.unpricedOnly ? '' : money(n));
     lines.push(rowToCSV(openai
-      ? [centre, user.displayName, money(user.codeUsd), money(user.coworkUsd), money(user.chatgptUsd ?? 0), money(user.codexUsd ?? 0), money(user.totalUsd)]
-      : [centre, user.displayName, money(user.codeUsd), money(user.coworkUsd), money(user.totalUsd)]));
+      ? [centre, name, usd(user.codeUsd), usd(user.coworkUsd), usd(user.chatgptUsd ?? 0), usd(user.codexUsd ?? 0), usd(user.totalUsd)]
+      : [centre, name, usd(user.codeUsd), usd(user.coworkUsd), usd(user.totalUsd)]));
   };
 
   for (const centre of report.costCentres) {

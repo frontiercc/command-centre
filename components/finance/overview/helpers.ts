@@ -4,7 +4,7 @@
 // Plain helpers for the FinOps page: money and tokens in words, data-quality notes and months.
 import type { SurfaceSummary, SurfaceSpend } from '@/components/finance/SurfaceTiles';
 import { splitTokens, tokensText } from '@/lib/ui/tokens';
-import { usdWhole } from '@/lib/finance/spend-review-format';
+import { surfaceName, usdWhole } from '@/lib/finance/spend-review-format';
 import type { ChargebackReport, CodeTokens } from './types';
 
 export const fmtUsd = (n: number) =>
@@ -35,12 +35,21 @@ export function surfaceTokensTitle(surfaces: SurfaceSummary): string {
   return [line('Chat', surfaces.chat), line('Code', surfaces.code), line('Cowork', surfaces.cowork)].join('\n');
 }
 
+/** "Claude Cowork and Codex": the products that could not be read, or null when all were. */
+export function missingProducts(report: Pick<ChargebackReport, 'missing' | 'vendors'>): string | null {
+  const names = (report.missing ?? []).map(p => surfaceName(p, report.vendors !== undefined));
+  return names.length === 0 ? null : names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 /** Plain-wording data-quality notes — only surfaced when there's something worth flagging. */
 export function buildDataQualityNotes(report: ChargebackReport, includeUnallocated = true): string[] {
   const notes: string[] = [];
+  const missing = missingProducts(report);
+  if (missing) notes.push(`${missing} could not be read just now, so the spend on this page is incomplete and the month can't be exported or closed. Reload the page to try again.`);
+  if (report.failed?.includes('lastMonth')) notes.push('Last month could not be read just now, so nothing here is compared with it.');
   // The figure strip already shows unallocated spend, so the warning under it leaves it out.
   if (includeUnallocated && report.unallocated.totalUsd > 0) {
-    notes.push(`${fmtUsd0(report.unallocated.totalUsd)} is unallocated: no department on file for those users.`);
+    notes.push(`${fmtUsd0(report.unallocated.totalUsd)} is unallocated: no department, or no person, on file for it.`);
   }
   if (report.unpricedModels.length > 0) {
     notes.push(

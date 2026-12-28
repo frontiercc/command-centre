@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.3 (2026-12-28)
+
+- Bug fixes. Claude Chat now counts in Use Cases.
+- Migrations 0078 and 0079.
+
 ## 1.10.2 (2026-12-28)
 
 - Security and privacy bug fixes. Please update.

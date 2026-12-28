@@ -86,8 +86,8 @@ export interface Card {
   decided: Decided | null;
   /** Set instead of a recommendation when the figures cannot answer the question. */
   refusal: string | null;
-  /** Where the work behind the card is. */
-  link: string;
+  /** The page that shows the work behind the card, for its team. Null when no page does. */
+  link: string | null;
 }
 
 export type Question = 'hire' | 'backfill';
@@ -143,6 +143,9 @@ export function refusalFor(g: WorkGroups, w: GroupWords = groupWords()): string 
   }
   if (g.verdict === 'not_measured') {
     return `Too little to compare yet. Each group needs at least ${MIN_MEASURED} sessions where we could see whether something was made.`;
+  }
+  if (g.verdict === 'no_output') {
+    return `There is nothing to compare: no session in either group made something in the last ${WINDOW_DAYS} days.`;
   }
   return null;
 }
@@ -291,7 +294,7 @@ interface FoundShell {
   body: string[];
   caption: string;
   measure: Measure;
-  link: string;
+  link: string | null;
   recommended?: Choice;
   buttons?: { go: string; hold: string };
   cannotSee?: string;
@@ -392,7 +395,7 @@ export function expandCard(waves: Wave[], decision: DecisionRecord | undefined, 
     body,
     caption: `A wave is everyone who started in the same month.`,
     measure: { label: 'The time for half a wave to get there', value: last.weeksToHalf ?? 0, unit: ' weeks', lowerIsBetter: true },
-    link: '/pulse/cio',
+    link: null,
   }, decision, nowS);
 }
 
@@ -411,7 +414,7 @@ export function rarelyUsedCard(r: RarelyUsed, decision: DecisionRecord | undefin
     body,
     caption: `Counted from sessions, over the last ${r.days} days.`,
     measure: { label: 'The number of people who have hardly used it', value: r.people, unit: '', lowerIsBetter: true },
-    link: '/pulse/coaching',
+    link: null,
   }, decision, nowS);
 }
 
@@ -469,7 +472,7 @@ export function timeFreedCard(t: TimeFreed, decision: DecisionRecord | undefined
     ],
     caption: `Measured time in the tool, last ${WINDOW_DAYS} days against the ${WINDOW_DAYS} days that ended two months ago. The work got quicker; it does not mean less of it was done.`,
     measure: { label: 'The time a session takes', value: t.nowMinutes, unit: ' minutes', lowerIsBetter: true },
-    link: teamLink(t.department),
+    link: null,
     buttons: { go: 'Plan for the time', hold: 'Not now' },
   }, decision, nowS);
 }
@@ -489,7 +492,7 @@ export function eveningsCard(e: Evenings, decision: DecisionRecord | undefined, 
     ],
     caption: `Measured from when each prompt was sent, in ${e.timezone} time: weekdays before 7am or from 7pm, and weekends. A count for the team, never about one person.`,
     measure: { label: 'The share of its AI work out of hours', value: e.share * 100, unit: '%', lowerIsBetter: true },
-    link: teamLink(e.department),
+    link: null,
     buttons: { go: 'Look into it', hold: 'Not now' },
   }, decision, nowS);
 }

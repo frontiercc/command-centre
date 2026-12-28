@@ -53,7 +53,7 @@ export async function generateDeptBriefing(
     .innerJoin(schema.coworkMessages, eq(schema.coworkMessages.id, pc.cowork_message_id))
     .where(and(
       inArray(pc.user_id, memberIds),
-      gte(pc.classified_at, periodStart), lt(pc.classified_at, periodEnd),
+      gte(pc.msg_occurred_at, periodStart), lt(pc.msg_occurred_at, periodEnd),
       eq(pc.classifier_status, 'classified'),
     ));
   const activeCount = Number(activeRows[0]?.cnt ?? 0);
@@ -63,7 +63,7 @@ export async function generateDeptBriefing(
     .from(pc)
     .where(and(
       inArray(pc.user_id, memberIds),
-      gte(pc.classified_at, periodStart), lt(pc.classified_at, periodEnd),
+      gte(pc.msg_occurred_at, periodStart), lt(pc.msg_occurred_at, periodEnd),
       eq(pc.classifier_status, 'classified'),
     ))
     .groupBy(pc.tier);
@@ -90,7 +90,7 @@ export async function generateDeptBriefing(
     .from(pc)
     .where(and(
       inArray(pc.user_id, memberIds), eq(pc.tier, 3), eq(pc.classifier_status, 'classified'),
-      gte(pc.classified_at, periodStart), lt(pc.classified_at, periodEnd),
+      gte(pc.msg_occurred_at, periodStart), lt(pc.msg_occurred_at, periodEnd),
     ))
     .groupBy(pc.user_id, pc.task_type);
 

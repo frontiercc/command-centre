@@ -77,6 +77,10 @@ describe('See who lists', () => {
     }
   });
 
+  it('says whether ChatGPT is there, so the page shows the product switch when its neighbours do', async () => {
+    expect((await people('admin-only', 'claude')).body.openaiPresent).toBe(true);
+  });
+
   it('names the right people, one row per person per product', async () => {
     const adminOnly = (await people('admin-only', 'all')).body.people.map((p: { name: string; product: string }) => `${p.name}:${p.product}`).sort();
     expect(adminOnly).toEqual(['Ada:openai', 'Ben:claude']);

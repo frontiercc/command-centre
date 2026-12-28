@@ -18,6 +18,7 @@ import { withTx } from '@/lib/db/with-tx';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { STRIPPED_MARKER } from '@/lib/retention/marker';
 import { keepFirstDates } from '@/lib/pulse/first-dates';
+import { CleanupNotRunError, withRetentionLock } from '@/lib/retention/lock';
 
 /** What an intent alert says once its prompt's words are gone: the AI's explanation can quote them. */
 export const REASONING_REMOVED = 'The explanation was removed with the prompt, under the retention policy.';
@@ -57,6 +58,9 @@ export interface CleanupResult {
     error_rows: number;
     /** ChatGPT and Codex rows from the OpenAI-only tables. */
     openai_rows: number;
+    /** Every row copied, from every table, and the files they are in. */
+    total_rows: number;
+    files: number;
     destination: string;
   };
   archive_error?: string;
@@ -81,8 +85,16 @@ function rowsAffected(result: unknown): number {
  *
  * When archiveEnabled is true, rows are archived to cloud storage
  * BEFORE cleanup runs. Archive failure blocks cleanup (safety guarantee).
+ *
+ * One at a time across every copy of the Hub: throws CleanupNotRunError when
+ * one is already running. `beforeDelete` is awaited between the copy and the
+ * delete, and stops the run when it answers false.
  */
-export async function runRetentionCleanup(): Promise<CleanupResult> {
+export async function runRetentionCleanup(opts: { beforeDelete?: () => Promise<boolean> } = {}): Promise<CleanupResult> {
+  return withRetentionLock((stillHeld) => cleanUp(stillHeld, opts.beforeDelete));
+}
+
+async function cleanUp(stillHeld: () => Promise<boolean>, beforeDelete?: () => Promise<boolean>): Promise<CleanupResult> {
   const client = await getTypedClient();
   const start = Date.now();
 
@@ -121,6 +133,8 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
   // DATE-STRING cutoff from codeCutoff (they ride the Code-surface window),
   // never compare them against an epoch integer.
   const codeCutoffDate = new Date(codeCutoff * 1000).toISOString().slice(0, 10);
+  // Weekly trend rows are the long-term history: kept 400 days.
+  const weeklyCutoff = nowSeconds - (400 * 86400);
 
   let coworkAffected = 0;
   let codeAffected = 0;
@@ -134,14 +148,47 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
   let analyticsAffected = 0;
   let sessionFilesCleared = 0;
   let archiveResult: CleanupResult['archived'] | undefined;
+  let archivedPerTable = '';
+  // Adds to the copy whatever the delete, not yet final, removed without a copy; throws if it cannot.
+  let copyTheRest: ((tx: typeof client, before: Map<string, number>) => Promise<void>) | undefined;
+
+  // The archive did not hold everything: record why and report a run that removed nothing.
+  const archiveFailed = async (err: unknown): Promise<CleanupResult> => {
+    const { describeError } = await import('@/lib/ingestion/job-runs');
+    const message = describeError(err);
+    try {
+      const { insertErrorEvents } = await import('@/lib/db/error-queries');
+      await insertErrorEvents([{
+        severity: 'error',
+        source: 'archive',
+        message: `Archive failed: ${message}`,
+        stack_trace: err instanceof Error ? err.stack ?? null : null,
+      }]);
+    } catch { /* can't log, proceed with error return */ }
+    return {
+      cowork_rows_affected: 0,
+      code_rows_affected: 0,
+      otel_rows_affected: 0,
+      compliance_rows_affected: 0,
+      error_rows_affected: 0,
+      chat_rows_affected: 0,
+      alerts_rows_affected: 0,
+      analytics_rows_affected: 0,
+      duration_ms: Date.now() - start,
+      mode,
+      archive_error: message,
+    };
+  };
 
   // ── Archive step (runs BEFORE cleanup) ──────────────────────────────
   const archiveEnabled = await getConfigValue('archiveEnabled') === 'true';
   if (archiveEnabled) {
     try {
       const { createProvider } = await import('@/lib/archive/factory');
-      const { serializeToJsonlGzip, buildArchiveKey, buildManifest } = await import('@/lib/archive/serializer');
-      const { insertErrorEvents } = await import('@/lib/db/error-queries');
+      const { buildManifest } = await import('@/lib/archive/serializer');
+      const { copyLateRows, copyRowsDueForRemoval, tableActivity, tablesShort } = await import('@/lib/retention/archive');
+      const { withOwnConnection } = await import('@/lib/retention/lock');
+      const { default: packageJson } = await import('@/package.json');
 
       const providerConfig = {
         provider: await getConfigValue('archiveProvider') as 's3',
@@ -153,143 +200,88 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
 
       const provider = await createProvider(providerConfig);
 
-      // Query rows to archive (same WHERE as cleanup). cowork_messages is
-      // split by surface (each surface ages out on its OWN window) — without
-      // this split, code-surface rows older than codeCutoff but younger than
-      // coworkCutoff would be purged with NO archive copy whenever
-      // codeDays < coworkDays (a real data-loss gap closed here).
-      const coworkRows = await client.select().from(schema.coworkMessages).where(and(lt(schema.coworkMessages.occurred_at, coworkCutoff), or(eq(schema.coworkMessages.surface, 'cowork'), isNull(schema.coworkMessages.surface)))) as { occurred_at: number; [key: string]: unknown }[];
-      const codeRows = await client.select().from(schema.coworkMessages).where(and(lt(schema.coworkMessages.occurred_at, codeCutoff), eq(schema.coworkMessages.surface, 'code'))) as { occurred_at: number; [key: string]: unknown }[];
-      const otelRows = await client.select().from(schema.otelEvents).where(lt(schema.otelEvents.occurred_at, otelCutoff)) as { occurred_at: number; [key: string]: unknown }[];
-      const complianceRows = await client.select().from(schema.complianceEvents).where(lt(schema.complianceEvents.occurred_at, complianceCutoff)) as { occurred_at: number; [key: string]: unknown }[];
-      // Claude Chat prompts: cowork_messages surface 'chat', on the Chat window.
-      const chatRows = await client.select().from(schema.coworkMessages).where(and(lt(schema.coworkMessages.occurred_at, chatCutoff), eq(schema.coworkMessages.surface, 'chat'))) as { occurred_at: number; [key: string]: unknown }[];
-      const chatMetaRows = await client.select().from(schema.chatAssistantMeta).where(lt(schema.chatAssistantMeta.occurred_at, chatCutoff)) as { occurred_at: number; [key: string]: unknown }[];
-      const errorRows = await client.select().from(schema.errorEvents).where(lt(schema.errorEvents.occurred_at, errorCutoff)) as { occurred_at: number; [key: string]: unknown }[];
-      // OpenAI-only tables, on the same cutoffs the cleanup below deletes them
-      // by: ChatGPT on the Cowork window, Codex on the Code window. Tables
-      // without an occurred_at column carry their own time column across as
-      // occurred_at, which the archive key and file are built from.
-      type Row = { occurred_at: number; [key: string]: unknown };
-      const asArchiveRows = (rows: Record<string, unknown>[], timeCol: string): Row[] =>
-        rows.map((r) => ({ ...r, occurred_at: Number(r[timeCol]) }));
-      const openaiRepliesRows = asArchiveRows(await client.select().from(schema.openaiReplies).where(lt(schema.openaiReplies.occurred_at, coworkCutoff)), 'occurred_at');
-      const codexActionsRows = asArchiveRows(await client.select().from(schema.codexActions).where(lt(schema.codexActions.occurred_at, codeCutoff)), 'occurred_at');
-      const codexTurnsRows = asArchiveRows(await client.select().from(schema.codexTurns).where(lt(schema.codexTurns.started_at, codeCutoff)), 'started_at');
-      const openaiCostsRows = asArchiveRows(await client.select().from(schema.openaiCosts).where(and(ne(schema.openaiCosts.product, 'codex'), lt(schema.openaiCosts.hour_start, coworkCutoff))), 'hour_start');
-      const openaiCostsCodexRows = asArchiveRows(await client.select().from(schema.openaiCosts).where(and(eq(schema.openaiCosts.product, 'codex'), lt(schema.openaiCosts.hour_start, codeCutoff))), 'hour_start');
-      const chatgptSessionTimeRows = asArchiveRows(await client.select().from(schema.chatgptSessionTime).where(lt(schema.chatgptSessionTime.last_at, coworkCutoff)), 'last_at');
-      const openaiRowCount = openaiRepliesRows.length + codexActionsRows.length + codexTurnsRows.length
-        + openaiCostsRows.length + openaiCostsCodexRows.length + chatgptSessionTimeRows.length;
+      // Everything the clean-up below is about to remove, by the same conditions and cutoffs
+      // (lib/retention/archive.ts): a delete added below needs an entry there.
+      const cutoffs = {
+        mode,
+        cowork: coworkCutoff, code: codeCutoff, chat: chatCutoff, otel: otelCutoff,
+        compliance: complianceCutoff, error: errorCutoff, alerts: alertsCutoff, weekly: weeklyCutoff,
+        analyticsDate: analyticsCutoffDate, codeDate: codeCutoffDate,
+      };
+      const copy = await copyRowsDueForRemoval(client, provider, cutoffs);
+      const tableResults = copy.tables;
+      let manifests = 0;
+      const writeManifest = async (): Promise<void> => {
+        const copied = (...names: string[]) => names.reduce((sum, name) => sum + (tableResults[name]?.rows ?? 0), 0);
+        const totalRows = copied(...Object.keys(tableResults));
+        const fileCount = Object.values(tableResults).reduce((sum, t) => sum + t.files.length, 0);
 
-      const agentCoworkRows = asArchiveRows(await client.select().from(schema.agentActions).where(and(eq(schema.agentActions.surface, 'cowork'), lt(schema.agentActions.occurred_at, coworkCutoff))), 'occurred_at');
-      const agentCodeRows = asArchiveRows(await client.select().from(schema.agentActions).where(and(eq(schema.agentActions.surface, 'code'), lt(schema.agentActions.occurred_at, codeCutoff))), 'occurred_at');
+        // Upload manifest
+        const manifest = buildManifest(
+          mode,
+          {
+            cowork_days: coworkDays,
+            code_days: codeDays,
+            otel_days: otelDays,
+            compliance_days: complianceDays,
+            chat_days: chatDays,
+            error_days: errorDays,
+            alerts_days: alertsDays,
+            analytics_days: analyticsDays,
+            weekly_history_days: 400,
+          },
+          tableResults,
+          packageJson.version
+        );
+        const manifestKey = `ccc-archive/manifests/${new Date().toISOString().replace(/[:.]/g, '-')}_manifest${++manifests > 1 ? `-${manifests}` : ''}.json`;
+        await provider.upload(manifestKey, Buffer.from(JSON.stringify(manifest, null, 2)));
 
-      const specStepRows = asArchiveRows(await client.select().from(schema.codeSpecSteps).where(lt(schema.codeSpecSteps.last_at, codeCutoff)), 'last_at');
+        archivedPerTable = JSON.stringify(Object.fromEntries(Object.entries(tableResults).map(([name, t]) => [name, t.rows])));
+        archiveResult = {
+          cowork_rows: copied('cowork_messages'),
+          code_rows: copied('cowork_messages_code'),
+          otel_rows: copied('otel_events'),
+          compliance_rows: copied('compliance_events'),
+          chat_rows: copied('cowork_messages_chat'),
+          chat_meta_rows: copied('chat_assistant_meta'),
+          error_rows: copied('error_events'),
+          openai_rows: copied('openai_replies', 'codex_actions', 'codex_turns', 'openai_costs', 'openai_costs_codex', 'chatgpt_session_time'),
+          total_rows: totalRows,
+          files: fileCount,
+          destination: `${providerConfig.provider}://${providerConfig.bucket}/ccc-archive/`,
+        };
+      };
+      await writeManifest();
 
-      const tableResults: Record<string, { rows: number; file: string | null }> = {};
-
-      for (const [name, rows, cutoff] of [
-        ['cowork_messages', coworkRows, coworkCutoff],
-        ['cowork_messages_code', codeRows, codeCutoff],
-        ['otel_events', otelRows, otelCutoff],
-        ['compliance_events', complianceRows, complianceCutoff],
-        ['cowork_messages_chat', chatRows, chatCutoff],
-        ['chat_assistant_meta', chatMetaRows, chatCutoff],
-        ['error_events', errorRows, errorCutoff],
-        ['openai_replies', openaiRepliesRows, coworkCutoff],
-        ['codex_actions', codexActionsRows, codeCutoff],
-        ['codex_turns', codexTurnsRows, codeCutoff],
-        ['openai_costs', openaiCostsRows, coworkCutoff],
-        ['openai_costs_codex', openaiCostsCodexRows, codeCutoff],
-        ['chatgpt_session_time', chatgptSessionTimeRows, coworkCutoff],
-        ['agent_actions', agentCoworkRows, coworkCutoff],
-        ['agent_actions_code', agentCodeRows, codeCutoff],
-        ['code_spec_steps', specStepRows, codeCutoff],
-      ] as [string, { occurred_at: number; [key: string]: unknown }[], number][]) {
-        if (rows.length > 0) {
-          const key = buildArchiveKey(name, rows, cutoff);
-          const data = serializeToJsonlGzip(name, rows);
-          await provider.upload(key, data);
-          tableResults[name] = { rows: rows.length, file: key };
-        } else {
-          tableResults[name] = { rows: 0, file: null };
+      copyTheRest = async (tx, before) => {
+        const short = tablesShort(copy, before, await tableActivity(tx));
+        if (short.length === 0) return;
+        await withOwnConnection(own => copyLateRows(own, provider, cutoffs, copy, short.map(t => t.table)));
+        // Once is enough: the delete has finished, so nothing more can become part of it.
+        const still = tablesShort(copy, before, await tableActivity(tx));
+        if (still.length > 0) {
+          throw new Error(`Records became due after the copy was taken (${still.map(t => `${t.table}: ${t.removed} due, ${t.copied} copied`).join('; ')})`);
         }
-      }
-
-      // Upload manifest
-      const manifest = buildManifest(
-        mode,
-        {
-          cowork_days: coworkDays,
-          code_days: codeDays,
-          otel_days: otelDays,
-          compliance_days: complianceDays,
-          chat_days: chatDays,
-          error_days: errorDays,
-        },
-        tableResults,
-        '0.1.0'
-      );
-      const manifestKey = `ccc-archive/manifests/${new Date().toISOString().replace(/[:.]/g, '-')}_manifest.json`;
-      await provider.upload(manifestKey, Buffer.from(JSON.stringify(manifest, null, 2)));
-
-      archiveResult = {
-        cowork_rows: coworkRows.length,
-        code_rows: codeRows.length,
-        otel_rows: otelRows.length,
-        compliance_rows: complianceRows.length,
-        chat_rows: chatRows.length,
-        chat_meta_rows: chatMetaRows.length,
-        error_rows: errorRows.length,
-        openai_rows: openaiRowCount,
-        destination: `${providerConfig.provider}://${providerConfig.bucket}/ccc-archive/`,
+        await writeManifest();
       };
-
-      await insertErrorEvents([{
-        severity: 'info',
-        source: 'archive',
-        message: `Archived ${coworkRows.length} cowork, ${codeRows.length} code, ${otelRows.length} otel, ${complianceRows.length} compliance, ${chatRows.length} chat, ${chatMetaRows.length} chat_meta, ${errorRows.length} error, ${openaiRowCount} openai rows`,
-        context_json: JSON.stringify(tableResults),
-      }]);
-
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-
-      // Try to log the error (may fail if error-queries not available yet)
-      try {
-        const { insertErrorEvents } = await import('@/lib/db/error-queries');
-        await insertErrorEvents([{
-          severity: 'error',
-          source: 'archive',
-          message: `Archive failed: ${message}`,
-          stack_trace: err instanceof Error ? err.stack ?? null : null,
-        }]);
-      } catch { /* can't log, proceed with error return */ }
-
       // CRITICAL: Archive failure blocks cleanup
-      return {
-        cowork_rows_affected: 0,
-        code_rows_affected: 0,
-        otel_rows_affected: 0,
-        compliance_rows_affected: 0,
-        error_rows_affected: 0,
-        chat_rows_affected: 0,
-        alerts_rows_affected: 0,
-        analytics_rows_affected: 0,
-        duration_ms: Date.now() - start,
-        mode,
-        archive_error: message,
-      };
+      return archiveFailed(err);
     }
   }
+
+  if (beforeDelete && !(await beforeDelete())) throw new CleanupNotRunError('scheduler_stopped');
+  if (!(await stillHeld())) throw new Error('The database connection that keeps clean-ups from overlapping was lost; nothing was deleted');
 
   // ── Cleanup step (same as before but uses pre-calculated cutoffs) ────
   // One atomic batch via withTx — preserves the original single
   // `db.transaction(...)`'s all-or-nothing guarantee (NOT savepointEach;
   // a partially-applied cleanup would leave some tables stripped/purged and
   // others untouched, which is not an acceptable outcome for retention).
-  await withTx(client, async (tx) => {
+  let archiveError: unknown;
+  try { await withTx(client, async (tx) => {
+    const before = copyTheRest ? await (await import('@/lib/retention/archive')).tableActivity(tx) : null;
+
     // Delete pulse children (FK -> cowork_messages.id) for a surface+cutoff
     // BEFORE the parent messages are touched. Runs in BOTH modes (pulse
     // tables are metadata-only, so their own retention tracks the same
@@ -360,6 +352,7 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
     const j = schema.useCaseSessionJudgements;
     await tx.delete(j).where(and(eq(j.surface, 'cowork'), lt(j.last_event_at, coworkCutoff)));
     await tx.delete(j).where(and(eq(j.surface, 'code'), lt(j.last_event_at, codeCutoff)));
+    await tx.delete(j).where(and(eq(j.surface, 'chat'), lt(j.last_event_at, chatCutoff)));
 
     // Reply-outcome session rows (migration 0067) say only which sessions were
     // read and when; they go with the session's prompts, each on its surface's window.
@@ -636,7 +629,6 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
     // (week-over-week comparisons), so prune them in BOTH modes; weekly
     // trend rows are the long-term history — keep 400 days.
     const rollingCutoff = nowSeconds - (30 * 86400);
-    const weeklyCutoff = nowSeconds - (400 * 86400);
 
     // Developer Pulse writes three rolling snapshots each run: the last 30 days, the 30 before, and the last 7 days.
     const codeRolling = ['rolling', 'rolling_prior', 'rolling_7d'];
@@ -705,7 +697,24 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
     analyticsAffected = rowsAffected(await tx.delete(schema.analyticsSnapshots).where(
       lt(schema.analyticsSnapshots.snapshot_date, analyticsCutoffDate),
     ));
-  });
+
+    // Last, before any of the above is final: every row that went must be in the archive.
+    if (copyTheRest && before) await copyTheRest(tx, before).catch((err: unknown) => { archiveError = err; throw err; });
+  }); } catch (err) {
+    if (archiveError !== undefined) return archiveFailed(archiveError);
+    throw err;
+  }
+
+  if (archiveResult) {
+    const { insertErrorEvents } = await import('@/lib/db/error-queries');
+    // The manifest in the bucket names each file. The deletes are done, so a failure to note it changes nothing.
+    await insertErrorEvents([{
+      severity: 'info',
+      source: 'archive',
+      message: `Archived ${archiveResult.total_rows} rows in ${archiveResult.files} files`,
+      context_json: archivedPerTable,
+    }]).catch(() => {});
+  }
 
   // No manual disk-space reclaim step: Postgres autovacuum handles it.
 

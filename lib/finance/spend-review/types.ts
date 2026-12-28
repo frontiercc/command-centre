@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The shapes of one person's review: sessions, kinds of work, models and suggestions.
+import type { LongPrompts } from '@/lib/finance/spend-review-format';
 import { computeCostByType, computeCacheEfficiency, type ModelSpend } from '@/lib/finance/model-efficiency';
 import type { SpendSplit } from '@/lib/finance/where-money-went';
 
@@ -104,6 +105,8 @@ export interface SpendReview {
   /** The OpenAI Compliance API has sent ChatGPT cost records or Codex turns. */
   openai: boolean;
   unpricedModels: string[];
+  /** Products they used where nothing had a price: "not priced", never $0. */
+  notPriced: ReviewSurface[];
   work: WorkRow[];
   sessions: ReviewSession[];
   sessionsTotal: number;
@@ -155,6 +158,8 @@ export type ModelAdvice = {
   priceRatio: number;
   /** estSavingUsd as a share of the person's spend on this work (null when unknown). */
   savingShare: number | null;
+  /** Only on advice towards Claude Haiku 5.5, whose long prompts cost five times as much. */
+  longPrompts?: LongPrompts;
 };
 
 /** Long conversations: most of the cost is re-reading earlier conversation (cache reads), which no model choice removes. */

@@ -238,7 +238,7 @@ export async function storeRecords(
     for (const a of pending) {
       const check = { userId: a.userId, surface: a.surface, messageId: a.messageId, text: a.text };
       const label = OPENAI_SOURCE_LABELS[a.source];
-      await saveAlertCheck(tx, { ...check, kind: 'pii', matches: a.pii, via: a.via ?? `${label} (OpenAI Compliance API)` });
+      await saveAlertCheck(tx, { ...check, kind: 'pii', matches: a.pii, via: a.via ?? `${label} (OpenAI Compliance API)`, product: label });
       await saveAlertCheck(tx, { ...check, kind: 'intent', matches: a.intent, product: label });
     }
 

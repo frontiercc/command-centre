@@ -200,6 +200,18 @@ describe('GET /api/finance/chargeback/export', () => {
     });
   });
 
+  it('leaves amounts blank where nothing had a price, and names spend with no person on it', async () => {
+    const report = buildChargebackMock('2026-03');
+    const user = (userId: string, usd: number, over = {}) => ({ userId, displayName: userId, codeUsd: usd, coworkUsd: 0, totalUsd: usd, tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }, ...over });
+    buildChargebackMock.mockReturnValue({ ...report, unallocated: { totalUsd: 1, users: [user('(unknown)', 1), user('Cara', 0, { unpricedOnly: true }), user('Dan', 0)] } });
+    const { GET } = await import('../app/api/finance/chargeback/export/route');
+    const lines = (await (await GET(makeRequest('/api/finance/chargeback/export?period=2026-03'))).text()).split('\n');
+    expect(lines).toContain('Unallocated,No person on it,1.00,0.00,1.00');
+    expect(lines).toContain('Unallocated,Cara,,,');
+    expect(lines).toContain('Unallocated,Dan,0.00,0.00,0.00');
+    expect(lines).toContain('TOTAL,,3.00,0.50,3.50');
+  });
+
   it('returns 404 when the feature flag is off', async () => {
     cfg.chargebackEnabled = false;
     const { GET } = await import('../app/api/finance/chargeback/export/route');

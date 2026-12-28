@@ -5,7 +5,7 @@
 
 // FinOps: AI spend by cost centre for a month. Owns the month, loading and closing a period; the
 // panels are in components/finance and components/finance/overview.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { SpendTrendCard, ProjectionCard, ConcentrationCard, type SpendTrend } from '@/components/finance/FinopsCharts';
@@ -15,7 +15,7 @@ import ModelEfficiencySection from '@/components/finance/ModelEfficiencySection'
 import OfficeSpendPanel from '@/components/finance/OfficeSpendPanel';
 import AnthropicCostPanel from '@/components/finance/AnthropicCostPanel';
 import WhereItGoes from '@/components/finance/WhereItGoes';
-import FinopsFold from '@/components/finance/FinopsFold';
+import FinopsFold, { OpenFolds } from '@/components/finance/FinopsFold';
 import CostCentrePanel from '@/components/finance/overview/CostCentrePanel';
 import HeadlineFigures from '@/components/finance/overview/HeadlineFigures';
 import MonthStatus from '@/components/finance/overview/MonthStatus';
@@ -26,7 +26,7 @@ import type { ChargebackReport } from '@/components/finance/overview/types';
 import { PageBody, Toolbar, Panel, B, Notice, Empty, Muted, LOAD_FAILED } from '@/components/precision/ui';
 import { useOpenAiOnly } from '@/components/shared/VendorSwitch';
 import { useAskPageNote } from '@/components/ask/useAskAvailable';
-import { monthOptions as monthOptionsFor, thisMonth } from '@/lib/finance/month-options';
+import { monthOption, monthOptions as monthOptionsFor, thisMonth } from '@/lib/finance/month-options';
 import { pageRole } from '@/lib/auth/nav-catalogue';
 import { sharedGet } from '@/components/shared/shared-get';
 
@@ -49,9 +49,17 @@ export default function CostChargebackPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [closeError, setCloseError] = useState<string | null>(null);
-  const [trend, setTrend] = useState<SpendTrend | null>(null);
+  const [trend, setTrend] = useState<SpendTrend | null | 'failed'>(null);
   const [openCentres, setOpenCentres] = useState<Set<string>>(() => new Set());
   const [allCentreRows, setAllCentreRows] = useState(false);
+  // Which folded sections are open: held here, so they stay open while another month loads.
+  const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleFold = useCallback((title: string) => setOpenFolds(prev => {
+    const next = new Set(prev);
+    if (!next.delete(title)) next.add(title);
+    return next;
+  }), []);
+  const folds = useMemo(() => ({ open: openFolds, toggle: toggleFold }), [openFolds, toggleFold]);
   /** People with a better route this month, from Spend Review. null hides Where to save. */
   // Spend Review's count; null while loading or when Spend Review is off or not this role's; 'failed' on an error.
   const [peopleWithRoutes, setPeopleWithRoutes] = useState<number | null | 'failed'>(null);
@@ -75,27 +83,30 @@ export default function CostChargebackPage() {
   useEffect(() => {
     if (allowed !== true) return;
     fetch('/api/finance/trend?months=12')
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then(setTrend)
-      .catch(() => {});
+      .catch(() => setTrend('failed'));
   }, [allowed]);
 
   useEffect(() => {
     if (allowed === null) return;
     if (!allowed) { setError(FORBIDDEN); setLoading(false); return; }
+    // A month picked while another is loading: only the last one's answer is shown.
+    let cancelled = false;
     setLoading(true);
     setError(null);
     setNotEnabled(false);
     fetch(`/api/finance/chargeback?period=${period}`)
       .then(r => {
-        if (r.status === 404) { setNotEnabled(true); throw new Error('not enabled'); }
+        if (r.status === 404) { if (!cancelled) setNotEnabled(true); throw new Error('not enabled'); }
         if (r.status === 403) throw new Error(FORBIDDEN);
         if (!r.ok) throw new Error("Couldn't load this page. Try again.");
         return r.json();
       })
-      .then(setReport)
-      .catch(e => { if (e.message !== 'not enabled') setError(e.message); })
-      .finally(() => setLoading(false));
+      .then(d => { if (!cancelled) setReport(d); })
+      .catch(e => { if (!cancelled && e.message !== 'not enabled') setError(e.message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [period, refreshKey, allowed]);
 
   // Where to save: Spend Review's count for the same month. Any failure (off,
@@ -128,7 +139,7 @@ export default function CostChargebackPage() {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ period }),
       });
       if (!res.ok) {
-        const msg = res.status === 409 ? 'This period is already closed.' : res.status === 403 ? 'Only an admin can close a period.' : "Couldn't close the period. Try again.";
+        const msg = res.status === 409 ? 'This period is already closed.' : res.status === 403 ? 'Only an admin can close a period.' : res.status === 503 ? "Some of this month's spend could not be read, so the month was not closed. Try again." : "Couldn't close the period. Try again.";
         setCloseError(msg); return;
       }
       setRefreshKey(k => k + 1);
@@ -194,12 +205,14 @@ export default function CostChargebackPage() {
       ? "ChatGPT and Codex at OpenAI's USD token rates"
       : "Claude Code priced from list rates (estimate) · Claude Cowork as reported · ChatGPT and Codex at OpenAI's USD token rates";
 
-  const exportButton = (
+  // A month short of a product is never exported or closed; the server refuses both too.
+  const whole = !report.missing?.length;
+  const exportButton = whole && (
     <a href={`/api/finance/chargeback/export?period=${encodeURIComponent(period)}`} className={B.secondary}>
       Export CSV
     </a>
   );
-  const closeButton = report.status === 'open' && isAdmin && !isEmpty && (
+  const closeButton = whole && report.status === 'open' && isAdmin && !isEmpty && (
     <button type="button" onClick={handleClose} className={B.primary}>
       Close period
     </button>
@@ -209,9 +222,15 @@ export default function CostChargebackPage() {
 
   const officeFailed = (report.failed ?? []).includes('office');
   const officeShown = !!report.office && report.office.byProduct.length > 0;
+  const anthropicFailed = (report.failed ?? []).includes('anthropic');
+  const monthName = monthOptions.find(o => o.value === period)?.label ?? monthOption(period).label;
+  const pastMonth = isCurrentMonth ? undefined : monthName;
+  // With no spend to charge back, the figures kept out of the totals are still shown where there are any.
+  const officeAlone = officeFailed || report.office?.hasOffice === true;
+  const anthropicAlone = anthropicFailed || (report.anthropicCost?.byProduct.length ?? 0) > 0;
 
   return (
-    <>
+    <OpenFolds.Provider value={folds}>
       <TopBar title="FinOps" subtitle="AI spend by cost centre, per month" />
       <PageBody>
         <Toolbar
@@ -225,7 +244,13 @@ export default function CostChargebackPage() {
         {closeError && !centrePanelShown && <Notice tone="error">{closeError}</Notice>}
 
         {isEmpty ? (
-          <Empty title={`No AI spend recorded for ${monthOptions.find(o => o.value === period)?.label ?? period}.`} />
+          <>
+            {!whole
+              ? <Notice tone="warn">{warningNotes[0]}</Notice>
+              : <Empty title={officeAlone || anthropicAlone ? `No spend to charge back for ${monthName}.` : `No AI spend recorded for ${monthName}.`} />}
+            {officeAlone && <OfficeSpendPanel data={officeFailed ? undefined : report.office} month={pastMonth} alone />}
+            {anthropicAlone && <AnthropicCostPanel data={anthropicFailed ? null : report.anthropicCost} month={pastMonth} alone />}
+          </>
         ) : (
           <>
             {/* 1. The answer: four figures */}
@@ -246,6 +271,7 @@ export default function CostChargebackPage() {
             {report.surfaces && (
               <WhereItGoes
                 surfaces={report.surfaces}
+                missing={report.missing}
                 openaiOnly={openaiOnly}
                 right={
                   <>
@@ -254,7 +280,7 @@ export default function CostChargebackPage() {
                         className="text-[13px] text-[#8F8F8F] tabular-nums cursor-help"
                         title={surfaceTokensTitle(report.surfaces)}
                       >
-                        {tokenCounts(report.surfaces.total.tokens)} this month
+                        {tokenCounts(report.surfaces.total.tokens)} {pastMonth ? `in ${pastMonth}` : 'this month'}
                       </span>
                     )}
                     {/* A long pricing note: wraps on narrow screens instead of widening the page. */}
@@ -281,7 +307,7 @@ export default function CostChargebackPage() {
                   closeButton={closeButton}
                 />
               </>
-            ) : !isEmpty ? <Panel title="By cost centre"><Muted>No spend is set against a cost centre this month.</Muted></Panel> : null}
+            ) : !isEmpty ? <Panel title="By cost centre"><Muted>No spend is set against a cost centre {pastMonth ? `in ${pastMonth}` : 'this month'}.</Muted></Panel> : null}
 
             {/* 4. Where to save: Spend Review's count, for the same month */}
             {wholeMonth && <WhereToSave peopleWithRoutes={peopleWithRoutes} period={period} />}
@@ -302,37 +328,37 @@ export default function CostChargebackPage() {
             {/* Self-gated on financeModelEfficiencyEnabled (route 404s when off: the section and its row hide). */}
             {wholeMonth && (
               <FinopsFold title="Model efficiency and cost drivers" hideWhenEmpty>
-                <ModelEfficiencySection period={period} />
+                <ModelEfficiencySection period={period} month={pastMonth} />
               </FinopsFold>
             )}
 
             {/* Claude in Office and Google: an estimate, never in the totals */}
             {officeShown ? (
               <FinopsFold title="Claude in Office and Google (estimate)">
-                <OfficeSpendPanel data={report.office} />
+                <OfficeSpendPanel data={report.office} month={pastMonth} />
               </FinopsFold>
             ) : officeFailed ? <FinopsFold title="Claude in Office and Google (estimate)"><Panel><Muted>{LOAD_FAILED}</Muted></Panel></FinopsFold> : null}
 
             {/* Anthropic's reported cost: by product and by person, never in the totals */}
             <FinopsFold title="Anthropic’s reported cost">
-              <AnthropicCostPanel data={(report.failed ?? []).includes('anthropic') ? null : report.anthropicCost ?? { source: 'none', byProduct: [], byPerson: [] }} />
+              <AnthropicCostPanel data={anthropicFailed ? null : report.anthropicCost ?? { source: 'none', byProduct: [], byPerson: [] }} month={pastMonth} />
             </FinopsFold>
 
-            <FinopsFold title="This month in cost and spend concentration">
+            <FinopsFold id="cost" title={`${pastMonth ?? 'This month'} in cost and spend concentration`}>
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                <InsightCard insight={report.insight ?? null} dataQualityNotes={dataQualityNotes} />
-                <ConcentrationCard costCentres={report.costCentres} grandTotalUsd={report.grandTotalUsd} openaiOnly={openaiOnly} />
+                <InsightCard insight={report.insight ?? null} dataQualityNotes={dataQualityNotes} month={pastMonth} />
+                <ConcentrationCard costCentres={report.costCentres} grandTotalUsd={report.grandTotalUsd} openaiOnly={openaiOnly} month={pastMonth} />
               </div>
             </FinopsFold>
 
             <FinopsFold title="Top spenders">
-              <Leaderboard leaderboard={report.leaderboard ?? []} period={period} openaiOnly={openaiOnly} spendReview={wholeMonth} />
+              <Leaderboard leaderboard={report.leaderboard ?? []} period={period} month={pastMonth} openaiOnly={openaiOnly} spendReview={wholeMonth} />
             </FinopsFold>
 
             <SeatsFold report={report} isCurrentMonth={isCurrentMonth} openai={openai} claudeShown={claudeShown} />
           </>
         )}
       </PageBody>
-    </>
+    </OpenFolds.Provider>
   );
 }

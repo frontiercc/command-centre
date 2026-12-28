@@ -108,5 +108,5 @@ export function pickTopRoute(candidates: SpendReviewTopRoute[]): SpendReviewTopR
 export function indexRoute(r: ReviewRoute, work: { workLabel: string; surface: ReviewSurface; workShare: number }): SpendReviewTopRoute {
   if (r.kind === 'tool') return { kind: 'tool', toolType: r.toolType, name: r.name, ...work, estSavingUsd: null };
   if (r.kind === 'context') return { kind: 'context', ...work, estSavingUsd: null };
-  return { kind: 'model', direction: r.direction, fromModel: r.fromModel, toModel: r.toModel, ...work, estSavingUsd: r.estSavingUsd };
+  return { kind: 'model', direction: r.direction, fromModel: r.fromModel, toModel: r.toModel, ...(r.longPrompts ? { longPrompts: r.longPrompts } : {}), ...work, estSavingUsd: r.estSavingUsd };
 }

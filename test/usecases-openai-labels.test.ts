@@ -16,7 +16,7 @@ describe('use case labels by product', () => {
 
   it('labels a use case surface', () => {
     expect(labelForUseCaseSurface('chat', { claude: true, openai: true })).toBe('Claude Chat');
-    expect(labelForUseCaseSurface('chat', null)).toBe('Chat');
+    expect(labelForUseCaseSurface('chat', null)).toBe('Claude Chat');
     expect(labelForUseCaseSurface('code', { claude: false, openai: true })).toBe('Codex');
   });
 

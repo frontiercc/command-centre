@@ -1199,6 +1199,8 @@ export const pulseClassifications = pgTable('pulse_classifications', {
     index('idx_pulse_class_tier').on(t.tier),
     index('idx_pulse_class_user_time').on(t.user_id, t.classified_at),
     index('idx_pulse_class_msg_occurred_at').on(t.msg_occurred_at),
+    // The hourly run finds what was graded since the last one by it.
+    index('idx_pulse_class_classified_at').on(t.classified_at),
     index('idx_pulse_class_msg_session').on(t.msg_session_id),
     unique('pulse_classifications_cowork_message_id_uq').on(t.cowork_message_id),
 ]);
@@ -1594,6 +1596,11 @@ export const useCaseWeekMatches = pgTable('use_case_week_matches', {
     week_start: bigint({ mode: 'number' }).notNull(),
     user_id: text().notNull(),
     session_id: text().notNull().default(''),
+    // Kept with the match (migration 0078): retention removes the session's own row first. NULL = not known.
+    product: text(),
+    active_secs: bigint({ mode: 'number' }),
+    // How far into a Claude Chat conversation active_secs goes, so time after a clean-up is added to it.
+    measured_to: bigint({ mode: 'number' }),
 }, (t) => [
     primaryKey({ columns: [t.use_case_id, t.week_start, t.user_id, t.session_id] }),
     foreignKey({ columns: [t.use_case_id], foreignColumns: [useCases.id], name: 'use_case_week_matches_use_case_id_fk' }).onDelete('cascade'),

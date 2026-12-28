@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
-import { groupDeptBoxes, surfaceLabels, type DeptBox, type SuggestionSurface } from '@/lib/usecases/dept-boxes';
+import { groupDeptBoxes, suggestionLabels, type DeptBox, type SuggestionSurface } from '@/lib/usecases/dept-boxes';
 import { getConnectedProducts } from '@/lib/sources/connected';
 import { productsOfSessions, type SuggestionProducts } from '@/lib/usecases/suggestion-format';
 
@@ -26,7 +26,7 @@ export interface SuggestionDraft {
   department: string | null; canvas: ProcessCanvas | null;
   /** Where a mined suggestion was found; null on older rows, all from Cowork. */
   surface: SuggestionSurface | null;
-  /** Its sessions by product (Claude, ChatGPT, Codex); null on rows stored without their sessions. */
+  /** Its sessions by product (Claude's, ChatGPT, Codex); null on rows stored without their sessions. */
   products: SuggestionProducts | null;
 }
 
@@ -87,22 +87,24 @@ async function claudeCodeIdsOf(rows: Row[]): Promise<Set<string>> {
   const found = (await client.select({ id: t.session_id }).from(t).where(inArray(t.session_id, ids))) as Array<{ id: string }>;
   return new Set(found.map(f => f.id));
 }
-/** Which of the rows' cited Claude sessions are known Cowork, Claude Chat or Office sessions (any non-code message). */
-async function claudeCoworkIdsOf(rows: Row[]): Promise<Set<string>> {
+/** Which of the rows' cited Claude sessions are known Claude Chat conversations, and which Cowork or Office sessions. */
+async function claudeWorkIdsOf(rows: Row[]): Promise<{ chatIds: Set<string>; coworkIds: Set<string> }> {
   const ids = [...new Set(rows.flatMap(r => citedIds(r.cited_sessions) ?? []))]
     .filter(id => !id.startsWith('chatgpt:') && !id.startsWith('codex:'));
-  if (ids.length === 0) return new Set();
+  const out = { chatIds: new Set<string>(), coworkIds: new Set<string>() };
+  if (ids.length === 0) return out;
   const client = await getTypedClient();
   const m = schema.coworkMessages;
-  const found = (await client.selectDistinct({ id: m.session_id }).from(m)
-    .where(and(inArray(m.session_id, ids), sql`COALESCE(${m.surface}, 'cowork') <> 'code'`))) as Array<{ id: string | null }>;
-  return new Set(found.map(f => f.id).filter((id): id is string => !!id));
+  const found = await client.selectDistinct({ id: m.session_id, surface: m.surface }).from(m)
+    .where(and(inArray(m.session_id, ids), sql`COALESCE(${m.surface}, 'cowork') <> 'code'`));
+  for (const f of found) if (f.id) (f.surface === 'chat' ? out.chatIds : out.coworkIds).add(f.id);
+  return out;
 }
 async function toDrafts(rows: Row[]): Promise<SuggestionDraft[]> {
-  const [codeIds, coworkIds] = await Promise.all([claudeCodeIdsOf(rows), claudeCoworkIdsOf(rows)]);
-  return rows.map(r => toDraft(r, codeIds, coworkIds));
+  const [codeIds, workIds] = await Promise.all([claudeCodeIdsOf(rows), claudeWorkIdsOf(rows)]);
+  return rows.map(r => toDraft(r, codeIds, workIds));
 }
-function toDraft(r: Row, claudeCodeIds: ReadonlySet<string>, coworkIds: ReadonlySet<string> = new Set()): SuggestionDraft {
+function toDraft(r: Row, claudeCodeIds: ReadonlySet<string>, workIds: { chatIds: ReadonlySet<string>; coworkIds: ReadonlySet<string> }): SuggestionDraft {
   return {
     id: r.id, signalKey: r.signal_key, title: r.title, description: r.description,
     matchingRule: JSON.parse(r.matching_rule), evidence: JSON.parse(r.evidence),
@@ -111,7 +113,7 @@ function toDraft(r: Row, claudeCodeIds: ReadonlySet<string>, coworkIds: Readonly
     surface: r.surface === 'code' ? 'code' : r.surface === 'cowork' ? 'cowork' : null,
     products: (() => {
       const ids = citedIds(r.cited_sessions);
-      return ids ? productsOfSessions(ids, claudeCodeIds, { coworkIds, surface: r.surface === 'code' ? 'code' : 'cowork' }) : null;
+      return ids ? productsOfSessions(ids, claudeCodeIds, { ...workIds, surface: r.surface === 'code' ? 'code' : 'cowork' }) : null;
     })(),
   };
 }
@@ -271,5 +273,6 @@ export async function listSuggestionTitlesByDepartment(department: string): Prom
 /** Open department suggestions, one box per department, alphabetical; Cowork and Claude Code
  *  suggestions are separate lists inside it, each ranked by people then sessions. */
 export async function listOpenDeptBoxes(): Promise<DeptProcessBox[]> {
-  return groupDeptBoxes(await listOpenSuggestions(), surfaceLabels(await getConnectedProducts()));
+  const open = await listOpenSuggestions();
+  return groupDeptBoxes(open, suggestionLabels(await getConnectedProducts(), open.some(s => (s.products?.chat ?? 0) > 0)));
 }

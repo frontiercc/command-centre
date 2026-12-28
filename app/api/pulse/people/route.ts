@@ -24,7 +24,8 @@ import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
-import { visibleVendor } from '@/lib/sources/openai-visibility';
+import { visibleOpenAi, visibleVendor } from '@/lib/sources/openai-visibility';
+import { hasOpenAiData } from '@/lib/dashboard/queries';
 import { vendorClause, vendorExpr } from '@/lib/dashboard/product-sql';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
 import { orgSummaryWindow } from '@/lib/pulse/org-window';
@@ -125,7 +126,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    return NextResponse.json({ list, window: quarterly ? 'quarter' : 'month', vendor, start, end, people, departmentOnly: deptOnly, tierNames: await getTierNames() });
+    return NextResponse.json({ list, window: quarterly ? 'quarter' : 'month', vendor, openaiPresent: await visibleOpenAi(hasOpenAiData()), start, end, people, departmentOnly: deptOnly, tierNames: await getTierNames() });
   } catch (err) {
     return errorResponse('api/pulse/people', err, { message: "Couldn't load the people behind this figure." });
   }

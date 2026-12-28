@@ -8,6 +8,7 @@ import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useSessionAccess } from '@/components/shared/useSessionRole';
+import { measuredTimeText } from '@/lib/usecases/value';
 import {
   PageBody, Toolbar, Panel, PanelFoot, Strip, Figure, T, Tag, Pill, Notice, Empty, Spark, cx, Muted,
 } from '@/components/precision/ui';
@@ -36,8 +37,8 @@ interface GovernanceBet {
 interface PlatformSessions { claude: number; openai: number | null }
 
 /** The same sessions, and their measured hours, per product; ChatGPT and Codex null while hidden. */
-interface ProductSessions { cowork: number; code: number; chatgpt: number | null; codex: number | null }
-interface ProductHours { cowork: number | null; code: number | null; chatgpt: number | null; codex: number | null }
+interface ProductSessions { cowork: number; code: number; chat: number; chatgpt: number | null; codex: number | null; unrecorded: number }
+interface ProductHours { cowork: number | null; code: number | null; chat: number | null; chatgpt: number | null; codex: number | null; unrecorded: number | null }
 
 
 interface GovernanceWorkflow {
@@ -92,15 +93,17 @@ function fmtHours(n: number): string {
   return n.toLocaleString('en-US', { maximumFractionDigits: 1 });
 }
 
-function fmtSplitHours(n: number): string {
-  return `${n.toLocaleString('en-GB', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}h`;
+/** Measured hours, as the use case's own page shows them. */
+function fmtMeasured(hours: number): string {
+  return measuredTimeText(Math.round(hours * 3600));
 }
 
 const PRODUCTS: Array<[keyof ProductSessions, string]> = [
-  ['cowork', 'Claude Cowork'], ['code', 'Claude Code'], ['chatgpt', 'ChatGPT'], ['codex', 'Codex'],
+  ['cowork', 'Claude Cowork'], ['code', 'Claude Code'], ['chat', 'Claude Chat'], ['chatgpt', 'ChatGPT'], ['codex', 'Codex'],
+  ['unrecorded', 'Product not recorded'],
 ];
 
-/** The products with sessions, in the order Claude Cowork, Claude Code, ChatGPT, Codex. */
+/** The products with sessions, in the order above. */
 function productsWithSessions(p: ProductSessions | undefined): Array<[keyof ProductSessions, string, number]> {
   if (!p) return [];
   return PRODUCTS.flatMap(([k, label]) => {
@@ -120,11 +123,10 @@ function sessionsSplit(p: ProductSessions | undefined): string | null {
  * one whose sessions carry no measured time reads "not measured".
  */
 function hoursSplit(h: ProductHours | undefined, s: ProductSessions | undefined): string | null {
-  const with_ = productsWithSessions(s);
-  if (!h || with_.length === 0) return null;
-  return with_.map(([k, label]) => {
+  if (!h || productsWithSessions(s).length === 0) return null;
+  return PRODUCTS.filter(([k]) => (s?.[k] ?? 0) > 0 || h[k] !== null).map(([k, label]) => {
     const hours = h[k];
-    return hours !== null ? `${label} ${fmtSplitHours(hours)}` : `${label} not measured`;
+    return hours !== null ? `${label} ${fmtMeasured(hours)}` : `${label} not measured`;
   }).join(' · ');
 }
 
@@ -218,7 +220,7 @@ function BetsPanel({ bets, minutesPerSession }: { bets: GovernanceBet[]; minutes
                     </td>
                     <td className={cx(T.tdRight, 'whitespace-nowrap')}>
                       {bet.measured.hours != null
-                        ? <span className="text-[#1F6F8B]">{fmtHours(bet.measured.hours)} h</span>
+                        ? <span className="text-[#1F6F8B]">{fmtMeasured(bet.measured.hours)}</span>
                         : <span className="text-[#8F8F8F]">Not measured</span>}
                       {split(bet) && (
                         <div className="text-[13px] tabular-nums text-[#1F6F8B] mt-0.5">{onePerLine(hoursSplit(bet.measured.productHours, bet.measured.productSessions))}</div>
@@ -295,7 +297,7 @@ function WorkflowsByLifecycle({ workflows, total }: { workflows: GovernanceWorkf
                   </td>
                   <td className={cx(T.tdRight, 'whitespace-nowrap')}>
                     {wf.measuredHours != null ? (
-                      <span className="text-[#1F6F8B]">{fmtHours(wf.measuredHours)} h</span>
+                      <span className="text-[#1F6F8B]">{fmtMeasured(wf.measuredHours)}</span>
                     ) : (
                       <span className="text-[#8F8F8F]">Not measured</span>
                     )}

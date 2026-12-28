@@ -56,7 +56,7 @@ afterAll(async () => cleanup?.());
 interface Row {
   id: string;
   lifecycle: string | null;
-  productSessions: { cowork: number; code: number; chatgpt: number | null; codex: number | null };
+  productSessions: { cowork: number; code: number; chat: number; chatgpt: number | null; codex: number | null };
   sessionsThisWeek: number;
 }
 

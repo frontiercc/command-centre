@@ -16,6 +16,7 @@ import {
 } from '@/lib/finance/spend-review';
 import { mainModel, bySpend, spendsWithout } from '@/lib/finance/spend-review/tally';
 import { withPersonSpend } from '@/lib/finance/spend-review/model-advice';
+import { deriveFlag } from '@/lib/finance/model-efficiency/flag';
 import { summariseScheduledTask } from '@/lib/finance/spend-review/scheduled-tasks';
 import { toolKey } from '@/lib/finance/spend-review/peers';
 import { routesFor } from '@/lib/finance/spend-review/routes';
@@ -209,6 +210,32 @@ describe('deriveModelFit', () => {
     const { advice, trial } = deriveModelFit('cowork', you, colleagues, USAGE(OPUS), rates(OPUS, SONNET, HAIKU));
     expect(advice).toMatchObject({ direction: 'save', toModel: SONNET });
     expect(trial).toBeNull();
+  });
+
+  it('says long prompts cost more on Haiku 5.5, and prices them so where the work re-reads heavily', () => {
+    const NEW = 'claude-haiku-5-5'; // $0.10 / $0.50, five times that on prompts over 100,000 tokens
+    const you = new Map([[OPUS, tally(6, 1, () => ({ spend: 10, produced: true, tier: 2 }))]]);
+    const short = deriveModelFit('cowork', you, new Map(), USAGE(OPUS), rates(OPUS, NEW)).trial!;
+    // Opus $75, Haiku 5.5 $1.50.
+    expect(short).toMatchObject({ toModel: NEW, longPrompts: 'noted' });
+    expect(short.estSavingUsd).toBeCloseTo(73.5, 5);
+    // 100M re-read tokens: Opus $50 of $75 is re-reading. Haiku 5.5 is $0.10 x 5 in, $0.50 x 5 out, $0.01 x 5 re-read.
+    const heavy = new Map([[OPUS, { inputTokens: 0, outputTokens: 1_000_000, cacheReadTokens: 100_000_000, cacheCreationTokens: 0 }]]);
+    const long = deriveModelFit('cowork', you, new Map(), heavy, rates(OPUS, NEW)).trial!;
+    expect(long).toMatchObject({ toModel: NEW, longPrompts: 'priced' });
+    expect(long.estSavingUsd).toBeCloseTo(75 - 7.5, 5);
+    expect(long.priceRatio).toBeCloseTo(3 / 30, 5);
+    expect(deriveModelFit('cowork', you, new Map(), heavy, rates(OPUS, HAIKU)).trial).not.toHaveProperty('longPrompts');
+  });
+
+  it('works out FinOps savings on Haiku 5.5 the same way', () => {
+    const NEW = 'claude-haiku-5-5';
+    const flag = (usage: ReturnType<typeof USAGE>) => deriveFlag({ totalSpendUsd: 75 }, { friction: null, sessionCount: 10 }, [OPUS, NEW], usage, rates(OPUS, NEW), { checkFriction: false }, new Map([[OPUS, 75]]))!;
+    expect(flag(USAGE(OPUS))).toMatchObject({ targetModel: NEW, longPrompts: 'noted' });
+    expect(flag(USAGE(OPUS)).estCeilingUsd).toBeCloseTo(73.5, 5);
+    const heavy = new Map([[OPUS, { inputTokens: 0, outputTokens: 1_000_000, cacheReadTokens: 100_000_000, cacheCreationTokens: 0 }]]);
+    expect(flag(heavy)).toMatchObject({ targetModel: NEW, longPrompts: 'priced' });
+    expect(flag(heavy).estCeilingUsd).toBeCloseTo(67.5, 5);
   });
 
   it('suggests nothing when the saving would be under the monthly minimum', () => {

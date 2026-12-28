@@ -4,6 +4,7 @@
 // The "worth reviewing" flag and its thresholds.
 import type { ModelRates, TokenUsage } from '@/lib/pulse/code/rates';
 import { rankModelsByPrice, nextCheaperInUse, estimateCeilingUsd } from '@/lib/finance/model-tiering';
+import { movePricing } from '@/lib/finance/spend-review/model-advice';
 import type { OpportunityFlag } from '@/lib/finance/model-efficiency/types';
 
 // ─── Tuning constants (not admin-editable in v1 — calibrate against real
@@ -70,11 +71,13 @@ export function deriveFlag(
   }
 
   const targetModel = nextCheaperInUse(premiumModel, modelsInUse, rates);
+  const move = movePricing(premiumModel, premiumUsage, rates);
   const estCeilingUsd = targetModel && premiumUsage
-    ? estimateCeilingUsd(premiumUsage, premiumModel, targetModel, rates)
+    ? estimateCeilingUsd(premiumUsage, premiumModel, targetModel, move.rates)
     : null;
 
   const flag: OpportunityFlag = { premiumModel, premiumShare, targetModel, estCeilingUsd };
+  if (targetModel && estCeilingUsd !== null) Object.assign(flag, move.longPrompts(targetModel));
   if (opts.checkFriction === false) flag.shareBasedOnly = true;
   return flag;
 }

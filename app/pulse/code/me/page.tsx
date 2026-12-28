@@ -24,6 +24,7 @@ import PriorPeriodBadge, { priorPeriodChange } from '@/components/pulse/code/Pri
 import { PageBody, Toolbar, Panel, Tag, Empty, Muted, Notice, B, LOAD_FAILED } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
 import ReplyOutcomesPanel from '@/components/pulse/ReplyOutcomesPanel';
+import { useFigures } from '@/components/shared/useFigures';
 import { DEVELOPER_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 import { UNLINKED_TITLE } from '@/lib/pulse/unlinked';
 
@@ -166,27 +167,29 @@ function MyCodePulseContent() {
   const [data, setData] = useState<MeData | null>(null);
   // One period for the page, as on Work Pulse.
   const [period, setPeriod] = useState<PulsePeriod>('quarter');
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
   const [vendor, setVendor, vendorReady] = useVendor();
   const openaiOnly = useOpenAiOnly();
+  // Whether the figures held are this person's in this view.
+  const chosen = `${vendor}|${viewUserId ?? ''}`;
+  const [state, begin] = useFigures(chosen);
   // The view: Codex's own when it is the only coding tool connected.
   const codexView = !!data?.codexPresent || openaiOnly;
 
   useEffect(() => {
     if (!vendorReady) return; // the saved view is read after the page loads
+    const request = begin(chosen);
     const qs = new URLSearchParams({ vendor });
     if (viewUserId) qs.set('userId', viewUserId);
     fetch(`/api/pulse/code/me?${qs.toString()}&period=${period}`)
       .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
-      .then(d => { setData(d); setFailed(false); })
-      .catch(() => setFailed(true))
-      .finally(() => setLoading(false));
-  }, [viewUserId, vendor, vendorReady, period]);
+      .then(d => { if (request.current()) { setData(d); request.ready(); } })
+      .catch(() => { if (request.current()) request.failed(); });
+  }, [viewUserId, vendor, vendorReady, period, chosen, begin]);
 
-  if (loading) return <LoadingSpinner />;
+  if (!data && state === 'loading') return <LoadingSpinner />;
 
   const who: Who = { you: !viewUserId, name: viewName || 'This person' };
+  const loadFailed = <Notice tone="error" title="Couldn’t load this page.">Try refreshing the page.</Notice>;
 
   return (
     <>
@@ -199,10 +202,10 @@ function MyCodePulseContent() {
             : (viewUserId ? 'Per-user Claude Code activity' : 'Your Claude Code activity, spend, and autonomy')}
       />
       <PageBody className="dash-compact">
-        {failed ? (
+        {!data ? (
           // A failed load is said as one, never shown as an unlinked account.
-          <Notice tone="error" title="Couldn’t load this page.">Try refreshing the page.</Notice>
-        ) : !data?.userId ? (
+          loadFailed
+        ) : state === 'ready' && !data.userId ? (
           <Empty title={UNLINKED_TITLE} />
         ) : (
           <>
@@ -210,7 +213,7 @@ function MyCodePulseContent() {
               <Toolbar>
                 <span className="flex flex-wrap items-center gap-3">
                   <VendorSwitch vendor={vendor} onChange={setVendor} openaiPresent={data.codexPresent ?? false} labels={DEVELOPER_PULSE_VENDOR_LABELS} />
-                  {data.canSeeSpendReview && (
+                  {state === 'ready' && data.canSeeSpendReview && data.userId && (
                     <Link href={`/finops/spend-review/${encodeURIComponent(data.userId)}`} className={B.link}>
                       {viewUserId ? 'Spend review' : 'Your spend review'}
                     </Link>
@@ -219,6 +222,8 @@ function MyCodePulseContent() {
               </Toolbar>
             )}
 
+            {/* Figures read for another view or person are never shown under this one's name. */}
+            {state !== 'ready' ? (state === 'failed' ? loadFailed : <LoadingSpinner />) : (<>
             {/* 1. The coding work of the period */}
             {data.periodWork ? (
               <CodeWorkPanel
@@ -277,6 +282,7 @@ function MyCodePulseContent() {
             </div>
 
             <ReplyOutcomesPanel surface="code" scope="me" userId={viewUserId} vendor={codexView ? vendor : 'claude'} />
+            </>)}
           </>
         )}
       </PageBody>

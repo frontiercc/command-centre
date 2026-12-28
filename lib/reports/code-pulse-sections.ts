@@ -18,10 +18,11 @@
 // colour, and prose has to carry it in words.
 import { getCodeWorkTypeLabeller } from '@/lib/pulse/code/tier-config';
 import { visibleOpenAi } from '@/lib/sources/openai-visibility';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { ORG_SCOPE_ID } from '@/lib/pulse/code/aggregator';
+import { ROLLING_WINDOW_DAYS } from '@/lib/pulse/code/aggregator/shared';
 import { computeEngagedHours } from '@/lib/pulse/code/framework';
 import { hasCodexData, readCodeMetrics, codeSessionVendor } from '@/lib/pulse/code/vendor-view';
 import type { Vendor } from '@/lib/dashboard/vendor';
@@ -84,6 +85,10 @@ export function perUnit(total: number | null, units: number): number | null {
   return total / units;
 }
 
+/** The window every figure in the section covers. */
+const WINDOW_LINE = `Every figure covers the last ${ROLLING_WINDOW_DAYS} days.`;
+const NOTHING_CLASSIFIED = `No sessions from the last ${ROLLING_WINDOW_DAYS} days have been classified yet, so no work mix is available.`;
+
 /** One product's measured table. Codex sends no engaged time, lines, pull requests or edit decisions. */
 function measuredTable(f: CodePulseFacts, codex: boolean): string {
   const acceptance = safeRatio(f.editAccept, f.editAccept + f.editReject);
@@ -108,7 +113,7 @@ function measuredTable(f: CodePulseFacts, codex: boolean): string {
 
 function judgedText(f: CodePulseFacts): string {
   return f.workMix.length === 0 && f.tierMix.length === 0
-    ? 'No sessions have been classified yet, so no work mix is available.'
+    ? NOTHING_CLASSIFIED
     : `${f.workMix.length > 0
         ? `Work mix: ${f.workMix.map(w => `${w.workType} (${int(w.count)})`).join('; ')}.`
         : ''}${f.workMix.length > 0 && f.tierMix.length > 0 ? '\n\n' : ''}${f.tierMix.length > 0
@@ -127,7 +132,7 @@ export function renderCodePulseSection(f: CodePulseFacts, codex: CodePulseFacts 
       : `### ${name}\n\nNo ${name} metrics have been computed yet.`;
     return `## Developer Pulse
 
-Claude Code and Codex are shown separately: Codex's figures come from OpenAI's Compliance API and carry no engaged time, lines of code, pull requests or edit decisions.
+Claude Code and Codex are shown separately: Codex's figures come from OpenAI's Compliance API and carry no engaged time, lines of code, pull requests or edit decisions. ${WINDOW_LINE}
 
 ${part('Claude Code', f, false)}
 
@@ -144,7 +149,7 @@ No Developer Pulse metrics have been computed yet. This means either no Claude C
   const acceptance = safeRatio(f.editAccept, f.editAccept + f.editReject);
 
   const judged = f.workMix.length === 0 && f.tierMix.length === 0
-    ? 'No sessions have been classified yet, so no work mix is available.'
+    ? NOTHING_CLASSIFIED
     : `${f.workMix.length > 0
         ? `Work mix: ${f.workMix.map(w => `${w.workType} (${int(w.count)})`).join('; ')}.`
         : ''}${f.workMix.length > 0 && f.tierMix.length > 0 ? '\n\n' : ''}${f.tierMix.length > 0
@@ -152,6 +157,8 @@ No Developer Pulse metrics have been computed yet. This means either no Claude C
         : ''}`;
 
   return `## Developer Pulse
+
+${WINDOW_LINE}
 
 ### Measured
 
@@ -187,7 +194,7 @@ export async function buildCodePulseSection(): Promise<string> {
   return renderCodePulseSection(await factsFor('claude', true), await factsFor('openai', true));
 }
 
-/** One view's facts: the latest rolling org row and its classified sessions (Codex sessions are 'codex:' ids). */
+/** One view's facts: the latest rolling org row and the classified sessions active in its window (Codex sessions are 'codex:' ids). */
 async function factsFor(vendor: Vendor, codexPresent: boolean): Promise<CodePulseFacts> {
   const db = await getTypedClient();
   const rows = await readCodeMetrics(vendor, codexPresent, (t, only) => db
@@ -202,18 +209,22 @@ async function factsFor(vendor: Vendor, codexPresent: boolean): Promise<CodePuls
 
   const csc = schema.codeSessionClassifications;
   const codeLabel = await getCodeWorkTypeLabeller();
-  const sessionsOf = codeSessionVendor(csc.session_id, vendor);
+  const css = schema.codeSessionStats;
+  // The row's own window, by the session's last activity, as everywhere in Developer Pulse.
+  const inWindow = and(eq(csc.status, 'classified'), gte(css.last_at, row.period_start), codeSessionVendor(csc.session_id, vendor));
   const [workMixRows, tierRows] = await Promise.all([
     db
       .select({ workType: csc.work_type, count: sql<number | string>`count(*)` })
       .from(csc)
-      .where(and(eq(csc.status, 'classified'), sessionsOf))
+      .innerJoin(css, eq(css.session_id, csc.session_id))
+      .where(inWindow)
       .groupBy(csc.work_type)
       .orderBy(desc(sql`count(*)`)),
     db
       .select({ tier: csc.tier, count: sql<number | string>`count(*)` })
       .from(csc)
-      .where(and(eq(csc.status, 'classified'), sessionsOf))
+      .innerJoin(css, eq(css.session_id, csc.session_id))
+      .where(inWindow)
       .groupBy(csc.tier)
       .orderBy(csc.tier),
   ]);

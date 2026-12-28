@@ -50,7 +50,7 @@ export function DoThis({ items, name, whose, when }: { items: RouteItem[]; name:
             <span className="mt-0.5 shrink-0"><Tag tone="measured">{routeKind(r)}</Tag></span>
             <span className="min-w-0">
               <span className="text-[#666666]">For {w.label} in {sn(w.surface)} ({pct(w.share)} of {whose} spend):</span>{' '}
-              <RouteText r={r} name={name} surface={w.surface} />
+              <RouteText r={r} name={name} surface={w.surface} when={when} />
             </span>
           </div>
         ))

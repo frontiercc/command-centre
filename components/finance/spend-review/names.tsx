@@ -28,6 +28,11 @@ export function useTierNames(surface: Surface): TierNames {
   return tierNamesOr(surface === 'cowork' || surface === 'chatgpt' ? names?.cowork : names?.code);
 }
 
+/** Stands in for a first name when only an email is known. */
+export const THIS_PERSON = 'This person';
+/** The name inside a sentence: "this person" once it is not the first word. */
+export const inSentence = (name: string) => (name === THIS_PERSON ? 'this person' : name);
+
 /** Surface as a neutral mono tag: on these pages violet means AI-judged and blue means measured. */
 export function SurfacePill({ surface }: { surface: Surface }) {
   return <Tag>{useSurfaceName()(surface)}</Tag>;

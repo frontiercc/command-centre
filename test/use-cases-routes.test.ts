@@ -689,7 +689,7 @@ describe('GET /api/use-cases — sessions by vendor (register column)', () => {
       VALUES (?, ?, 'Work and what it produces.', 'confirmed', 'piloting', 'planned', 1, 1)`, [id, `UC ${id}`]);
   }
 
-  it('counts each matched session under its vendor, only when its session row exists', async () => {
+  it('counts each matched session once, under its product, also when its own row is gone', async () => {
     await enableUseCases();
     const { weekStart } = await import('@/lib/pulse/period');
     const now = Math.floor(Date.now() / 1000);
@@ -709,8 +709,9 @@ describe('GET /api/use-cases — sessions by vendor (register column)', () => {
     await sql.run(`INSERT INTO chatgpt_session_time (session_id, user_id, source, first_at, last_at, computed_at) VALUES ('chatgpt:a', 'u1', 'chatgpt_work', 1, 2, 1)`);
     await match('codex:b');
     await sql.run(`INSERT INTO code_session_stats (session_id, first_at, last_at, computed_at) VALUES ('codex:b', 1, 2, 1)`);
-    // A matched session with no session row is not counted, as on the use case page
+    // Clean-up removes a session's row long before its match: its id still says ChatGPT, and nothing says what 'gone' was
     await match('chatgpt:nostats');
+    await match('gone');
 
     const { GET } = await import('../app/api/use-cases/route');
     const res = await GET(makeRequest('/api/use-cases'));
@@ -718,9 +719,9 @@ describe('GET /api/use-cases — sessions by vendor (register column)', () => {
     const body = await res.json();
     expect(Array.isArray(body)).toBe(true);
     const row = body.find((r: { id: string }) => r.id === 'uc-plat');
-    expect(row.platformSessions).toEqual({ claude: 2, openai: 2 });
+    expect(row.platformSessions).toEqual({ claude: 3, openai: 3 });
     // The register column shows the same sessions per product.
-    expect(row.productSessions).toEqual({ cowork: 1, code: 1, chatgpt: 1, codex: 1 });
+    expect(row.productSessions).toEqual({ cowork: 1, code: 1, chat: 0, chatgpt: 2, codex: 1, unrecorded: 1 });
     // Leave nothing that would block the shared clean-up of users
     await sql.exec(`DELETE FROM cowork_session_stats WHERE session_id = 'cw-1'`);
     await sql.exec(`DELETE FROM cowork_sessions WHERE id = 'cw-1'`);
@@ -737,6 +738,6 @@ describe('GET /api/use-cases — sessions by vendor (register column)', () => {
     const body = await (await GET(makeRequest('/api/use-cases'))).json();
     const row = body.find((r: { id: string }) => r.id === 'uc-empty');
     expect(row.platformSessions).toEqual({ claude: 0, openai: null });
-    expect(row.productSessions).toEqual({ cowork: 0, code: 0, chatgpt: null, codex: null });
+    expect(row.productSessions).toEqual({ cowork: 0, code: 0, chat: 0, chatgpt: null, codex: null, unrecorded: 0 });
   });
 });

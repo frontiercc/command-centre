@@ -23,6 +23,8 @@ export interface InsightFacts {
 export interface InsightCardProps {
   insight: { facts: InsightFacts; narrative: string | null } | null;
   dataQualityNotes: string[];
+  /** The past month shown ("October 2026"); absent for this month. */
+  month?: string;
 }
 
 const fmtUsd = usdWhole;
@@ -36,7 +38,7 @@ function vsLastMonth(pct: number): string {
 }
 
 /** Deterministic bullets derived from server facts — no invented numbers. */
-function buildFactBullets(facts: InsightFacts, dataQualityNotes: string[]): string[] {
+function buildFactBullets(facts: InsightFacts, dataQualityNotes: string[], month?: string): string[] {
   const bullets: string[] = [];
 
   if (facts.biggestMover) {
@@ -65,19 +67,19 @@ function buildFactBullets(facts: InsightFacts, dataQualityNotes: string[]): stri
   if (dataQualityNotes.length > 0) {
     bullets.push(...dataQualityNotes);
   } else if (facts.dataQuality.unallocatedPct === 0 && facts.dataQuality.unpricedModelCount === 0) {
-    bullets.push('No data-quality issues this month: every dollar is priced and allocated.');
+    bullets.push(`No data-quality issues ${month ? `in ${month}` : 'this month'}: every dollar is priced and allocated.`);
   }
 
   return bullets;
 }
 
-export default function InsightCard({ insight, dataQualityNotes }: InsightCardProps) {
+export default function InsightCard({ insight, dataQualityNotes, month }: InsightCardProps) {
   const facts = insight?.facts ?? null;
   const narrative = insight?.narrative;
-  const bullets = facts ? buildFactBullets(facts, dataQualityNotes) : dataQualityNotes;
+  const bullets = facts ? buildFactBullets(facts, dataQualityNotes, month) : dataQualityNotes;
 
   return (
-    <Panel title="This month in cost" flush>
+    <Panel title={`${month ?? 'This month'} in cost`} flush>
       {bullets.length > 0 && (
         <ul className="m-0 p-0 list-none">
           {bullets.map((b, i) => (

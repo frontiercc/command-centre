@@ -39,10 +39,16 @@ export const productName = (p: string) => PRODUCT_NAMES[p] ?? p.replace(/_/g, ' 
 const fmtUsd = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const PEOPLE_SHOWN = 10;
 
-export default function AnthropicCostPanel({ data }: { data: AnthropicCostData | null | undefined }) {
+export default function AnthropicCostPanel({ data, month, alone = false }: {
+  data: AnthropicCostData | null | undefined;
+  /** The past month shown ("October 2026"); absent for this month. */
+  month?: string;
+  /** Shown with no totals above it. */
+  alone?: boolean;
+}) {
   const [allPeople, setAllPeople] = useState(false);
   const title = 'Anthropic\u2019s reported cost';
-  const subtitle = 'This month, not included in the totals above';
+  const subtitle = `${month ?? 'This month'}${alone ? '' : ', not included in the totals above'}`;
 
   if (!data) return <Panel title={title} subtitle={subtitle}><Muted>{LOAD_FAILED}</Muted></Panel>;
   if (data.source === 'none') {
@@ -54,7 +60,7 @@ export default function AnthropicCostPanel({ data }: { data: AnthropicCostData |
   }
   const demo = data.source === 'mock' ? <Tag tone="warn">Demo data</Tag> : undefined;
   if (data.byProduct.length === 0) {
-    return <Panel title={title} badge={demo} subtitle={subtitle}><Muted>Anthropic reports no cost for this month yet.</Muted></Panel>;
+    return <Panel title={title} badge={demo} subtitle={subtitle}><Muted>Anthropic reports no cost for {month ?? 'this month yet'}.</Muted></Panel>;
   }
 
   const total = data.byProduct.reduce((n, p) => n + p.usd, 0);
@@ -92,7 +98,7 @@ export default function AnthropicCostPanel({ data }: { data: AnthropicCostData |
 
       <Panel title="By person" badge={demo} subtitle={subtitle} flush>
         {data.byPerson.length === 0 ? (
-          <div className="p-3"><Muted>Anthropic reports no cost by person for this month.</Muted></div>
+          <div className="p-3"><Muted>Anthropic reports no cost by person for {month ?? 'this month'}.</Muted></div>
         ) : (
           <>
             <div className="overflow-x-auto">

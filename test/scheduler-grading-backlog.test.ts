@@ -34,7 +34,7 @@ vi.mock('@/lib/ingestion/job-runs', () => ({
 
 // ── Every other job module: inert stubs ──
 vi.mock('@/lib/anthropic/analytics', () => ({ ingestAnalyticsSnapshots: vi.fn().mockResolvedValue({ snapshotsUpserted: 0, errors: [] }) }));
-vi.mock('@/lib/retention/cleanup', () => ({ runRetentionCleanup: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@/lib/retention/job', () => ({ runRetentionJob: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@/lib/db/admin-queries', () => ({ deleteExpiredSessions: vi.fn().mockResolvedValue(0) }));
 vi.mock('@/lib/pulse/classifier', () => ({ runClassifierJob: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@/lib/pulse/audit/cycle', () => ({ runAuditDrawJob: vi.fn().mockResolvedValue({ drawn: false, period: '' }) }));

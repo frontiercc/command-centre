@@ -17,6 +17,12 @@ export interface BetCalibration {
 
 export const WORKING_HOURS_PER_YEAR = 1800;
 
+/** Measured time, as every use case page shows it: hours to one decimal, or minutes when under 0.1h, so a real minute never reads "0.0h". */
+export function measuredTimeText(secs: number): string {
+  if (secs > 0 && secs < 360) return `${Math.max(1, Math.round(secs / 60))}m`;
+  return `${(secs / 3600).toLocaleString('en-GB', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}h`;
+}
+
 /** Sum of matched sessions over the measured weeks provided (absent weeks are simply not in the array). */
 export function sumMeasuredSessions(weeks: WeekActivity[]): number {
   return weeks.reduce((acc, w) => acc + w.sessionCount, 0);

@@ -16,7 +16,8 @@ import type { PulsePeriod } from '@/lib/pulse/period-shape';
 import type { TierNames } from '@/lib/pulse/tier-names';
 import { PageBody, Toolbar, Panel, Notice, Empty, Muted, B, cx, LOAD_FAILED } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
-import { DEVELOPER_PULSE_VENDOR_LABELS } from '@/lib/dashboard/vendor';
+import { useFigures } from '@/components/shared/useFigures';
+import { DEVELOPER_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 import { sortByLabel } from '@/lib/ui/alphabetical';
 
 interface DeptListRow {
@@ -50,6 +51,8 @@ function DeptContent() {
 
   const [depts, setDepts] = useState<DeptListRow[]>([]);
   const [deptsLoading, setDeptsLoading] = useState(true);
+  /** The view `depts` was read for. */
+  const [deptsView, setDeptsView] = useState<Vendor | null>(null);
   const [detail, setDetail] = useState<DeptDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,15 +65,18 @@ function DeptContent() {
   const codexView = codexPresent || openaiOnly;
 
   const selectedDept = searchParams.get('dept') ?? '';
+  // Whether the figures held are this department's in this view.
+  const [state, begin] = useFigures(`${vendor}|${selectedDept}`);
   // What the switch's view covers, for the empty states.
   const viewLabel = vendor === 'openai' ? 'Codex' : codexView && vendor === 'all' ? 'coding' : 'Claude Code';
   // A department missing from the picker has no activity in this view; its
   // page is not shown, so no figure from another view stands under the name.
-  const notInView = !deptsLoading && selectedDept !== '' && !depts.some(d => d.department === selectedDept);
+  const notInView = !deptsLoading && deptsView === vendor && selectedDept !== '' && !depts.some(d => d.department === selectedDept);
 
   // Load the department list for the dropdown
   useEffect(() => {
     if (!vendorReady) return; // the saved view is read after the page loads
+    let current = true; // false once another view is chosen: its answer is not this one's
     fetch(`/api/pulse/code/depts?vendor=${vendor}`)
       .then(async r => {
         const d = await r.json().catch(() => ({}));
@@ -78,6 +84,8 @@ function DeptContent() {
         return d;
       })
       .then(d => {
+        if (!current) return;
+        setDeptsView(vendor);
         setCodexPresent(!!d.codexPresent);
         const list: DeptListRow[] = d.depts ?? [];
         setDepts(list);
@@ -87,13 +95,15 @@ function DeptContent() {
           router.replace(`/pulse/code/dept?${params.toString()}`);
         }
       })
-      .catch(e => setError(e.message))
-      .finally(() => setDeptsLoading(false));
+      .catch(e => { if (current) setError(e.message); })
+      .finally(() => { if (current) setDeptsLoading(false); });
+    return () => { current = false; };
   }, [vendor, vendorReady, period]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadDept = useCallback((dept: string) => {
     if (!vendorReady) return; // the saved view is read after the page loads
     if (!dept) return;
+    const request = begin(`${vendor}|${dept}`);
     setDetailLoading(true);
     // A refusal (no department assigned, or another department) shows the
     // server's message; storing it as the department's data would crash the
@@ -104,10 +114,10 @@ function DeptContent() {
         if (!r.ok) throw new Error(d.message || (r.status === 403 ? 'You can only view your own department.' : d.error) || "Couldn't load this page. Try again.");
         return d;
       })
-      .then(d => { setError(null); setDetail(d); })
-      .catch(e => { setDetail(null); setError(e.message); })
-      .finally(() => setDetailLoading(false));
-  }, [vendor, vendorReady, period]);
+      .then(d => { if (request.current()) { setError(null); setDetail(d); request.ready(); } })
+      .catch(e => { if (request.current()) { setDetail(null); setError(e.message); request.failed(); } })
+      .finally(() => { if (request.current()) setDetailLoading(false); });
+  }, [vendor, vendorReady, period, begin]);
 
   useEffect(() => {
     if (selectedDept) loadDept(selectedDept);
@@ -155,7 +165,7 @@ function DeptContent() {
         </Toolbar>
 
         {error && <Notice tone="error">{error}</Notice>}
-        {detailLoading && <LoadingSpinner />}
+        {(detailLoading || (selectedDept && state === 'loading')) && <LoadingSpinner />}
 
         {!detailLoading && notInView && (
           <Empty title={`No ${viewLabel} activity in ${selectedDept}`}>
@@ -163,7 +173,7 @@ function DeptContent() {
           </Empty>
         )}
 
-        {!detailLoading && !notInView && detail && (
+        {!detailLoading && !notInView && state === 'ready' && detail && (
           <>
             {detail.periodWork ? (
               <CodeWorkPanel

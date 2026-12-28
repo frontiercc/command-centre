@@ -34,12 +34,16 @@ export default function SeatsFold({ report, isCurrentMonth, openai, claudeShown 
               ) : (
                 <>ChatGPT: {report.chatgptSeats.licensed} seats. Add the seat price in Admin → System → FinOps to see the licence cost.</>
               )}
-              {' '}{report.chatgptSeats.activeUsers30d} of {report.chatgptSeats.licensed} seats used ChatGPT in the last 30 days.
+              {' '}{report.chatgptSeats.activeUsers30d > report.chatgptSeats.licensed
+                ? `${report.chatgptSeats.activeUsers30d} people used ChatGPT in the last 30 days, more than the ${report.chatgptSeats.licensed} seats entered.`
+                : `${report.chatgptSeats.activeUsers30d} of ${report.chatgptSeats.licensed} seats used ChatGPT in the last 30 days.`}
             </p>
           )}
           {report.seats != null && isCurrentMonth && claudeShown && (
             <p className="m-0 text-[#4D4D4D]">
-              {report.seats.unused === 0 ? (
+              {report.seats.activeUsers30d > report.seats.licensed ? (
+                `${report.seats.activeUsers30d} people used Claude in the last 30 days, more than the ${report.seats.licensed} licensed seats.`
+              ) : report.seats.unused === 0 ? (
                 openai ? 'All licensed Claude seats active in the last 30 days.' : 'All licensed seats active in the last 30 days.'
               ) : (
                 <>

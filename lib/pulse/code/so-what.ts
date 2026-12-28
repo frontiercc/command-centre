@@ -83,6 +83,8 @@ export interface Card {
   decided: Decided | null;
   /** Set instead of a recommendation when the figures cannot answer the question. */
   refusal: string | null;
+  /** The page that shows the work behind the card, for its team. Null when no page does. */
+  link: string | null;
 }
 
 /** The question a leader is asking. Nothing is answered until one is picked. */
@@ -241,6 +243,7 @@ export function hireCard(g: OutputGroups, hires: number, decision: DecisionRecor
       : { go: `Approve the ${hires === 1 ? 'hire' : 'hires'}`, hold: 'Hold anyway' },
     decided: decidedFrom(decision, g, nowS, w),
     refusal,
+    link: `/pulse/code/dept?dept=${encodeURIComponent(g.department)}`,
   };
 }
 
@@ -286,6 +289,7 @@ export function backfillCard(g: OutputGroups, decision: DecisionRecord | undefin
       : { go: 'Replace them', hold: 'Hold anyway' },
     decided: decidedFrom(decision, g, nowS, w),
     refusal,
+    link: `/pulse/code/dept?dept=${encodeURIComponent(g.department)}`,
   };
 }
 
@@ -378,6 +382,8 @@ function foundCard(
         }
       : null,
     refusal: null,
+    // The other found cards are about the whole organisation, and no page shows their work.
+    link: kind === 'key_people' ? `/pulse/code/coaching?department=${encodeURIComponent(department)}` : null,
   };
 }
 

@@ -19,6 +19,8 @@ import { PageBody, Toolbar, Panel, Tag, Muted, Notice, B, LOAD_FAILED } from '@/
 import type { SessionOutputReport } from '@/components/pulse/SessionOutputCard';
 import type { HumanTimeSummary } from '@/components/pulse/HumanTimeCard';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
+import { useFigures } from '@/components/shared/useFigures';
+import { deepWords } from '@/lib/pulse/tier-names';
 import { WORK_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 
 interface OrgSummarySlice {
@@ -100,74 +102,83 @@ function briefingAge(ts: number): string {
 
 export default function CioPulsePage() {
   const [data, setData] = useState<CioData | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const [orgSummary, setOrgSummary] = useState<OrgSummarySlice | null>(null);
   const [orgFull, setOrgFull] = useState<PulseOrgSummary | null>(null);
-  const [orgState, setOrgState] = useState<'loading' | 'failed' | 'ok'>('loading');
   const [delegationWeeks, setDelegationWeeks] = useState<13 | 26 | 52>(13);
   // The All / Claude / OpenAI switch, shared with the dashboard.
   const [vendor, setVendor, vendorReady] = useVendor();
   const openaiOnly = useOpenAiOnly();
+  // Whether each set of figures held is the chosen view's.
+  const [pageState, beginPage] = useFigures(vendor);
+  const [quarterState, beginQuarter] = useFigures(vendor);
+  const [monthState, beginMonth] = useFigures(vendor);
 
   useEffect(() => {
     if (!vendorReady) return; // the saved view is read after the page loads
+    const request = beginPage(vendor);
     // After an action on the page (refreshKey moved), ask for fresh figures, not the kept ones.
     fetch(`/api/pulse/cio?weeks=${delegationWeeks}&vendor=${vendor}${refreshKey > 0 ? '&fresh=1' : ''}`)
       .then(r => {
         if (!r.ok) throw new Error("Couldn't load this page. Try again.");
         return r.json();
       })
-      .then(setData)
-      .catch(e => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [refreshKey, delegationWeeks, vendor, vendorReady]);
+      .then(d => { if (request.current()) { setData(d); request.ready(); } })
+      .catch(e => { if (request.current()) { setError(e.message); request.failed(); } });
+  }, [refreshKey, delegationWeeks, vendor, vendorReady, beginPage]);
 
   useEffect(() => {
     if (!vendorReady) return; // the saved view is read after the page loads
-    setOrgState('loading');
+    const request = beginQuarter(vendor);
     // After an action on the page (refreshKey moved), ask for fresh figures, not the kept ones.
     fetch(`/api/pulse/org-summary?vendor=${vendor}&window=quarter${refreshKey > 0 ? '&fresh=1' : ''}`)
       .then(r => r.ok ? r.json() : null)
       .then(d => {
+        if (!request.current()) return;
         // Failed: clear the last view's figures so they are never shown under this view's name.
-        if (!d) { setOrgFull(null); setOrgSummary(null); setOrgState('failed'); return; }
+        if (!d) { setOrgFull(null); setOrgSummary(null); request.failed(); return; }
         setOrgFull(d);
         setOrgSummary({ sessionOutput: d.sessionOutput ?? null, byProduct: d.byProduct ?? null, humanTime: d.humanTime ?? null });
-        setOrgState('ok');
+        request.ready();
       })
-      .catch(() => { setOrgFull(null); setOrgSummary(null); setOrgState('failed'); });
-  }, [refreshKey, vendor, vendorReady]);
+      .catch(() => { if (request.current()) { setOrgFull(null); setOrgSummary(null); request.failed(); } });
+  }, [refreshKey, vendor, vendorReady, beginQuarter]);
 
   // The signals panel counts active users in the last 30 days, the same as the Dashboard.
   const [orgMonth, setOrgMonth] = useState<PulseOrgSummary | null>(null);
   useEffect(() => {
     if (!vendorReady) return;
+    const request = beginMonth(vendor);
     fetch(`/api/pulse/org-summary?vendor=${vendor}${refreshKey > 0 ? '&fresh=1' : ''}`)
-      .then(r => r.ok ? r.json() : null)
-      .then(d => setOrgMonth(d))
-      .catch(() => setOrgMonth(null));
-  }, [refreshKey, vendor, vendorReady]);
+      .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
+      .then(d => { if (request.current()) { setOrgMonth(d); request.ready(); } })
+      .catch(() => { if (request.current()) { setOrgMonth(null); request.failed(); } });
+  }, [refreshKey, vendor, vendorReady, beginMonth]);
 
 
-  if (loading) return (
+  if (!data && pageState !== 'failed') return (
     <>
       <TopBar title="Work Pulse: Executive View" subtitle="How deeply people are handing work to AI, what it produces, and where to act" />
       <LoadingSpinner />
     </>
   );
 
-  if (error) return (
+  if (!data) return (
     <>
       <TopBar title="Work Pulse: Executive View" subtitle="How deeply people are handing work to AI, what it produces, and where to act" />
       <PageBody><Notice tone="error" title="Couldn’t load this page.">{error}</Notice></PageBody>
     </>
   );
 
-  if (!data) return null;
-
+  // New ways of working needs both the page's figures and the last 30 days'.
+  const waysState = pageState !== 'ready' ? pageState : monthState;
+  const confirmedRecent = orgMonth?.dashboard?.capabilitiesRecent;
+  // In place of a panel whose figures are not this view's.
+  const waiting = (title: string, state: typeof pageState) => (
+    <Panel title={title}><Muted>{state === 'failed' ? LOAD_FAILED : 'Loading…'}</Muted></Panel>
+  );
   const product = vendor === 'openai' ? 'ChatGPT' : vendor === 'claude' || !data.openaiPresent ? 'Claude' : 'Claude and ChatGPT';
   const briefingText = data.briefing
     ? [data.briefing.body, data.briefing.suggestion ? `\nRecommendation: ${data.briefing.suggestion}` : ''].join('')
@@ -190,33 +201,35 @@ export default function CioPulsePage() {
         )}
 
         {/* 1. What the signals are telling you */}
-        {orgMonth
+        {orgMonth && monthState === 'ready'
           ? <WorkPulsePanel data={orgMonth} product={product} title="What the signals are telling you" actions />
-          : <Panel title="What the signals are telling you"><Muted>{orgState === 'failed' ? LOAD_FAILED : 'Loading…'}</Muted></Panel>}
+          : waiting('What the signals are telling you', monthState)}
 
         {/* 2. Use cases to act on next */}
         <UseCasesNext boxes={data.deptProcesses ?? []} items={data.actNext ?? []} failed={(data.failed ?? []).some(f => f === 'actNext' || f === 'deptProcesses')} />
 
         {/* 3. Are people handing Claude bigger jobs? */}
-        <BiggerJobs
+        {pageState !== 'ready' ? waiting(`Are people handing ${product} bigger jobs?`, pageState) : <BiggerJobs
           weeks={data.delegation?.org.weeks ?? []}
           departments={data.delegation?.departments ?? []}
           product={product}
           window={delegationWeeks}
           onWindow={setDelegationWeeks}
           names={orgFull?.tierNames ?? undefined}
-        />
+        />}
 
         {/* 4 to 7 in two columns, each panel straight under the one above, so a
             tall panel leaves no gap beside a short one. Narrow screens keep the order 4, 5, 6, 7. */}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
           <div className="flex flex-col gap-4 min-w-0">
-            <DeptRealWork rows={data.deptRealWork ?? []} floorPct={data.realWorkFloorPct ?? null} names={orgFull?.tierNames ?? undefined} />
-            <Produced output={orgSummary?.sessionOutput} human={orgSummary?.humanTime} loading={orgState === 'loading'} />
+            {pageState !== 'ready' ? waiting(`Which departments are doing ${deepWords(orgFull?.tierNames ?? undefined)} work?`, pageState) : <DeptRealWork rows={data.deptRealWork ?? []} floorPct={data.realWorkFloorPct ?? null} names={orgFull?.tierNames ?? undefined} />}
+            <Produced output={quarterState === 'ready' ? orgSummary?.sessionOutput : null} human={quarterState === 'ready' ? orgSummary?.humanTime : null} loading={quarterState === 'loading'} />
           </div>
           <div className="flex flex-col gap-4 min-w-0">
-            <Products data={orgSummary?.byProduct} names={orgFull?.tierNames ?? undefined} loading={orgState === 'loading'} />
-            <NewWaysOfWorking confirmedTotal={data.signalCards.psr} confirmedRecent={orgMonth?.dashboard?.capabilitiesRecent ?? 0} vendor={vendor} />
+            <Products data={quarterState === 'ready' ? orgSummary?.byProduct : null} names={orgFull?.tierNames ?? undefined} loading={quarterState === 'loading'} />
+            {waysState !== 'ready' || confirmedRecent === undefined
+              ? waiting('New ways of working', waysState === 'ready' ? 'failed' : waysState)
+              : <NewWaysOfWorking confirmedTotal={data.signalCards.psr} confirmedRecent={confirmedRecent} vendor={vendor} />}
           </div>
         </div>
 
@@ -270,7 +283,7 @@ export default function CioPulsePage() {
         {/* Every confirmed new way of working, one click away */}
         <details id="capability-log" className="group">
           <summary className="cursor-pointer list-none text-[13px] font-medium text-[#1F6F8B] hover:underline">All confirmed new ways of working</summary>
-          <div className="mt-3"><CapabilityLog events={data.capabilityLog} names={orgFull?.tierNames} /></div>
+          <div className="mt-3">{pageState === 'ready' ? <CapabilityLog events={data.capabilityLog} names={orgFull?.tierNames} /> : <Muted>{pageState === 'failed' ? LOAD_FAILED : 'Loading…'}</Muted>}</div>
         </details>
       </PageBody>
     </>

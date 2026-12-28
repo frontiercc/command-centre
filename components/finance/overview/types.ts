@@ -5,6 +5,7 @@
 import type { SurfaceSummary } from '@/components/finance/SurfaceTiles';
 import type { LeaderboardEntry } from '@/components/finance/Leaderboard';
 import type { InsightFacts } from '@/components/finance/InsightCard';
+import type { SpendReviewSurface } from '@/lib/finance/spend-review-format';
 import type { OfficeSpendData } from '@/components/finance/OfficeSpendPanel';
 import type { AnthropicCostData } from '@/components/finance/AnthropicCostPanel';
 
@@ -25,6 +26,8 @@ export interface ChargebackUser {
   codexUsd?: number;
   totalUsd: number;
   tokens?: CodeTokens;
+  /** Used something this month and none of it had a price: the zeros are not spend. */
+  unpricedOnly?: true;
 }
 
 export interface ChargebackCentre {
@@ -42,6 +45,8 @@ export interface ChargebackCentre {
 export interface ChargebackReport {
   /** Parts the route could not build (seats, office): their panels say so. */
   failed?: string[];
+  /** Products that could not be read: every total is short of them (lib/finance/chargeback.ts). */
+  missing?: SpendReviewSurface[];
   /** The months the picker offers, newest first (lib/finance/months.ts), and those Spend Review can open. */
   months?: string[];
   spendReviewMonths?: string[];
@@ -68,7 +73,7 @@ export interface ChargebackReport {
   /** Claude's and OpenAI's projected month-end spend, each from its own month-to-date spend. null without the vendor split. */
   projectionByVendor?: { claudeUsd: number; openaiUsd: number } | null;
   /** Server-computed deterministic facts + optional grounded narrative. Absent on old closed snapshots. */
-  insight?: { facts: InsightFacts; narrative: string | null };
+  insight?: { facts: InsightFacts; narrative: string | null } | null;
   /** Wasted-seats estimate (licensed vs active-in-30d). null when licensedSeats is unset/invalid. Absent on old closed snapshots. */
   seats?: {
     licensed: number;

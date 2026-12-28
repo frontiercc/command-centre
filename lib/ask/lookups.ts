@@ -8,6 +8,7 @@
  * The model never reads the database. Two lookups do arithmetic in code (calculate) or end the
  * question (cannot_answer); everything else is a page's data.
  */
+import { peopleIn, withoutUnmatched } from '@/lib/finance/unmatched';
 import { finopsMonths, wholeMonths } from '@/lib/finance/months';
 import { NextRequest } from 'next/server';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -271,8 +272,8 @@ const LOOKUPS: Lookup[] = [
       const b = r.body as Record<string, unknown>;
       // Cost centres without their per-person lists: the people are in top spenders.
       const centres = Array.isArray(b.costCentres) ? (b.costCentres as Array<Record<string, unknown>>).map(c => ({ ...c, users: undefined, people: Array.isArray(c.users) ? c.users.length : undefined })) : b.costCentres;
-      const unalloc = b.unallocated && typeof b.unallocated === 'object' ? { ...(b.unallocated as Record<string, unknown>), users: undefined, people: Array.isArray((b.unallocated as { users?: unknown[] }).users) ? (b.unallocated as { users: unknown[] }).users.length : undefined } : b.unallocated;
-      return { data: compact({ period: b.period, status: b.status, monthToDate: b.monthToDate, grandTotalUsd: b.grandTotalUsd, vendors: b.vendors, surfaces: b.surfaces, costCentres: centres, unallocated: unalloc, leaderboard: b.leaderboard, cacheSavingsUsd: b.cacheSavingsUsd, projection: b.projection, projectionByVendor: b.projectionByVendor, insightFacts: (b.insight as { facts?: unknown } | undefined)?.facts, estimated: b.estimated }), page: { label: 'FinOps', href: '/finops' } };
+      const unalloc = b.unallocated && typeof b.unallocated === 'object' ? { ...(b.unallocated as Record<string, unknown>), users: undefined, people: Array.isArray((b.unallocated as { users?: unknown[] }).users) ? peopleIn((b.unallocated as { users: Parameters<typeof peopleIn>[0] }).users) : undefined } : b.unallocated;
+      return { data: compact({ period: b.period, status: b.status, monthToDate: b.monthToDate, grandTotalUsd: b.grandTotalUsd, vendors: b.vendors, surfaces: b.surfaces, costCentres: centres, unallocated: unalloc, leaderboard: withoutUnmatched(b.leaderboard), cacheSavingsUsd: b.cacheSavingsUsd, projection: b.projection, projectionByVendor: b.projectionByVendor, insightFacts: (b.insight as { facts?: unknown } | undefined)?.facts, estimated: b.estimated, notReadSoTotalsIncomplete: b.missing }), page: { label: 'FinOps', href: '/finops' } };
     },
   },
   {
@@ -307,7 +308,7 @@ const LOOKUPS: Lookup[] = [
   {
     tool: {
       name: 'spend_review_person',
-      description: "One person's Spend Review for a month: their spend by product, each kind of work with its spend, typical session against colleagues, and the better routes (a cheaper model, a skill or a connector) with the estimated saving.",
+      description: "One person's Spend Review for a month: their spend by product, each kind of work with its spend, typical session against colleagues, and the better routes (a cheaper model, a skill or a connector) with the estimated saving. A product in notPriced was used with no price on it: say it is not priced, never $0.",
       input_schema: { type: 'object', properties: { person: { type: 'string', description: "The person's name or email." }, period: PERIOD_PROP }, required: ['person'], additionalProperties: false },
     },
     run: async (input, ctx) => {
@@ -320,7 +321,7 @@ const LOOKUPS: Lookup[] = [
       const { GET } = await import('@/app/api/finance/spend-review/[userId]/route');
       const r = await callRoute(ctx, `/api/finance/spend-review/${encodeURIComponent(found.person.id)}`, { period: asked.period }, GET as Handler, { params: Promise.resolve({ userId: found.person.id }) });
       if (!r.ok) return unavailable(r.status, `${found.person.name}'s Spend Review`);
-      return { data: { person: found.person.name, department: found.person.department, ...(pickCompact(r.body, ['period', 'totals', 'work'], { maxItems: 20 }) as object) }, page: { label: `${found.person.name} in Spend Review`, href: `/finops/spend-review/${encodeURIComponent(found.person.id)}` } };
+      return { data: { person: found.person.name, department: found.person.department, ...(pickCompact(r.body, ['period', 'totals', 'notPriced', 'unpricedModels', 'work'], { maxItems: 20 }) as object) }, page: { label: `${found.person.name} in Spend Review`, href: `/finops/spend-review/${encodeURIComponent(found.person.id)}` } };
     },
   },
   {

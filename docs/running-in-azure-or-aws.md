@@ -94,7 +94,6 @@ These show one way to build each, for reference. You do not need to follow them.
 | One product sends nothing | Its Claude settings changed or were not distributed | For Claude Code, the managed settings; for Claude Cowork, Organization settings → Data and Privacy → Monitoring in claude.ai; for Claude in Office/Google, Office agents → Monitoring, and that the load balancer passes OPTIONS requests through to the collector |
 | Nothing arrives at all | The collector is down, the bearer token is wrong, or the collector cannot reach the Hub (`HUB_HOST`) | The collector's log |
 | A collector copy will not start | No free queue slot | Its log for `no free queue slot`; raise `OTEL_QUEUE_SLOTS` |
-| Claude Code figures too high | Clients sending cumulative metrics | The managed settings: temporality must be `delta` |
 | A credential cannot be decrypted | `CCC_ENCRYPTION_KEY` differs from the one it was saved under | Restore the original key, or enter the credential again |
 | AI-judged figures lag | The classifier queue is growing, or the Claude API key is failing | The Classifier health tabs on Admin → Work Pulse and Admin → Developer Pulse |
 | Scheduled jobs not running | A transaction pooler between the Hub and the database | Hub log lines starting `[Scheduler leader]` |

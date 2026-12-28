@@ -75,3 +75,36 @@ export function usdWhole(n: number): string {
   if (n !== 0 && Math.abs(n) < 1) return 'under $1';
   return n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0, minimumFractionDigits: 0 });
 }
+
+/** Below this much last month (at the same point in the month), a percentage means nothing: cents to dollars reads as +50,000%. */
+const MIN_PRIOR_FOR_PERCENT = 1;
+
+/**
+ * How spend moved against last month, `pace` being the share of this month gone by (1 once it is
+ * over). New only with no spend last month at all. `prior` 0 is a month of use with no price on it:
+ * nothing to compare with.
+ */
+export type MonthChange =
+  | { kind: 'none' } | { kind: 'new' } | { kind: 'flat' }
+  /** Too little last month for a percentage: the difference in dollars. */
+  | { kind: 'money'; usd: number }
+  | { kind: 'times'; ratio: number }
+  | { kind: 'pct'; delta: number };
+
+export function monthChange(now: number, prior: number | null, pace: number): MonthChange {
+  if (prior === null) return { kind: now > 0 ? 'new' : 'none' };
+  if (prior <= 0) return { kind: 'none' };
+  const base = prior * pace;
+  if (base < MIN_PRIOR_FOR_PERCENT) return Math.abs(now - base) < 0.005 ? { kind: 'flat' } : { kind: 'money', usd: now - base };
+  const ratio = now / base;
+  if (ratio >= 3) return { kind: 'times', ratio };
+  return Math.abs(ratio - 1) < 0.005 ? { kind: 'flat' } : { kind: 'pct', delta: ratio - 1 };
+}
+
+/**
+ * Advice towards Claude Haiku 5.5, whose prompts over 100,000 tokens cost five times as much.
+ * 'priced': the work re-reads long conversations, so its price and saving already use that rate.
+ */
+export type LongPrompts = 'noted' | 'priced';
+export const LONG_PROMPTS_COST = 'prompts over 100,000 tokens cost five times as much';
+export const LONG_PROMPTS_RATE = 'its rate for prompts over 100,000 tokens, five times its usual rate';

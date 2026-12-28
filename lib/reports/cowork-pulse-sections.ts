@@ -156,12 +156,12 @@ export async function buildCoworkPulseSection(periodStart: string, periodEnd: st
     db
       .select({ tier: pc.tier, count: sql<number | string>`count(*)` })
       .from(pc)
-      .where(and(eq(pc.classifier_status, 'classified'), gte(pc.classified_at, from), lt(pc.classified_at, to)))
+      .where(and(eq(pc.classifier_status, 'classified'), gte(pc.msg_occurred_at, from), lt(pc.msg_occurred_at, to)))
       .groupBy(pc.tier),
     db
       .select({ taskType: pc.task_type, count: sql<number | string>`count(*)` })
       .from(pc)
-      .where(and(eq(pc.classifier_status, 'classified'), gte(pc.classified_at, from), lt(pc.classified_at, to)))
+      .where(and(eq(pc.classifier_status, 'classified'), gte(pc.msg_occurred_at, from), lt(pc.msg_occurred_at, to)))
       .groupBy(pc.task_type)
       .orderBy(desc(sql`count(*)`))
       .limit(12),
@@ -171,7 +171,7 @@ export async function buildCoworkPulseSection(periodStart: string, periodEnd: st
         capability: sql<number | string>`sum(${pc.capability_creation_candidate})`,
       })
       .from(pc)
-      .where(and(eq(pc.classifier_status, 'classified'), gte(pc.classified_at, from), lt(pc.classified_at, to))),
+      .where(and(eq(pc.classifier_status, 'classified'), gte(pc.msg_occurred_at, from), lt(pc.msg_occurred_at, to))),
     db
       .select({ v: sql<number | string>`count(*)` })
       .from(pe)

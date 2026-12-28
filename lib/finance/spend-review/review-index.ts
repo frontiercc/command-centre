@@ -9,6 +9,8 @@ import { monthBounds } from '@/lib/finance/period';
 import { getCodeModelRates, type OpenAiProduct, type TokenUsage } from '@/lib/pulse/code/rates';
 import { buildSessionTaskTypeMap } from '@/lib/finance/model-efficiency';
 import { buildChargeback, mergeUsersById } from '@/lib/finance/chargeback';
+import { logError } from '@/lib/api/errors';
+import { UNMATCHED_USER_ID } from '@/lib/finance/unmatched';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import { PEER_WINDOW_DAYS, MIN_PEER_USERS, MIN_PEER_SESSIONS, MIN_WORK_SHARE_FOR_ROUTES } from '@/lib/finance/spend-review/limits';
 import type { ReviewSurface } from '@/lib/finance/spend-review/types';
@@ -78,14 +80,20 @@ export async function buildSpendReviewIndex(
   let prior: Awaited<ReturnType<typeof buildChargeback>> | null = null;
   // Null: last month is part-deleted, so nobody's change can be worked out.
   const previous = await monthToCompare(period, nowS);
-  try { prior = previous ? await buildChargeback(previous, nowS) : null; } catch { prior = null; }
+  let priorCouldNotBeRead = false;
+  if (previous) {
+    try { prior = await buildChargeback(previous, nowS); } catch (err) { logError(`spend review: ${previous}`, err); priorCouldNotBeRead = true; }
+  }
   const priorByUser = new Map<string, number>();
   // A person who moved department has a part in each department's list: merged back into one (mergeUsersById).
   for (const u of prior ? mergeUsersById([...prior.costCentres.flatMap(c => c.users), ...prior.unallocated.users]) : []) priorByUser.set(u.userId, u.totalUsd);
 
   const tokenSum = (t: { input: number; output: number; cacheWrite: number; cacheRead: number }) => t.input + t.output + t.cacheWrite + t.cacheRead;
-  const users = mergeUsersById([...report.costCentres.flatMap(c => c.users), ...report.unallocated.users])
-    .filter(u => u.userId !== '__null_user__' && (u.totalUsd > 0 || tokenSum(u.tokens) > 0));
+  const everyone = mergeUsersById([...report.costCentres.flatMap(c => c.users), ...report.unallocated.users]);
+  // Spend with no person on it stays in the total and is given its own line, never a row or a person counted.
+  const unmatchedUsd = everyone.find(u => u.userId === UNMATCHED_USER_ID)?.totalUsd ?? 0;
+  // People whose use had no price are listed as not priced, whichever product it was.
+  const users = everyone.filter(u => u.userId !== UNMATCHED_USER_ID && (u.totalUsd > 0 || tokenSum(u.tokens) > 0 || u.unpricedOnly));
 
   // Every session this month, grouped per person by kind of work.
   const kindsByUser = new Map<string, Map<string, PersonKind>>();
@@ -264,10 +272,12 @@ export async function buildSpendReviewIndex(
     people,
     efficiency,
     efficiencyOpenai,
-    unpricedModels: report.unpricedModels,
+    unpricedModels: [...new Set([...report.unpricedModels, ...(report.openaiUnpricedModels ?? [])])].sort(),
     summary: {
       totalUsd: report.grandTotalUsd,
+      ...(unmatchedUsd > 0 ? { unmatchedUsd } : {}),
       priorKept: previous !== null,
+      ...(priorCouldNotBeRead ? { priorCouldNotBeRead: true as const } : {}),
       priorTotalUsd: prior && prior.grandTotalUsd > 0 ? prior.grandTotalUsd : null,
       ...(report.vendors ? {
         vendors: { claudeUsd: report.vendors.claudeUsd, openaiUsd: report.vendors.openaiUsd },

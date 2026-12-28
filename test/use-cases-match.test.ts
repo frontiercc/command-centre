@@ -59,7 +59,7 @@ describe('activateUseCase (recent activity from judged sessions)', () => {
 
   it('a use case with no clues and no activity is simply not seen, never an error', async () => {
     const uc = await createUseCase({ title: 'Nothing yet', status: 'confirmed' });
-    await expect(activateUseCase(uc, NOW)).resolves.toMatchObject({ seen: false, sessionCount: 0, matchedMessages: 0, latestTier: null, lastSeenAt: null, signals: [] });
+    await expect(activateUseCase(uc, NOW)).resolves.toMatchObject({ seen: false, sessionCount: 0, matchedMessages: 0, typicalTier: null, lastSeenAt: null, signals: [] });
   });
 
   it('counts weekly matches recorded without a judgement too (older weeks, seeded demo data), so the box agrees with the weekly table', async () => {

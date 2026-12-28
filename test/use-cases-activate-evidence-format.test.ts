@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from 'vitest';
-import { buildActivateEvidenceLine, tierDepthLabel, humaniseMatchedSignals } from '@/lib/usecases/activate-evidence-format';
+import { buildActivateEvidenceLine, tierDepthLabel, humaniseMatchedSignals, depthFootnote } from '@/lib/usecases/activate-evidence-format';
 
 describe('buildActivateEvidenceLine', () => {
   it('renders the prompts in the matching sessions and the last-seen date', () => {
@@ -56,5 +56,14 @@ describe('humaniseMatchedSignals', () => {
 
   it('an unrecognised signal name passes through unchanged', () => {
     expect(humaniseMatchedSignals(['mystery_signal'])).toBe('mystery_signal');
+  });
+});
+
+describe('depthFootnote', () => {
+  it('names only the products the work was done in', () => {
+    expect(depthFootnote({ cowork: 2, code: 1, chat: 0, chatgpt: 0, codex: 0 })).toBe('Claude Cowork work is counted per message, Claude Code per session.');
+    expect(depthFootnote({ cowork: 2, code: 1, chat: 1, chatgpt: 1, codex: 1 })).toBe('Claude Cowork, Claude Chat and ChatGPT work is counted per message, Claude Code and Codex per session.');
+    expect(depthFootnote({ cowork: 0, code: 3 })).toBe('Claude Code work is counted per session.');
+    expect(depthFootnote({ cowork: 0, code: 0 })).toBeNull();
   });
 });

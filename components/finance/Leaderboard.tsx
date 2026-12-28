@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { Panel, T, Muted } from '@/components/precision/ui';
 import { SURFACE_COLOR, PRODUCT_COLOR } from '@/lib/ui/chart-colours';
 import { usdWhole } from '@/lib/finance/spend-review-format';
+import { withoutUnmatched } from '@/lib/finance/unmatched';
 import { isErasedId } from '@/lib/privacy/erased-label';
 
 export interface LeaderboardEntry {
@@ -55,11 +56,15 @@ function productParts(u: LeaderboardEntry, openaiOnly: boolean) {
   return { openai, parts };
 }
 
-export default function Leaderboard({ leaderboard, period, openaiOnly = false, spendReview = true }: {
+export default function Leaderboard({ leaderboard: entries, period, month, openaiOnly = false, spendReview = true }: {
   leaderboard: LeaderboardEntry[]; period?: string; openaiOnly?: boolean;
+  /** The past month shown ("October 2026"); absent for this month. */
+  month?: string;
   /** False for a closed month Spend Review can no longer open: names are plain text. */
   spendReview?: boolean;
 }) {
+  // A month closed earlier can still hold the spend with no person on it.
+  const leaderboard = withoutUnmatched(entries);
   const openai = leaderboard.some(u => u.chatgptUsd !== undefined);
   return (
     <Panel
@@ -68,7 +73,7 @@ export default function Leaderboard({ leaderboard, period, openaiOnly = false, s
       flush
     >
       {leaderboard.length === 0 ? (
-        <div className="p-4"><Muted>No priced spend this month.</Muted></div>
+        <div className="p-4"><Muted>No priced spend {month ? `in ${month}` : 'this month'}.</Muted></div>
       ) : (
         <div className="overflow-x-auto">
           <table className={T.table}>

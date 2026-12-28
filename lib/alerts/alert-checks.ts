@@ -27,8 +27,8 @@ type Row = typeof schema.alertChecks.$inferSelect;
 
 interface CheckBase { messageId: string; userId: string | null; surface: 'cowork' | 'code' | 'chat'; text: string }
 export type AlertCheck = CheckBase & (
-  /** `via`: where the match was found, for the alert's wording. */
-  | { kind: 'pii'; matches: PiiMatch[]; via?: string }
+  /** `via`: where the match was found, for the alert's wording. `product`: the tool it was typed in. */
+  | { kind: 'pii'; matches: PiiMatch[]; via?: string; product?: string }
   /** `product`: the product the prompt was typed in. */
   | { kind: 'intent'; matches: IntentMatch[]; product?: string }
 );
@@ -76,7 +76,7 @@ async function make(db: Client, row: Row): Promise<void> {
 async function run(row: Row): Promise<void> {
   const p = JSON.parse(row.payload) as { text: string; matches: unknown; via?: string; product?: string };
   if (row.kind === 'pii') {
-    await createPiiAlertsWithDedup(row.user_id ?? 'unknown', p.matches as PiiMatch[], p.text, row.message_id, row.surface, p.via);
+    await createPiiAlertsWithDedup(row.user_id ?? 'unknown', p.matches as PiiMatch[], p.text, row.message_id, row.surface, p.via, p.product);
   } else {
     await createIntentAlerts(row.user_id, row.surface, row.message_id, p.text, p.matches as IntentMatch[], p.product);
   }

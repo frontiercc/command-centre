@@ -5,8 +5,8 @@
  * Client-safe: how department suggestions are grouped into boxes, used by the
  * Use Cases page and the CIO "What to act on next" panel alike.
  *
- * One box per department. Inside it, suggestions found in Cowork
- * prompts and in Claude Code prompts are two lists, each ranked by the people
+ * One box per department. Inside it, suggestions found in everyday-work prompts
+ * (Claude Cowork, Claude Chat, ChatGPT) and in coding prompts are two lists, each ranked by the people
  * behind a suggestion, then its sessions; the box shows the top few of each
  * and Review steps through all of them. Splitting such a department into two
  * boxes made the page a wall of boxes on a hub with many departments. Older
@@ -43,9 +43,9 @@ export interface DeptBox<S> {
 export const SURFACE_LABEL: Record<SuggestionSurface, string> = { cowork: 'Cowork', code: 'Claude Code' };
 
 /**
- * The lists' names. Suggestions are mined from every Work prompt (Claude
- * Cowork and ChatGPT) and every Code prompt (Claude Code and Codex), so with
- * OpenAI connected the names say so; with only OpenAI they name its products.
+ * The names of the two kinds of work: Work (Claude Cowork and ChatGPT) and Code
+ * (Claude Code and Codex). With OpenAI connected the names say so; with only
+ * OpenAI they name its products.
  */
 export function surfaceLabels(connected?: { claude: boolean; openai: boolean } | null): Record<SuggestionSurface, string> {
   if (!connected?.openai) return SURFACE_LABEL;
@@ -53,10 +53,17 @@ export function surfaceLabels(connected?: { claude: boolean; openai: boolean } |
   return { cowork: 'Claude Cowork and ChatGPT', code: 'Claude Code and Codex' };
 }
 
+/** The same lists' names for suggestions, which are also mined from Claude Chat prompts, with the everyday work. */
+export function suggestionLabels(connected: { claude: boolean; openai: boolean } | null, claudeChat: boolean): Record<SuggestionSurface, string> {
+  const labels = surfaceLabels(connected);
+  if (!claudeChat) return labels;
+  return { ...labels, cowork: connected?.openai ? 'Claude Cowork, Claude Chat and ChatGPT' : 'Cowork and Claude Chat' };
+}
+
 /** A use case's surface as the register names it: Work and Code take in ChatGPT and Codex too. */
 export function labelForUseCaseSurface(surface: string, connected?: { claude: boolean; openai: boolean } | null): string {
   if (surface === 'cowork' || surface === 'code') return surfaceLabels(connected)[surface];
-  if (surface === 'chat') return connected?.openai ? 'Claude Chat' : 'Chat';
+  if (surface === 'chat') return 'Claude Chat';
   return surface;
 }
 

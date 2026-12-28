@@ -106,15 +106,10 @@ function otelAgg(row: Record<keyof typeof OTEL_SUMS, number | string> | undefine
 /**
  * Sum the Phase 1 OTel productivity metrics for a set of users over the window.
  *
- * SUM is only correct when the client exports DELTA temporality (each data point
- * is that interval's increment) — which managed settings are supposed to enforce
- * via OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta. It is NOT safe to
- * assume: OTLP's own default is CUMULATIVE, and a fleet exporting cumulative
- * running totals will SUM to a wildly inflated figure (~2,000x, measured on the
- * production instance, every metric affected, not just one). The receiver
- * currently discards the aggregationTemporality flag OTLP supplies, so this
- * function cannot tell the two apart. Verify the fleet's temporality before
- * trusting these numbers.
+ * SUM is correct because every stored row is an increment: a client on delta
+ * temporality sends increments, and for one on cumulative (OTLP's own default)
+ * the receiver stores the increase since its last running total
+ * (lib/otel/code-metrics-receiver.ts).
  */
 export async function otelMetricsForUsers(userIds: string[], windowStart: number, windowEnd?: number): Promise<OtelMetricAgg> {
   if (userIds.length === 0) return { ...EMPTY_OTEL_AGG };

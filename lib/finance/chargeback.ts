@@ -17,7 +17,7 @@
  */
 import { coworkUsageIn } from '@/lib/pulse/cowork/usage-daily';
 import { codeUsageIn } from '@/lib/pulse/code/usage-daily';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { openaiShown } from '@/lib/sources/openai-visibility';
 import { getTypedClient } from '@/lib/db/client';
 import { monthBounds, isCurrentMonth } from '@/lib/finance/period';
@@ -25,6 +25,9 @@ import { priceTokens, getCodeModelRates, spendIsPartlyEstimated, normalizeModelI
 import { valueChatgptCost } from '@/lib/openai/cost-value';
 import { resolveDeptToCentre } from '@/lib/finance/cost-centres';
 import { rawAll, type Executes } from '@/lib/db/raw';
+import { logError } from '@/lib/api/errors';
+import { UNMATCHED_USER_ID } from '@/lib/finance/unmatched';
+import type { SpendReviewSurface } from '@/lib/finance/spend-review-format';
 
 export interface ChargebackUser {
   userId: string;
@@ -37,6 +40,8 @@ export interface ChargebackUser {
   totalUsd: number;
   /** Per-user Code token totals (exact, includes unpriced-model usage). */
   tokens: CodeTokens;
+  /** Used something this month and none of it had a price, so the zeros are not measured spend. Absent on older closed snapshots. */
+  unpricedOnly?: true;
 }
 
 export interface ChargebackCentre {
@@ -85,7 +90,7 @@ export interface ChargebackReport {
   /**
    * Top 10 spenders by totalUsd DESC across ALL cost centres + unallocated.
    * Derived from the already-built per-user objects (single-source — no new
-   * query, no re-summation). Zero-spend users are excluded.
+   * query, no re-summation). Zero-spend users, and spend with no person on it, are excluded.
    */
   leaderboard: LeaderboardEntry[];
   /**
@@ -95,6 +100,11 @@ export interface ChargebackReport {
   vendors?: { claudeUsd: number; openaiUsd: number };
   /** ChatGPT and Codex models seen with no rate: their usage is not in any figure. */
   openaiUnpricedModels?: string[];
+  /**
+   * Products that could not be read, so every total here is short of them. Only with
+   * `allowMissing`; never on a closed month's snapshot.
+   */
+  missing?: SpendReviewSurface[];
 }
 
 export interface LeaderboardEntry {
@@ -133,8 +143,6 @@ export interface SurfaceSummary {
   total: { usd: number; tokens: CodeTokens };
 }
 
-const UNALLOCATED_DISPLAY_NAME = '(unknown)';
-
 interface MutableUser {
   userId: string;
   displayName: string;
@@ -143,6 +151,8 @@ interface MutableUser {
   chatgptUsd: number;
   codexUsd: number;
   tokens: CodeTokens;
+  /** Some of their use had no price. */
+  unpriced?: boolean;
   /** Spend per part of the month, for a person who moved department (department sync). */
   segs?: Map<number, SegSpend>;
 }
@@ -187,8 +197,8 @@ export interface ChargebackLookups {
   rates: ModelRates;
   deptByUserId: Map<string, { displayName: string | null; department: string | null }>;
   deptToCentre: Awaited<ReturnType<typeof resolveDeptToCentre>>;
-  /** Whether OpenAI has ever sent a ChatGPT cost record / a Codex turn, and whether its products are shown. */
-  openai: { chatgpt: boolean; codex: boolean; shown: boolean };
+  /** Whether OpenAI has ever sent a ChatGPT cost record / a Codex turn (null: could not be read), and whether its products are shown. */
+  openai: { chatgpt: boolean | null; codex: boolean | null; shown: boolean };
 }
 
 /**
@@ -201,23 +211,24 @@ export interface ChargebackShared {
 }
 
 async function loadLookups(db: Executes): Promise<ChargebackLookups> {
-  const [rates, userRows, deptToCentre, openaiRows, shown] = await Promise.all([
+  // One that cannot be read is null, for buildChargeback to refuse or to name.
+  const seen = (what: string, query: SQL): Promise<boolean | null> => rawAll<{ seen: boolean }>(db, query)
+    .then(r => r[0]?.seen === true)
+    .catch(err => { logError(`chargeback: ${what}`, err); return null; });
+  const [rates, userRows, deptToCentre, chatgpt, codex, shown] = await Promise.all([
     getCodeModelRates(),
     rawAll<{ id: string; display_name: string | null; department: string | null }>(
       db, sql`SELECT id, display_name, department FROM users`),
     resolveDeptToCentre(),
-    rawAll<{ chatgpt: boolean; codex: boolean }>(
-      db,
-      sql`SELECT EXISTS (SELECT 1 FROM openai_costs WHERE product = 'chatgpt') AS chatgpt,
-                 EXISTS (SELECT 1 FROM codex_turns) AS codex`),
+    seen('chatgpt', sql`SELECT EXISTS (SELECT 1 FROM openai_costs WHERE product = 'chatgpt') AS seen`),
+    seen('codex', sql`SELECT EXISTS (SELECT 1 FROM codex_turns) AS seen`),
     openaiShown(),
   ]);
   const deptByUserId = new Map<string, { displayName: string | null; department: string | null }>();
   for (const row of userRows) {
     deptByUserId.set(row.id, { displayName: row.display_name, department: row.department });
   }
-  const o = openaiRows[0];
-  return { rates, deptByUserId, deptToCentre, openai: { chatgpt: o?.chatgpt === true, codex: o?.codex === true, shown } };
+  return { rates, deptByUserId, deptToCentre, openai: { chatgpt, codex, shown } };
 }
 
 type CodeSpendRow = {
@@ -230,6 +241,8 @@ type CodeSpendRow = {
   seg: number | string | null;
 };
 
+type CoworkSpendRow = { user_id: string | null; c: number | string | null; uncosted: number | string | null; seg: number | string | null };
+
 export async function buildChargeback(
   period: string,
   nowS: number = Math.floor(Date.now() / 1000),
@@ -238,8 +251,12 @@ export async function buildChargeback(
    * Only these people's spend: for a page that shows one person or one department
    * (lib/finance/month-spend.ts), so it reads their rows rather than the whole
    * organisation's. The totals then cover these people only.
+   *
+   * allowMissing: a product that cannot be read is left out and named in `missing`, for the FinOps
+   * page alone. Everywhere else (closing a month, the CSV, reports, alerts) it is an error, so a part
+   * total is never frozen, exported or compared.
    */
-  opts: { userIds?: string[] } = {},
+  opts: { userIds?: string[]; allowMissing?: boolean } = {},
 ): Promise<ChargebackReport> {
   const db = await getTypedClient();
   const only = opts.userIds;
@@ -304,7 +321,12 @@ export async function buildChargeback(
 
   // ChatGPT and Codex count only when OpenAI has sent some and they are shown
   // (hidden on the OpenAI panel, FinOps reads as Claude-only; a closed period keeps its snapshot).
-  const hasOpenAi = (lookups.openai.chatgpt || lookups.openai.codex) && lookups.openai.shown;
+  // Null: it could not be told, so both are read below and either named if that fails too.
+  const { chatgpt: chatgptSeen, codex: codexSeen, shown: openaiOn } = lookups.openai;
+  if (openaiOn && !opts.allowMissing && (chatgptSeen === null || codexSeen === null)) {
+    throw new Error(`Chargeback for ${period}: ChatGPT and Codex spend could not be read`);
+  }
+  const hasOpenAi = openaiOn && (chatgptSeen !== false || codexSeen !== false);
 
   // --- Stage 2: every spend read for the month, together ---
   // Policy B: SUM() of integer columns comes back as bigint, and SUM(cost_usd)
@@ -329,11 +351,14 @@ export async function buildChargeback(
     no_split?: boolean; reported?: number | string | null; unknown_usd?: number | string | null;
     seg?: number | string | null;
   };
-  const [codeRows, coworkRows, coworkTokenRows, chatgptRows, codexRows] = await Promise.all([
+  const failures = new Map<SpendReviewSurface, unknown>();
+  const read = <T>(product: SpendReviewSurface, rows: Promise<T[]>): Promise<T[]> => !opts.allowMissing ? rows
+    : rows.catch(err => { logError(`chargeback: ${product}`, err); failures.set(product, err); return []; });
+  const [codeRows, coworkSpendRows, coworkTokenRows, chatgptRows, codexRows] = await Promise.all([
     // Code tokens per (user_id, model).
     // From the daily totals (lib/pulse/code/usage-daily.ts) when nobody moved department this
     // month; a move splits a person's spend at its exact time, so those months read the calls.
-    moverIds.length > 0
+    read('code', moverIds.length > 0
       ? rawAll<CodeSpendRow>(
           db,
           sql`SELECT user_id, model,
@@ -351,51 +376,57 @@ export async function buildChargeback(
                     SUM(cache_creation_tokens) AS cw, SUM(cache_read_tokens) AS cr, 0 AS seg
              FROM (${codeUsageIn(start, end, { nowS, ...(only ? { rawWhere: sql`m.user_id IN (${only.length ? sql.join(only.map(id => sql`${id}`), sql`, `) : sql`NULL`})`, summaryWhere: sql`user_id IN (${only.length ? sql.join(only.map(id => sql`${id}`), sql`, `) : sql`NULL`})` } : {}) })}) u
              GROUP BY NULLIF(user_id, ''), NULLIF(model, '')`
-        ),
+        )),
     // Cowork spend per user: from the daily totals (lib/pulse/cowork/usage-daily.ts) unless someone
     // moved department this month, when the calls are read so the move splits at its exact time.
-    moverIds.length > 0
-      ? rawAll<{ user_id: string | null; c: number | string | null; seg: number | string | null }>(
+    read('cowork', moverIds.length > 0
+      ? rawAll<CoworkSpendRow>(
           db,
-          sql`SELECT user_id, COALESCE(SUM(cost_usd), 0) AS c, ${segOf('cowork_messages', 'occurred_at')} AS seg
+          sql`SELECT user_id, COALESCE(SUM(cost_usd), 0) AS c, COUNT(*) - COUNT(cost_usd) AS uncosted, ${segOf('cowork_messages', 'occurred_at')} AS seg
              FROM cowork_messages
              WHERE message_type = 'cowork_api_request' AND product IS NULL AND occurred_at >= ${start} AND occurred_at < ${end}${forUsers('user_id')}
              GROUP BY user_id, seg`
         )
-      : rawAll<{ user_id: string | null; c: number | string | null; seg: number | string | null }>(
+      : rawAll<CoworkSpendRow>(
           db,
-          sql`SELECT NULLIF(user_id, '') AS user_id, COALESCE(SUM(cost_usd), 0) AS c, 0 AS seg
+          sql`SELECT NULLIF(user_id, '') AS user_id, COALESCE(SUM(cost_usd), 0) AS c, SUM(calls) - SUM(costed) AS uncosted, 0 AS seg
              FROM (${coworkUsageIn(start, end, coworkUsers)}) u
              WHERE product = ''
              GROUP BY NULLIF(user_id, '')`
-        ),
+        )),
     // Cowork token totals and cost coverage (calls, calls with a cost), from the daily totals.
-    rawAll<{ calls: number | string | null; costed: number | string | null; i: number | string | null; o: number | string | null; cw: number | string | null; cr: number | string | null }>(
+    read('cowork', rawAll<{ calls: number | string | null; costed: number | string | null; i: number | string | null; o: number | string | null; cw: number | string | null; cr: number | string | null }>(
       db,
       sql`SELECT SUM(calls) AS calls, SUM(costed) AS costed, SUM(input_tokens) AS i, SUM(output_tokens) AS o,
                 SUM(cache_creation_tokens) AS cw, SUM(cache_read_tokens) AS cr
          FROM (${coworkUsageIn(start, end, coworkUsers)}) u
          WHERE product = ''`
-    ),
+    )),
     hasOpenAi
-      ? rawAll<OpenAiRow>(db, sql`
+      ? read('chatgpt', rawAll<OpenAiRow>(db, sql`
           SELECT user_id, model, (input_tokens + cached_input_tokens + output_tokens = 0) AS no_split,
                  SUM(input_tokens) AS inp, SUM(cached_input_tokens) AS cached, SUM(output_tokens) AS outp,
                  SUM(cost_usd) AS reported, SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unknown_usd,
                  ${segOf('openai_costs', 'hour_start')} AS seg
           FROM openai_costs
           WHERE product = 'chatgpt' AND hour_start >= ${start} AND hour_start < ${end}${forUsers('user_id')}
-          GROUP BY user_id, model, no_split, seg`)
+          GROUP BY user_id, model, no_split, seg`))
       : Promise.resolve([] as OpenAiRow[]),
     hasOpenAi
-      ? rawAll<OpenAiRow>(db, sql`
+      ? read('codex', rawAll<OpenAiRow>(db, sql`
           SELECT user_id, model, SUM(uncached_input_tokens) AS inp, SUM(cached_input_tokens) AS cached, SUM(output_tokens) AS outp,
                  ${segOf('codex_turns', 'started_at')} AS seg
           FROM codex_turns
           WHERE started_at >= ${start} AND started_at < ${end}${forUsers('user_id')}
-          GROUP BY user_id, model, seg`)
+          GROUP BY user_id, model, seg`))
       : Promise.resolve([] as OpenAiRow[]),
   ]);
+  const missing = (['code', 'cowork', 'chatgpt', 'codex'] as const).filter(p => failures.has(p));
+  // Nothing at all could be read: an error, not a month of nothing.
+  if (missing.length === (hasOpenAi ? 4 : 2)) throw failures.get('code');
+  const lost = (p: SpendReviewSurface) => failures.has(p);
+  // Cowork takes two reads: with only one of them, it is left out whole.
+  const coworkRows = lost('cowork') ? [] : coworkSpendRows;
 
   // --- Stage 3: attribute the spend to people, always in the same order (Code, Cowork, ChatGPT, Codex) ---
   const users = new Map<string, MutableUser>();
@@ -465,6 +496,7 @@ export async function buildChargeback(
     );
     if (usd === null) {
       unpricedModels.add(row.model);
+      tu.unpriced = true;
       continue;
     }
     const u = getUser(row.user_id);
@@ -487,6 +519,7 @@ export async function buildChargeback(
     const u = getUser(row.user_id);
     const c = Number(row.c ?? 0);
     u.coworkUsd += c;
+    if (Number(row.uncosted ?? 0) > 0) u.unpriced = true;
     const us = segOfUser(u, row.seg);
     if (us) us.coworkUsd += c;
     coworkSurfaceUsd += c;
@@ -496,7 +529,7 @@ export async function buildChargeback(
   // token_usage is `jsonb` (codec returns a parsed object) — jsonToText()
   // normalises it back to a JSON string for JSON.parse() below.
   // Cowork token totals: the daily totals already read each call's token_usage as this used to.
-  const coworkTotals = coworkTokenRows[0];
+  const coworkTotals = lost('cowork') ? undefined : coworkTokenRows[0];
   coworkSurfaceTokens.input += Number(coworkTotals?.i ?? 0);
   coworkSurfaceTokens.output += Number(coworkTotals?.o ?? 0);
   coworkSurfaceTokens.cacheWrite += Number(coworkTotals?.cw ?? 0);
@@ -511,7 +544,7 @@ export async function buildChargeback(
   const chatgptTokens: CodeTokens = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
   const codexTokens: CodeTokens = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
   if (hasOpenAi) {
-    if (lookups.openai.chatgpt) chatgptSurfaceUsd = 0;
+    if (chatgptSeen) chatgptSurfaceUsd = 0;
     const priceInto = (
       rows: OpenAiRow[],
       tokens: CodeTokens,
@@ -529,8 +562,8 @@ export async function buildChargeback(
         const usd = row.no_split
           ? valueChatgptCost(row.model, usage, Number(row.reported ?? 0), rates)
           : row.model === null ? null : priceTokens(row.model, usage, rates);
-        if (row.no_split && Number(row.unknown_usd ?? 0) > 0) openaiUnpriced.add(row.model ?? '(no model)');
-        if (usd === null) { openaiUnpriced.add(row.model ?? '(no model)'); continue; }
+        if (usd === null || (row.no_split && Number(row.unknown_usd ?? 0) > 0)) { openaiUnpriced.add(row.model ?? '(no model)'); u.unpriced = true; }
+        if (usd === null) continue;
         add(u, usd, segOfUser(u, row.seg));
         // Cached input is billed at OpenAI's discounted rate: the saving joins the caching estimate.
         // A record valued at OpenAI's own figure can arrive with no model.
@@ -566,7 +599,7 @@ export async function buildChargeback(
     const isNullUser = u.userId === NULL_USER_KEY;
     const userRow = isNullUser ? undefined : deptByUserId.get(u.userId);
     const displayName = isNullUser
-      ? UNALLOCATED_DISPLAY_NAME
+      ? UNMATCHED_USER_ID
       : userRow?.displayName || u.userId;
 
     // The person's spend in each department they were in this month: one
@@ -582,13 +615,14 @@ export async function buildChargeback(
     for (const part of parts) {
       const a = part.amounts;
       const chargebackUser: ChargebackUser = {
-        userId: isNullUser ? UNALLOCATED_DISPLAY_NAME : u.userId,
+        userId: isNullUser ? UNMATCHED_USER_ID : u.userId,
         displayName,
         codeUsd: a.codeUsd,
         coworkUsd: a.coworkUsd,
         ...(hasOpenAi ? { chatgptUsd: a.chatgptUsd, codexUsd: a.codexUsd } : {}),
         totalUsd: a.codeUsd + a.coworkUsd + a.chatgptUsd + a.codexUsd,
         tokens: a.tokens,
+        ...(totalUsd === 0 && u.unpriced ? { unpricedOnly: true as const } : {}),
       };
 
       const department = part.department;
@@ -642,7 +676,7 @@ export async function buildChargeback(
     ...unallocatedUsers,
   ]);
   const leaderboard: LeaderboardEntry[] = allUsers
-    .filter(u => u.totalUsd > 0)
+    .filter(u => u.totalUsd > 0 && u.userId !== UNMATCHED_USER_ID)
     .sort((a, b) => b.totalUsd - a.totalUsd)
     .slice(0, 10)
     .map(u => ({
@@ -660,16 +694,16 @@ export async function buildChargeback(
     tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 },
     basis: 'dormant',
   };
-  const codeSurface: SurfaceSpend = { usd: codeSurfaceUsd, tokens: codeTokens, basis: 'estimate' };
-  const coworkSurface: SurfaceSpend = { usd: coworkSurfaceUsd, tokens: coworkSurfaceTokens, basis: 'actual' };
+  const codeSurface: SurfaceSpend = { usd: lost('code') ? null : codeSurfaceUsd, tokens: codeTokens, basis: 'estimate' };
+  const coworkSurface: SurfaceSpend = { usd: lost('cowork') ? null : coworkSurfaceUsd, tokens: coworkSurfaceTokens, basis: 'actual' };
   const openaiTokens = (t: CodeTokens) => (hasOpenAi ? t : { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 });
   const surfaces: SurfaceSummary = {
     chat: chatSurface,
     code: codeSurface,
     cowork: coworkSurface,
     ...(hasOpenAi ? {
-      chatgpt: { usd: chatgptSurfaceUsd, tokens: chatgptTokens, basis: 'openai_rates' as const },
-      codex: { usd: codexSurfaceUsd, tokens: codexTokens, basis: 'openai_rates' as const },
+      chatgpt: { usd: lost('chatgpt') ? null : chatgptSurfaceUsd, tokens: chatgptTokens, basis: 'openai_rates' as const },
+      codex: { usd: lost('codex') ? null : codexSurfaceUsd, tokens: codexTokens, basis: 'openai_rates' as const },
     } : {}),
     total: {
       usd: codeSurfaceUsd + coworkSurfaceUsd + (chatgptSurfaceUsd ?? 0) + codexSurfaceUsd,
@@ -694,7 +728,7 @@ export async function buildChargeback(
     unpricedModels: Array.from(unpricedModels).sort(),
     coworkCostCoverage,
     codeTokens,
-    cacheSavingsUsd: cacheSavingsUnknown ? null : cacheSavingsUsd,
+    cacheSavingsUsd: cacheSavingsUnknown || lost('code') || lost('chatgpt') || lost('codex') ? null : cacheSavingsUsd,
     costCentres,
     unallocated: { totalUsd: unallocatedTotalUsd, users: unallocatedUsers },
     surfaces,
@@ -703,5 +737,6 @@ export async function buildChargeback(
       vendors: { claudeUsd: grandTotalUsd - openaiTotalUsd, openaiUsd: openaiTotalUsd },
       openaiUnpricedModels: Array.from(openaiUnpriced).sort(),
     } : {}),
+    ...(missing.length ? { missing } : {}),
   };
 }

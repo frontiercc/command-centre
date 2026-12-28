@@ -186,11 +186,61 @@ describe('running totals (cumulative temporality)', () => {
     expect(await stored()).toEqual([5]);
   });
 
+  it('loses nothing when the database fails between the total and its increase', async () => {
+    await processCodeOtlpMetrics(cumulative([{ value: 3, t: 1750000020 }]));
+    await sql.exec(`ALTER TABLE code_otel_metrics ADD CONSTRAINT refuse_new CHECK (occurred_at < 1750000040) NOT VALID`);
+    const batch = cumulative([{ value: 10, t: 1750000040 }]);
+    try {
+      await expect(processCodeOtlpMetrics(batch)).rejects.toThrow();
+    } finally {
+      await sql.exec(`ALTER TABLE code_otel_metrics DROP CONSTRAINT refuse_new`);
+    }
+    // The collector sends the batch again: the increase of 7 is still there to count.
+    expect((await processCodeOtlpMetrics(batch)).processed).toBe(1);
+    const rows = await sql.all<{ value: number }>(`SELECT value FROM code_otel_metrics ORDER BY occurred_at`);
+    expect(rows.map(r => Number(r.value))).toEqual([3, 7]);
+  });
+
+  it('counts two reports of one series that arrive together once', async () => {
+    for (let round = 0; round < 5; round++) {
+      await sql.exec('DELETE FROM code_otel_metrics; DELETE FROM otel_cumulative_series;');
+      await processCodeOtlpMetrics(cumulative([{ value: 3, t: 1750000020 }]));
+      await Promise.all([5, 9, 12, 20].map((value, i) => processCodeOtlpMetrics(cumulative([{ value, t: 1750000040 + i }]))));
+      expect((await stored()).reduce((a, b) => a + b, 0)).toBe(20);
+    }
+  });
+
   it('leaves increments from a delta client as they are', async () => {
     await processCodeOtlpMetrics(makeMetrics('claude_code.code_edit_tool.decision', [
       { value: 3, attrs: { decision: 'accept' }, timeUnixNano: '1750000020000000000' },
       { value: 2, attrs: { decision: 'accept' }, timeUnixNano: '1750000040000000000' },
     ]));
     expect(await stored()).toEqual([3, 2]);
+  });
+});
+
+describe('reports with no session', () => {
+  const report = (email: string) => {
+    const p = makeMetrics('claude_code.commit.count', [{ value: 1 }]);
+    const dp = p.resourceMetrics[0].scopeMetrics[0].metrics[0].sum.dataPoints[0];
+    dp.attributes = [{ key: 'user.email', value: { stringValue: email } }, { key: 'user.id', value: { stringValue: `inst-${email}` } }];
+    return p;
+  };
+  const total = async () => Number((await sql.all<{ n: number }>('SELECT COALESCE(SUM(value), 0) AS n FROM code_otel_metrics'))[0].n);
+
+  it('keeps two people who report the same thing in the same second apart', async () => {
+    await processCodeOtlpMetrics(report('one@example.com'));
+    await processCodeOtlpMetrics(report('two@example.com'));
+    await processCodeOtlpMetrics(report('two@example.com')); // resent
+    expect(await total()).toBe(2);
+  });
+
+  it('does not count again one saved before the id named the person', async () => {
+    await processCodeOtlpMetrics(report('one@example.com'));
+    await sql.run(`UPDATE code_otel_metrics SET id = 'claude_code.commit.count|||||1750000000'`);
+    await processCodeOtlpMetrics(report('one@example.com'));
+    expect(await total()).toBe(1);
+    await processCodeOtlpMetrics(report('two@example.com'));
+    expect(await total()).toBe(2);
   });
 });

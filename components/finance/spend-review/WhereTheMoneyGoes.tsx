@@ -11,7 +11,7 @@ import { monthName, money, pct } from '@/components/spend-review/shared';
 import { Panel, T, B, Tag, Pill, Bar, cx } from '@/components/precision/ui';
 import { displayDefinition } from '@/lib/pulse/code/work-type-labels';
 import type { ModelAdvice, WorkRow, Review } from '@/components/finance/spend-review/types';
-import { useSurfaceName } from '@/components/finance/spend-review/names';
+import { inSentence, useSurfaceName } from '@/components/finance/spend-review/names';
 import { EARLY_MONTH_DAYS } from '@/components/finance/spend-review/early-month';
 import { Chevron } from '@/components/finance/spend-review/Fold';
 import { MIN_WORK_SHARE_FOR_ROUTES } from '@/lib/finance/spend-review/limits';
@@ -51,10 +51,12 @@ function ReviewChip({ w }: { w: WorkRow }) {
 }
 
 /** One kind of work in "Where the money goes"; the row opens in place on its detail. */
-function WorkTableRow({ w, open, onToggle, modelOrder, name, peerDays }: {
-  w: WorkRow; open: boolean; onToggle: () => void; modelOrder: string[]; name: string; peerDays: number;
+function WorkTableRow({ w, open, onToggle, modelOrder, name, when, peerDays }: {
+  w: WorkRow; open: boolean; onToggle: () => void; modelOrder: string[]; name: string; when: string; peerDays: number;
 }) {
   const sn = useSurfaceName();
+  // No session of this work had a price, so there is no typical session either.
+  const unpriced = w.spendUsd === 0 && w.typicalSessionUsd === null;
   const detailId = `work-${w.key}`;
   return (
     <>
@@ -86,9 +88,9 @@ function WorkTableRow({ w, open, onToggle, modelOrder, name, peerDays }: {
           </button>
         </td>
         <td className={cx(T.tdRight, 'whitespace-nowrap w-[22%] min-w-[8rem]')}>
-          <span className="block font-medium text-[#1F6F8B]">{money(w.spendUsd)}</span>
-          <span className="block text-[13px] text-[#8F8F8F]">{pct(w.share)} of spend</span>
-          <span className="block mt-1"><Bar pct={Math.max(1, Math.round(w.share * 100))} tone="measured" height={4} /></span>
+          <span className="block font-medium text-[#1F6F8B]">{unpriced ? 'Not priced' : money(w.spendUsd)}</span>
+          {!unpriced && <span className="block text-[13px] text-[#8F8F8F]">{pct(w.share)} of spend</span>}
+          <span className="block mt-1"><Bar pct={unpriced ? 0 : Math.max(1, Math.round(w.share * 100))} tone="measured" height={4} /></span>
         </td>
         <td className={cx(T.tdRight, 'whitespace-nowrap hidden sm:table-cell')}>
           <span className="block text-[#0A0A0A]">{w.typicalSessionUsd === null ? <span className="text-[#8F8F8F]">not measured</span> : money(w.typicalSessionUsd)}</span>
@@ -99,7 +101,7 @@ function WorkTableRow({ w, open, onToggle, modelOrder, name, peerDays }: {
       {open && (
         <tr id={detailId} className="bg-[#FAFAFA]">
           <td colSpan={4} className="px-4 pb-4 pt-1">
-            <WorkDetail w={w} name={name} peerDays={peerDays} modelOrder={modelOrder} />
+            <WorkDetail w={w} name={name} when={when} peerDays={peerDays} modelOrder={modelOrder} />
           </td>
         </tr>
       )}
@@ -111,6 +113,7 @@ function WorkTableRow({ w, open, onToggle, modelOrder, name, peerDays }: {
 export function WhereTheMoneyGoes({ data, name, showAll, onShowAll }: { data: Review; name: string; showAll: boolean; onShowAll: (v: boolean) => void }) {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const sn = useSurfaceName();
+  const when = data.isCurrentMonth ? 'this month' : `in ${monthName(data.period)}`;
   const classified = data.work.filter(w => w.workKey).reduce((a, w) => a + w.spendUsd, 0);
   const top = data.work.find(w => w.workKey && w.spendUsd > 0);
   const rows = showAll ? data.work : data.work.slice(0, TOP_WORK_SHOWN);
@@ -123,7 +126,7 @@ export function WhereTheMoneyGoes({ data, name, showAll, onShowAll }: { data: Re
     >
       {top && classified > 0 && (
         <p className="m-0 px-4 pt-3 pb-1 text-[14px] leading-6 text-[#0A0A0A]">
-          {pct(top.share)} of {name}&apos;s spend {data.isCurrentMonth ? 'this month' : `in ${monthName(data.period)}`} went on {sn(top.surface)} sessions judged as {lowerFirst(top.label)}.
+          {pct(top.share)} of {inSentence(name)}&apos;s spend {when} went on {sn(top.surface)} sessions judged as {lowerFirst(top.label)}.
           {data.isCurrentMonth && new Date().getUTCDate() <= EARLY_MONTH_DAYS && (
             <span className="text-[#666666]"> Early in the month: so far {sessionsFact(top)}.</span>
           )}
@@ -148,6 +151,7 @@ export function WhereTheMoneyGoes({ data, name, showAll, onShowAll }: { data: Re
                 onToggle={() => setOpenKey(k => (k === w.key ? null : w.key))}
                 modelOrder={data.modelEfficiency.modelOrder}
                 name={name}
+                when={when}
                 peerDays={data.peerWindowDays}
               />
             ))}

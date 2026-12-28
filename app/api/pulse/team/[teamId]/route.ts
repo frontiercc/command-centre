@@ -95,7 +95,7 @@ export async function GET(
   const tier3ByType = await client
     .select({ user_id: pc.user_id, task_type: pc.task_type, cnt: sql<number | string>`COUNT(*)` })
     .from(pc)
-    .where(and(inArray(pc.user_id, memberIds), eq(pc.tier, 3), eq(pc.classifier_status, 'classified'), gte(pc.classified_at, sixWeeksAgo)))
+    .where(and(inArray(pc.user_id, memberIds), eq(pc.tier, 3), eq(pc.classifier_status, 'classified'), gte(pc.msg_occurred_at, sixWeeksAgo)))
     .groupBy(pc.user_id, pc.task_type);
 
   // Build per-task_type → set of user_ids

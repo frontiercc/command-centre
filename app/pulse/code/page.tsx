@@ -24,6 +24,7 @@ import ReplyOutcomesPanel from '@/components/pulse/ReplyOutcomesPanel';
 import { displayDefinition } from '@/lib/pulse/code/work-type-labels';
 import { MIN_SPENDERS_FOR_CONCENTRATION } from '@/lib/pulse/code/concentration';
 import { useVendor, useOpenAiOnly, VendorSwitch, formatSplit } from '@/components/shared/VendorSwitch';
+import { useFigures } from '@/components/shared/useFigures';
 import { DEVELOPER_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 import {
   PageBody, Toolbar, Panel, PanelFoot, Figure, BarRow, Bar, Tag, Pill, Notice, Muted,
@@ -393,25 +394,26 @@ function LeverageRow({ item, max, spendHidden = false }: { item: { name: string;
 
 export default function CodePulseOverviewPage() {
   const [data, setData] = useState<OrgSummary | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [vendor, setVendor, vendorReady] = useVendor();
   // Only OpenAI connected: the Codex view, with nothing that only Claude Code can fill.
   const openaiOnly = useOpenAiOnly();
+  // Whether the figures held are the chosen view's.
+  const [state, begin] = useFigures(vendor);
 
   useEffect(() => {
     if (!vendorReady) return; // the saved view is read after the page loads
+    const request = begin(vendor);
     fetch(`/api/pulse/code/org-summary?vendor=${vendor}`)
       .then(async r => {
         if (!r.ok) throw new Error((await r.json()).error || "Couldn't load this page. Try again.");
         return r.json();
       })
-      .then(setData)
-      .catch(e => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [vendor, vendorReady]);
+      .then(d => { if (request.current()) { setData(d); request.ready(); } })
+      .catch(e => { if (request.current()) { setError(e.message); request.failed(); } });
+  }, [vendor, vendorReady, begin]);
 
-  if (loading) return <LoadingSpinner />;
+  if (!data && state === 'loading') return <LoadingSpinner />;
 
   // Repo data only exists where cwd is captured (agent path / instances with it).
   // OTel-only instances have none — show Language Mix in that slot instead.
@@ -433,12 +435,12 @@ export default function CodePulseOverviewPage() {
     <>
       <TopBar title="Developer Pulse" subtitle="Engineering signals in plain language, measured rather than judged" />
       <PageBody>
-        {error ? (
+        {!data ? (
           <Notice tone="error">{error}</Notice>
         ) : (
           <>
             <Toolbar
-              left={data?.metrics
+              left={state === 'ready' && data.metrics
                 ? `Last 30 days · ${formatTokens(data.metrics.input_tokens + data.metrics.output_tokens)} tokens processed`
                 : 'Last 30 days'}
             >
@@ -452,6 +454,8 @@ export default function CodePulseOverviewPage() {
               <p className="m-0 -mt-2 text-[13px] text-[#8F8F8F]">Showing {vendor === 'openai' ? 'Codex' : 'Claude Code'} only.</p>
             )}
 
+            {/* Figures read for another view are never shown under this one's name. */}
+            {state !== 'ready' ? (state === 'failed' ? <Notice tone="error">{error}</Notice> : <LoadingSpinner />) : (<>
             {/* Productivity strip: Claude Code's own telemetry (engaged time, lines, pull requests, edits). */}
             {openaiOnly ? null : view === 'openai' ? (
               <Notice tone="info">Engaged time, lines of code, pull requests and edit acceptance come from Claude Code&apos;s own telemetry. Codex doesn&apos;t send them, so they aren&apos;t shown for Codex.</Notice>
@@ -475,7 +479,12 @@ export default function CodePulseOverviewPage() {
             {/* By hand vs with Claude sits after the verdicts, above This Week in Code. */}
             <HumanTimeCard summary={data!.humanTime} surface="code" scope="Org" view={view} />
 
+            </>)}
+
+            {/* The same in every view, so it stays while another view loads. */}
             <CodeBriefingCard />
+
+            {state === 'ready' && (<>
 
             {data?.githubOverlay && (
               <ShippingAlignmentChart series={data.githubOverlay.shippingSeries ?? []} codexPresent={codexPresent && vendor !== 'claude'} openaiOnly={openaiOnly || vendor === 'openai'} view={codexPresent || openaiOnly ? vendor : 'all'}>
@@ -607,6 +616,7 @@ export default function CodePulseOverviewPage() {
             <SpendConcentrationCard data={data?.spendConcentration ?? null} />
 
             {data && data.metrics ? <Muted>Last 30 days · {formatTokens(data.metrics.input_tokens + data.metrics.output_tokens)} tokens processed.</Muted> : null}
+            </>)}
           </>
         )}
       </PageBody>

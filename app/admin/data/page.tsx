@@ -418,10 +418,10 @@ export default function AdminDataPage() {
           {cleanupResult ? (
             <div className="px-4 pb-3 flex flex-col gap-2">
               {Boolean(cleanupResult?.archived) && (() => {
-                const a = cleanupResult!.archived as { cowork_rows: number; otel_rows: number; compliance_rows: number; destination: string };
+                const a = cleanupResult!.archived as { total_rows: number; destination: string };
                 return (
                   <p className="m-0 text-[14px] text-[#1A7F37]">
-                    Archived {a.cowork_rows + a.otel_rows + a.compliance_rows} rows to {a.destination}
+                    Archived {a.total_rows} rows to {a.destination}
                   </p>
                 );
               })()}
@@ -446,7 +446,7 @@ export default function AdminDataPage() {
               )}
 
               {cleanupResult && 'error' in cleanupResult && (
-                <Notice tone="error">
+                <Notice tone={cleanupResult.running ? 'info' : 'error'}>
                   {String(cleanupResult.error)}
                 </Notice>
               )}
@@ -461,9 +461,7 @@ export default function AdminDataPage() {
         ) : (
         <Panel
           title="Cloud archive"
-          subtitle={openaiOnly
-            ? 'Archives ChatGPT and Codex prompts, reply times, turns, actions and spend, and error rows, to cloud storage before retention cleanup runs.'
-            : `Archives cowork, OTel, compliance, chat and error rows to cloud storage before retention cleanup runs.${openaiConnected ? ' ChatGPT and Codex prompts, reply times, turns, actions and spend are included.' : ''}`}
+          subtitle="Copies the records clean-up is about to delete to your cloud storage first. If the copy fails, nothing is deleted."
           flush
         >
           <ToggleRow

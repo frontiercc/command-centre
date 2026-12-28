@@ -137,6 +137,7 @@ async function runSpec(): Promise<void> {
     await vi.waitFor(async () => {
       const alerts = await db.select().from(schema.alerts);
       expect(alerts.some((a: { raw_evidence: unknown }) => JSON.stringify(a.raw_evidence).includes(flagged.id))).toBe(true);
+      expect(alerts.find((a: { alert_type: string }) => a.alert_type === 'policy')?.explanation).toBe('Email address found in a Claude in Outlook prompt. Flagged automatically.');
     }, { timeout: 10_000, interval: 100 });
   } finally {
     await cleanup();

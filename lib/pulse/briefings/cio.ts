@@ -51,7 +51,7 @@ export async function generateCioBriefing(
     .from(pc)
     .innerJoin(schema.coworkMessages, eq(schema.coworkMessages.id, pc.cowork_message_id))
     .where(and(
-      gte(pc.classified_at, periodStart), lt(pc.classified_at, periodEnd),
+      gte(pc.msg_occurred_at, periodStart), lt(pc.msg_occurred_at, periodEnd),
       eq(pc.classifier_status, 'classified'),
     ));
   const activeCount = Number(activeRows[0]?.cnt ?? 0);
@@ -61,7 +61,7 @@ export async function generateCioBriefing(
     .select({ tier: pc.tier, cnt: sql<number | string>`count(*)` })
     .from(pc)
     .where(and(
-      gte(pc.classified_at, periodStart), lt(pc.classified_at, periodEnd),
+      gte(pc.msg_occurred_at, periodStart), lt(pc.msg_occurred_at, periodEnd),
       eq(pc.classifier_status, 'classified'),
     ))
     .groupBy(pc.tier);
@@ -100,7 +100,7 @@ export async function generateCioBriefing(
       SELECT MAX(user_id) as user_id, task_type
       FROM pulse_classifications
       WHERE tier = 3 AND classifier_status = 'classified'
-        AND classified_at >= ${periodStart} AND classified_at < ${periodEnd}
+        AND msg_occurred_at >= ${periodStart} AND msg_occurred_at < ${periodEnd}
       GROUP BY task_type
       HAVING COUNT(DISTINCT user_id) = 1
     ) AS sole_owned

@@ -20,6 +20,7 @@ import { getTypedClient } from '@/lib/db/client';
 import { rawGet } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { weekStart } from '@/lib/pulse/period';
+import { getHiddenByWeek } from '@/lib/usecases/platform-sessions';
 
 export interface WeekActivity {
   weekStart: number;
@@ -137,15 +138,31 @@ export async function getCurrentWeek(useCaseId: string, nowS: number): Promise<W
   return rows[0] ? rowToWeek(rows[0]) : null;
 }
 
-export async function getWindowDistinctUsers(useCaseId: string, weekStartsS: number[]): Promise<number> {
+/** People with a matched session in these weeks; without those whose only work was in ChatGPT or Codex when `openaiShown` is false. */
+export async function getWindowDistinctUsers(useCaseId: string, weekStartsS: number[], openaiShown = true): Promise<number> {
   if (weekStartsS.length === 0) return 0;
   const client = await getTypedClient();
   const t = schema.useCaseWeekMatches;
   const rows = await client
     .select({ n: sql<number>`COUNT(DISTINCT ${t.user_id})` })
     .from(t)
-    .where(and(eq(t.use_case_id, useCaseId), inArray(t.week_start, weekStartsS)));
+    .where(and(eq(t.use_case_id, useCaseId), inArray(t.week_start, weekStartsS),
+      openaiShown ? undefined : sql`${t.session_id} NOT LIKE 'chatgpt:%' AND ${t.session_id} NOT LIKE 'codex:%'`));
   return Number(rows[0]?.n ?? 0);
+}
+
+/** The use case page's weekly table with ChatGPT and Codex hidden: the same weeks without their work. */
+export async function withoutHidden(useCaseId: string, weeks: WeekActivity[]): Promise<WeekActivity[]> {
+  const hidden = (await getHiddenByWeek(weeks.map(w => w.weekStart), useCaseId)).get(useCaseId);
+  return Promise.all(weeks.map(async w => {
+    const h = hidden?.get(w.weekStart);
+    return h ? {
+      ...w,
+      distinctUsers: await getWindowDistinctUsers(useCaseId, [w.weekStart], false),
+      sessionCount: Math.max(0, w.sessionCount - h.sessions),
+      matchedMessages: Math.max(0, w.matchedMessages - h.prompts),
+    } : w;
+  }));
 }
 
 // ─── Judged sessions (use cases defined by the work) ──
@@ -155,15 +172,23 @@ export async function getWindowDistinctUsers(useCaseId: string, weekStartsS: num
 // department's use cases changed) and its answer can change, so a week's
 // figures are recounted from what is recorded rather than incremented.
 
-/** Records a judged session against a use case in one week (idempotent). */
-export async function addSessionMatch(useCaseId: string, weekStartS: number, userId: string, sessionId: string): Promise<void> {
+/**
+ * Records a judged session against a use case (idempotent) and returns its week. A session already
+ * matched stays in the week it was first matched in, so it counts once, though clean-up may since
+ * have removed its first prompts.
+ */
+export async function addSessionMatch(useCaseId: string, weekStartS: number, userId: string, sessionId: string): Promise<number> {
   const client = await getTypedClient();
-  await ensureWeekRow(useCaseId, weekStartS);
   const t = schema.useCaseWeekMatches;
+  const [held] = await client.select({ week: sql<number | string | null>`MIN(${t.week_start})` }).from(t)
+    .where(and(eq(t.use_case_id, useCaseId), eq(t.session_id, sessionId)));
+  if (held?.week != null) return Number(held.week);
+  await ensureWeekRow(useCaseId, weekStartS);
   await client
     .insert(t)
     .values({ use_case_id: useCaseId, week_start: weekStartS, user_id: userId, session_id: sessionId })
     .onConflictDoNothing({ target: [t.use_case_id, t.week_start, t.user_id, t.session_id] });
+  return weekStartS;
 }
 
 /** Removes a session from a use case in every week; returns the weeks it was in, so they can be recounted. */
