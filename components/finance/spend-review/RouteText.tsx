@@ -8,7 +8,8 @@ import Link from 'next/link';
 import { prettyModel } from '@/components/finance/ModelEfficiencySection';
 import { money, pct } from '@/components/spend-review/shared';
 import type { Surface, Route } from '@/components/finance/spend-review/types';
-import { useTierNames } from '@/components/finance/spend-review/names';
+import { LONG_PROMPTS_COST, LONG_PROMPTS_RATE } from '@/lib/finance/spend-review-format';
+import { inSentence, useTierNames } from '@/components/finance/spend-review/names';
 
 /** "half", "a quarter", "a third", else "40%". */
 function priceShare(ratio: number): string {
@@ -26,7 +27,11 @@ export function routeKind(r: Route): string {
   return r.direction === 'trial' ? 'Trial' : 'Model';
 }
 
-export function RouteText({ r, name, surface }: { r: Route; name: string; surface: Surface }) {
+export function RouteText({ r, name, surface, when }: {
+  r: Route; name: string; surface: Surface;
+  /** "this month" or "in October 2026". */
+  when: string;
+}) {
   const top = useTierNames(surface).t3.toLowerCase();
   if (r.kind === 'context') {
     const reader = surface === 'chatgpt' ? 'ChatGPT' : surface === 'codex' ? 'Codex' : 'Claude';
@@ -50,10 +55,13 @@ export function RouteText({ r, name, surface }: { r: Route; name: string; surfac
     );
   }
   const outcome = r.metric === 'produced' ? 'produce a file' : `reach ${top} work`;
-  const fromWho = r.from.basis === 'colleagues' ? `on ${prettyModel(r.fromModel)}` : `on ${prettyModel(r.fromModel)} (${name}'s own sessions)`;
+  const fromWho = r.from.basis === 'colleagues' ? `on ${prettyModel(r.fromModel)}` : `on ${prettyModel(r.fromModel)} (${inSentence(name)}'s own sessions)`;
   const saving = r.estSavingUsd !== null && (
-    <span className="text-[#1F6F8B]"> About {money(r.estSavingUsd)} less this month at list price{r.savingShare !== null ? `, roughly ${pct(r.savingShare)} of this work's cost` : ''} (estimate).</span>
+    <span className="text-[#1F6F8B]"> About {money(r.estSavingUsd)} less {when} at list price{r.savingShare !== null ? `, roughly ${pct(r.savingShare)} of this work's cost` : ''} (estimate).</span>
   );
+  const longPrompts = r.longPrompts === 'priced'
+    ? ` Much of this work re-reads long conversations, so the price and saving here use ${LONG_PROMPTS_RATE}.`
+    : r.longPrompts ? ` Its ${LONG_PROMPTS_COST}.` : null;
   if (r.direction === 'save') {
     return (
       <span>
@@ -62,6 +70,7 @@ export function RouteText({ r, name, surface }: { r: Route; name: string; surfac
           ? <>, and colleagues&apos; sessions of this work on it {outcome} {r.to.rate >= r.from.rate ? 'more often' : 'nearly as often'} ({pct(r.to.rate)} against {pct(r.from.rate)} {fromWho}, over {r.to.sessions} sessions).</>
           : <>. {r.to.people} colleagues use it for this work ({r.to.sessions} sessions); Command Centre can&apos;t compare their results yet.</>}
         {saving}
+        {longPrompts}
       </span>
     );
   }
@@ -71,6 +80,7 @@ export function RouteText({ r, name, surface }: { r: Route; name: string; surfac
         <span className="font-semibold">Worth a trial: {prettyModel(r.toModel)}.</span> A bigger saving: it costs {priceShare(r.priceRatio)} as much per token as {prettyModel(r.fromModel)}.
         {' '}Too few colleagues use it for this work to show how it does (untested here), so try it on a few sessions first.
         {saving}
+        {longPrompts}
       </span>
     );
   }

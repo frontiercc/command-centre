@@ -13,6 +13,7 @@ import type { FrameworkBox } from '@/lib/pulse/code/framework';
 import type { DxFrameworkResult } from '@/lib/pulse/code/dx-framework';
 import { PageBody, Toolbar, Panel, Figure, Tag, Notice, Empty, Muted } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
+import { useFigures } from '@/components/shared/useFigures';
 import { DEVELOPER_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 
 interface Envelope {
@@ -31,16 +32,19 @@ export default function FrameworkPage() {
   const [error, setError] = useState<string | null>(null);
   const [vendor, setVendor, vendorReady] = useVendor();
   const openaiOnly = useOpenAiOnly();
+  // Whether the figures held are the chosen view's.
+  const [state, begin] = useFigures(vendor);
 
   useEffect(() => {
     if (!vendorReady) return; // the saved view is read after the page loads
+    const request = begin(vendor);
     fetch(`/api/pulse/code/framework?vendor=${vendor}`)
       .then(async r => { if (!r.ok) throw new Error((await r.json()).error || "Couldn't load this page. Try again."); return r.json(); })
-      .then(setData)
-      .catch(e => setError(e.message || 'Failed to load'));
-  }, [vendor, vendorReady]);
+      .then(d => { if (request.current()) { setData(d); request.ready(); } })
+      .catch(e => { if (request.current()) { setError(e.message || 'Failed to load'); request.failed(); } });
+  }, [vendor, vendorReady, begin]);
 
-  if (error) return (
+  if (!data && state === 'failed') return (
     <>
       <TopBar title="Dev Framework Alignment" />
       <PageBody><Notice tone="error">{error}</Notice></PageBody>
@@ -80,6 +84,8 @@ export default function FrameworkPage() {
         >
           <VendorSwitch vendor={vendor} onChange={setVendor} openaiPresent={!!data.codexPresent} labels={DEVELOPER_PULSE_VENDOR_LABELS} />
         </Toolbar>
+        {/* Figures read for another view are never shown under this one's name. */}
+        {state !== 'ready' ? (state === 'failed' ? <Notice tone="error">{error}</Notice> : <LoadingSpinner />) : (<>
         {data.codexPresent && view !== 'all' && !openaiOnly && (
           <p className="m-0 -mt-2 text-[13px] text-[#8F8F8F]">Showing {view === 'openai' ? 'Codex' : 'Claude Code'} only.</p>
         )}
@@ -133,6 +139,7 @@ export default function FrameworkPage() {
           // A DX key is set, so the panel shows, but the live DX connection returned nothing.
           <Panel title="Your DX numbers"><Muted>Couldn’t get your numbers from DX. The live DX connection isn’t finished yet.</Muted></Panel>
         ) : null}
+        </>)}
       </PageBody>
     </>
   );

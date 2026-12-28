@@ -13,6 +13,7 @@ import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawGet } from '@/lib/db/raw';
 import { weekStart } from '@/lib/pulse/period';
+import { openaiShown } from '@/lib/sources/openai-visibility';
 import type { UseCase } from '@/lib/usecases/queries';
 
 export interface ActivateEvidence {
@@ -20,7 +21,8 @@ export interface ActivateEvidence {
   distinctUsers: number;
   sessionCount: number;
   matchedMessages: number;
-  latestTier: number | null;
+  /** The commonest tier across those sessions, each at its deepest. */
+  typicalTier: number | null;
   lastSeenAt: number | null;
   windowDays: number;
   signals: string[];
@@ -47,6 +49,7 @@ export async function activateUseCase(uc: UseCase, nowEpochS?: number, windowDay
   // last activity is before the window.
   const firstWeek = weekStart(windowStart);
   const client = await getTypedClient();
+  const shown = await openaiShown(); // hidden, ChatGPT and Codex work is in none of these figures
   const r = (await rawGet<Record<string, unknown>>(client, sql`
     WITH s AS (
       SELECT DISTINCT m.session_id, m.user_id, m.week_start, j.prompt_count, j.last_event_at,
@@ -56,6 +59,7 @@ export async function activateUseCase(uc: UseCase, nowEpochS?: number, windowDay
         LEFT JOIN use_case_session_judgements j ON j.session_id = m.session_id AND m.session_id <> ''
        WHERE m.use_case_id = ${uc.id} AND m.week_start >= ${firstWeek}
          AND (j.session_id IS NULL OR j.last_event_at >= ${windowStart})
+         ${shown ? sql`` : sql`AND m.session_id NOT LIKE 'chatgpt:%' AND m.session_id NOT LIKE 'codex:%'`}
     )
     SELECT
       (SELECT COUNT(DISTINCT user_id) FROM s) AS users,
@@ -63,15 +67,16 @@ export async function activateUseCase(uc: UseCase, nowEpochS?: number, windowDay
       (SELECT COALESCE(SUM(prompt_count), 0) FROM s) AS messages,
       GREATEST(
         (SELECT MAX(last_event_at) FROM s),
-        (SELECT MAX(w.last_seen_at) FROM use_case_activation_weeks w WHERE w.use_case_id = ${uc.id} AND w.week_start >= ${firstWeek})
+        ${shown ? sql`(SELECT MAX(w.last_seen_at) FROM use_case_activation_weeks w WHERE w.use_case_id = ${uc.id} AND w.week_start >= ${firstWeek})` : sql`NULL::bigint`}
       ) AS last_seen,
       (SELECT bool_or(by_work) FROM s) AS by_work,
       (SELECT bool_or(by_skill) FROM s) AS by_skill,
-      GREATEST(
-        (SELECT MAX(pc.tier) FROM pulse_classifications pc ${PC_MESSAGE}
-          WHERE cm.session_id IN (SELECT session_id FROM s) AND pc.classifier_status = 'classified'),
-        (SELECT MAX(csc.tier) FROM code_session_classifications csc WHERE csc.session_id IN (SELECT session_id FROM s))
-      ) AS tier`)) ?? {};
+      (SELECT mode() WITHIN GROUP (ORDER BY tier) FROM (SELECT session_id, MAX(tier) AS tier FROM (
+        SELECT cm.session_id, pc.tier FROM pulse_classifications pc ${PC_MESSAGE}
+         WHERE cm.session_id IN (SELECT session_id FROM s) AND pc.classifier_status = 'classified'
+        UNION ALL
+        SELECT csc.session_id, csc.tier FROM code_session_classifications csc
+         WHERE csc.session_id IN (SELECT session_id FROM s) AND csc.tier IS NOT NULL) t GROUP BY session_id) d) AS tier`)) ?? {};
   const sessionCount = Number(r.sessions ?? 0);
   const distinctUsers = Number(r.users ?? 0);
   const signals: string[] = [];
@@ -82,7 +87,7 @@ export async function activateUseCase(uc: UseCase, nowEpochS?: number, windowDay
     distinctUsers,
     sessionCount,
     matchedMessages: Number(r.messages ?? 0),
-    latestTier: r.tier == null ? null : Number(r.tier),
+    typicalTier: r.tier == null ? null : Number(r.tier),
     lastSeenAt: r.last_seen == null ? null : Number(r.last_seen),
     windowDays,
     signals,

@@ -20,6 +20,7 @@ import CoachingDone from '@/components/pulse/CoachingDone';
 import { BEYOND_QUICK } from '@/lib/pulse/code/coaching-words';
 import type { CoachingPlan, PlanAction } from '@/lib/pulse/code/team-coaching';
 import { sortLabels } from '@/lib/ui/alphabetical';
+import { saveCoachingAction } from '@/lib/client/save-coaching-action';
 
 interface Data { teams: string[]; department: string | null; plan: CoachingPlan | null; checkAfterDays: number; /** Off hides What it freed. */ humanTimeOn?: boolean; targets?: TargetRow[] }
 
@@ -44,9 +45,11 @@ function TeamCoaching() {
   const [busy, setBusy] = useState<string | null>(null);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [note, setNote] = useState('');
+  const [notSaved, setNotSaved] = useState<{ key: string; message: string } | null>(null);
 
   const load = useCallback((dept: string) => {
     setLoading(true);
+    setNotSaved(null); // another team can have the same action
     setError(null);
     fetch(`/api/pulse/code/coaching${dept ? `?department=${encodeURIComponent(dept)}` : ''}`)
       .then(async r => {
@@ -64,12 +67,13 @@ function TeamCoaching() {
   const act = async (a: PlanAction, mode: 'done' | 'undo') => {
     if (!data?.department) return;
     setBusy(a.key);
-    await fetch('/api/pulse/code/coaching/actions', {
-      method: mode === 'done' ? 'POST' : 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ department: data.department, key: a.key, note: mode === 'done' ? note || null : null }),
-    }).catch(() => {});
+    setNotSaved(null);
+    const message = await saveCoachingAction('/api/pulse/code/coaching/actions', mode, {
+      department: data.department, key: a.key, note: mode === 'done' ? note || null : null,
+    });
     setBusy(null);
+    // The note stays as typed, to try again.
+    if (message) { setNotSaved({ key: a.key, message }); return; }
     setNoteFor(null);
     setNote('');
     load(data.department);
@@ -217,7 +221,7 @@ function TeamCoaching() {
                       ) : noteFor === a.key ? (
                         <button type="button" disabled={busy === a.key} onClick={() => act(a, 'done')} className={`${B.secondary} !py-0.5 !px-2 !text-[12px]`}>Save</button>
                       ) : (
-                        <button type="button" onClick={() => { setNoteFor(a.key); setNote(''); }} className={`${B.secondary} !py-0.5 !px-2 !text-[12px]`}>Mark done</button>
+                        <button type="button" onClick={() => { setNoteFor(a.key); setNote(''); setNotSaved(null); }} className={`${B.secondary} !py-0.5 !px-2 !text-[12px]`}>Mark done</button>
                       )}
                     </span>
                   </div>
@@ -230,6 +234,9 @@ function TeamCoaching() {
                       maxLength={500}
                       className="mt-1.5 w-full border border-[#DADADA] rounded-[8px] px-2 py-1 text-[13px]"
                     />
+                  )}
+                  {notSaved?.key === a.key && (
+                    <div role="alert" className="mt-1.5"><Notice tone="warn" title="Not saved.">{notSaved.message}</Notice></div>
                   )}
                   <CoachingDone a={a} />
                 </div>

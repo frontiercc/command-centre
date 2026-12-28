@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Stage 2 and the hourly run: figures per scope and window, per-product figures, then the alerts.
-import { and, eq, gte, isNotNull, lt, ne, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue, setConfigValue } from '@/lib/config';
@@ -11,6 +11,8 @@ import { runCodePulseAlerts } from '@/lib/alerts/code-pulse-alerts';
 import { weekStart, weekStarts } from '@/lib/pulse/period';
 import { windowFigures } from '@/lib/pulse/code/aggregator/window-figures';
 import { rawAll } from '@/lib/db/raw';
+import { readPastDepartments, type PastDepartments } from '@/lib/pulse/past-departments';
+import { withTx } from '@/lib/db/with-tx';
 import {
   codexActionCounts, computeScopeMetrics, EMPTY_OTEL_AGG, isCodexSession, type SessionRow,
 } from '@/lib/pulse/code/aggregator/scope-metrics';
@@ -19,7 +21,8 @@ import {
   ORG_SCOPE_ID, PAST_VENDOR_WEEKS, ROLLING_WINDOW, SEVEN_DAYS, WEEK,
   type CodeMetricGranularity, type CodeVendor, type TypedClient,
 } from '@/lib/pulse/code/aggregator/shared';
-import { writeCodeMetric } from '@/lib/pulse/code/aggregator/write-metric';
+import { adjusted, storedMetric } from '@/lib/pulse/code/aggregator/kept-row';
+import { writeCodeMetrics, type CodeMetric } from '@/lib/pulse/code/aggregator/write-metric';
 import { pruneOldPersonMetrics } from '@/lib/pulse/code/aggregator/prune';
 
 export async function runCodeHourlyAggregation(): Promise<void> {
@@ -88,14 +91,38 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
    * exists exactly once. `periodEnd` bounds a window that ends before now
    * (the prior 30 days); omitted, the window runs to now.
    */
-  type ScopeWriter = (scopeType: string, scopeId: string, scopeSessions: SessionRow[], memberIds: string[], isOrg: boolean) => Promise<void>;
+  type ScopeFigures = (scopeType: string, scopeId: string, scopeSessions: SessionRow[], memberIds: string[], isOrg: boolean) => Promise<CodeMetric>;
+  /** A past week's departments as they were, and those whose stored row stays. */
+  type PastWeekDepartments = Pick<ReturnType<PastDepartments['settle']>, 'members' | 'keep'>;
+  type AddRow = (row: CodeMetric) => Promise<void>;
 
-  async function writeScopes(sessions: SessionRow[], periodStart: number, granularity: CodeMetricGranularity, writer?: ScopeWriter, periodEnd?: number): Promise<void> {
-    const write: ScopeWriter = writer ?? (async (scopeType, scopeId, scopeSessions, memberIds) => {
-      await writeCodeMetric(client, scopeType, scopeId, periodStart, periodEnd ?? now,
-        computeScopeMetrics(scopeSessions, rates), await figures.skill(scopeType, memberIds, periodStart, periodEnd),
-        await figures.otel(scopeType, memberIds, periodStart, periodEnd), granularity);
+  const ownFigures = (periodStart: number, granularity: CodeMetricGranularity, periodEnd?: number): ScopeFigures =>
+    async (scopeType, scopeId, scopeSessions, memberIds) => ({
+      scopeType, scopeId, periodStart, periodEnd: periodEnd ?? now, granularity,
+      metrics: computeScopeMetrics(scopeSessions, rates),
+      skillLeverage: await figures.skill(scopeType, memberIds, periodStart, periodEnd),
+      otel: await figures.otel(scopeType, memberIds, periodStart, periodEnd),
     });
+
+  async function writeScopes(sessions: SessionRow[], periodStart: number, granularity: CodeMetricGranularity, figuresFor?: ScopeFigures, periodEnd?: number): Promise<void> {
+    const rows: CodeMetric[] = [];
+    try {
+      await addScopes(sessions, figuresFor ?? ownFigures(periodStart, granularity, periodEnd), async (row) => { rows.push(row); });
+    } catch (err) {
+      await writeCodeMetrics(client, rows).catch(() => {}); // the first error is the one to report
+      throw err;
+    }
+    // Saved together, so a page never reads new people beside an old department.
+    // Rows Postgres refuses are saved as far as they go, and the refusal reported.
+    try {
+      await withTx(client, tx => writeCodeMetrics(tx, rows, true));
+    } catch {
+      await writeCodeMetrics(client, rows);
+    }
+  }
+
+  async function addScopes(sessions: SessionRow[], figuresFor: ScopeFigures, add: AddRow, pastWeek?: PastWeekDepartments): Promise<void> {
+    const write = async (...scope: Parameters<ScopeFigures>) => add(await figuresFor(...scope));
 
     // Organisation scope
     const orgUserIds = [...new Set(sessions.map(s => s.user_id).filter((u): u is string => !!u))];
@@ -150,7 +177,8 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
     for (const row of adminDeptRows) {
       if (row.department && row.id) addMember(row.department, row.id);
     }
-    for (const [department, memberSet] of deptMembers) {
+    for (const [department, memberSet] of pastWeek?.members ?? deptMembers) {
+      if (pastWeek?.keep.has(department)) continue;
       const deptSessions = sessions.filter(s => s.user_id && memberSet.has(s.user_id));
       if (deptSessions.length === 0) continue;
       const memberIds = [...memberSet];
@@ -259,6 +287,101 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
   const weeklyPeriodStart = weekStart(now);
   await writeScopes(await windowSessions(weeklyPeriodStart, windowEnd), weeklyPeriodStart, 'week');
 
+  // Completed weeks that work has arrived for since the last run (at the least,
+  // the week just ended: its last run was up to an hour before midnight) are
+  // counted again the same way. Only weeks all still stored (recountWeek below).
+  const weeksRunStart = Math.floor(Date.now() / 1000);
+  const arrivedSince = Number(await getConfigValue('codeWeeksChangedSince'))
+    || Math.floor(Date.parse((await getConfigValue('codeAggregatorLastRun')) || '') / 1000) || 0;
+  const retentionDays = Math.max(7, parseInt((await getConfigValue('retentionCodeDays')) || '90', 10));
+  const storedFrom = Math.max(priorPeriodStart, now - retentionDays * 86400);
+  const lateWeeks = await rawAll<{ week: number | string }>(client, sql`
+    SELECT DISTINCT at - (((at / 86400) + 3) % 7) * 86400 - (at % 86400) AS week
+    FROM (SELECT occurred_at AS at FROM code_assistant_meta WHERE ingested_at >= ${arrivedSince}
+          UNION ALL
+          SELECT occurred_at FROM cowork_messages
+          WHERE surface = 'code' AND message_type = 'code_user_message' AND ingested_at >= ${arrivedSince}) late
+    WHERE at >= ${storedFrom} AND at < ${weeklyPeriodStart}`);
+  const past = await readPastDepartments(client, 'both');
+  type WeekView = { sessions: SessionRow[]; vendor?: CodeVendor; figuresFor?: ScopeFigures };
+  /**
+   * Counts a past week again, every view of it saved together with its people,
+   * departments and organisation, so they always agree. The week is left as it
+   * is when anyone's stored sessions are neither still in it nor resumed since
+   * (a session counts where it was last active): retention has taken some.
+   * When it is only the organisation's or a department's row that holds more,
+   * an account has been erased: that row gains what its people gained.
+   */
+  async function recountWeek(week: number, views: WeekView[]): Promise<void> {
+    const end = week + WEEK;
+    const spanning = await client.select({ session_id: css.session_id, user_id: css.user_id }).from(css)
+      .where(and(lt(css.first_at, end), gte(css.last_at, end)));
+    const plans: Array<{ rows: CodeMetric[]; remove: number[]; vendor?: CodeVendor }> = [];
+    for (const { sessions, vendor, figuresFor } of views) {
+      const t = vendor ? (schema.codeMetricsVendor as unknown as typeof schema.codeMetrics) : schema.codeMetrics;
+      const stored = await client.select().from(t)
+        .where(and(eq(t.granularity, 'week'), eq(t.period_start, week), vendor ? eq(schema.codeMetricsVendor.vendor, vendor) : undefined));
+      if (stored.length > 0 && week < now - retentionDays * 86400) return;
+      const here = new Set(sessions.map(s => s.session_id));
+      const later = spanning.filter(s => !here.has(s.session_id) && (!vendor || vendor === 'all' || isCodexSession(s) === (vendor === 'openai')));
+      const perPerson = (rows: Array<{ user_id: string | null }>) => {
+        const m = new Map<string, number>();
+        for (const r of rows) if (r.user_id) m.set(r.user_id, (m.get(r.user_id) ?? 0) + 1);
+        return m;
+      };
+      const counts = perPerson(sessions), resumed = perPerson(later);
+      const before = new Map(stored.filter(r => r.scope_type === 'user').map(r => [r.scope_id, storedMetric(r, vendor)]));
+      for (const [id, m] of before) if (m.metrics.sessionCount > (counts.get(id) ?? 0) + (resumed.get(id) ?? 0)) return;
+      const org = stored.find(r => r.scope_type === 'organisation');
+      // Judged on what people held before, so one person's new sessions never hide that another's are gone.
+      const nobodys = [...sessions, ...later].filter(s => !s.user_id).length;
+      const complete = !org || org.session_count <= nobodys + [...before.values()].reduce((n, m) => n + m.metrics.sessionCount, 0);
+      const departments = stored.filter(r => r.scope_type === 'function');
+      const settled = past.settle({ start: week, end },
+        complete ? counts : new Map([...before].map(([id, m]) => [id, m.metrics.sessionCount])),
+        departments.map(r => ({ id: r.id, department: r.scope_id, count: r.session_count, savedAt: r.computed_at })),
+        complete ? { resumed, complete } : {});
+
+      const added: CodeMetric[] = [];
+      await addScopes(sessions, figuresFor ?? ownFigures(week, 'week', end), async (row) => { added.push(row); }, settled);
+      const people = new Map(added.filter(m => m.scopeType === 'user').map(m => [m.scopeId, m]));
+      const of = (from: Map<string, CodeMetric>, ids: Iterable<string>) => [...ids].flatMap(id => from.get(id) ?? []);
+      const rows = complete ? added : added.filter(m => m.scopeType === 'user' || m.scopeType === 'function');
+      if (!complete) rows.push(adjusted(storedMetric(org!, vendor), [...people.values()], [...before.values()]));
+      const written = new Set(rows.filter(m => m.scopeType === 'function').map(m => m.scopeId));
+      const remove = stored.filter(r => (r.scope_type === 'user' && !counts.has(r.scope_id))
+        || (r.scope_type === 'function' && settled.remove.includes(r.id) && !written.has(r.scope_id))).map(r => r.id);
+      for (const r of departments.filter(d => settled.keep.has(d.scope_id))) {
+        const members = settled.members.get(r.scope_id) ?? new Set<string>();
+        const joined = settled.joined.get(r.scope_id);
+        const row = adjusted(storedMetric(r, vendor), of(people, members),
+          of(before, [...[...members].filter(id => !joined?.has(id)), ...(settled.left.get(r.scope_id) ?? [])]));
+        if (row.metrics.sessionCount > 0) rows.push(row); else remove.push(r.id);
+      }
+      plans.push({ rows: rows.map(m => ({ ...m, periodEnd: end, computedAt: past.readAt })), vendor, remove });
+    }
+    await withTx(client, async (tx) => {
+      for (const { rows, remove, vendor } of plans) {
+        const t = vendor ? (schema.codeMetricsVendor as unknown as typeof schema.codeMetrics) : schema.codeMetrics;
+        // Locked in the order rows are saved in, those to be removed included.
+        await tx.select({ id: t.id }).from(t)
+          .where(and(eq(t.granularity, 'week'), eq(t.period_start, week), vendor ? eq(schema.codeMetricsVendor.vendor, vendor) : undefined))
+          .orderBy(sql`${t.scope_type} COLLATE "C"`, sql`${t.scope_id} COLLATE "C"`).for('update');
+        await writeCodeMetrics(tx, rows, true);
+        if (remove.length > 0) await tx.delete(t).where(inArray(t.id, remove));
+      }
+    });
+  }
+
+  const justEnded = weeklyPeriodStart - WEEK;
+  const recount = new Set(lateWeeks.map(r => Number(r.week)));
+  if (arrivedSince < weeklyPeriodStart) recount.add(justEnded); // settles a move made during it
+  for (const week of [...recount].filter(w => w >= storedFrom)) {
+    const sessions = await windowSessions(week, week + WEEK);
+    if (sessions.length > 0) await recountWeek(week, [{ sessions }]);
+  }
+  await setConfigValue('codeWeeksChangedSince', String(weeksRunStart - 300));
+
   // Per-product figures (code_metrics_vendor), once Codex data exists: all
   // products, Claude Code only and Codex only. A Codex session counts its
   // actions, failures and commits from codex_actions; Codex spend and tokens
@@ -274,15 +397,13 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
         : s;
     });
     // periodEnd is now for the current windows; a past week (below) passes its end, which also bounds every query.
-    const vendorWriter = (vendor: CodeVendor, periodStart: number, granularity: CodeMetricGranularity, periodEnd?: number): ScopeWriter =>
+    const vendorFigures = (vendor: CodeVendor, periodStart: number, granularity: CodeMetricGranularity, periodEnd?: number): ScopeFigures =>
       async (scopeType, scopeId, scopeSessions, memberIds, isOrg) => {
-        const end = periodEnd ?? now;
+        const row = { scopeType, scopeId, periodStart, periodEnd: periodEnd ?? now, granularity, vendor };
         const base = computeScopeMetrics(scopeSessions, rates);
-        const skill = vendor === 'openai' ? null : await figures.skill(scopeType, memberIds, periodStart, periodEnd);
+        const skillLeverage = vendor === 'openai' ? null : await figures.skill(scopeType, memberIds, periodStart, periodEnd);
         if (vendor === 'claude') {
-          await writeCodeMetric(client, scopeType, scopeId, periodStart, end, base, skill,
-            await figures.otel(scopeType, memberIds, periodStart, periodEnd), granularity, vendor);
-          return;
+          return { ...row, metrics: base, skillLeverage, otel: await figures.otel(scopeType, memberIds, periodStart, periodEnd) };
         }
         const codex = await figures.codex(scopeType, isOrg ? undefined : memberIds, periodStart, periodEnd);
         const codexUsd = codex.turns === 0 ? 0 : codex.usd;
@@ -295,8 +416,7 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
             outputTokens: codex.outputTokens,
             cacheHitRatio: codex.inputTokens + codex.cachedTokens > 0 ? codex.cachedTokens / (codex.inputTokens + codex.cachedTokens) : null,
           };
-          await writeCodeMetric(client, scopeType, scopeId, periodStart, end, m, skill, { ...EMPTY_OTEL_AGG }, granularity, vendor);
-          return;
+          return { ...row, metrics: m, skillLeverage, otel: { ...EMPTY_OTEL_AGG } };
         }
         // All products: Claude Code's figures plus Codex's.
         const claude = scopeSessions.filter(s => !isCodexSession(s));
@@ -310,15 +430,14 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
           outputTokens: base.outputTokens + codex.outputTokens,
           cacheHitRatio: cacheDen > 0 ? (claudeCr + codex.cachedTokens) / cacheDen : null,
         };
-        await writeCodeMetric(client, scopeType, scopeId, periodStart, end, m, skill,
-          await figures.otel(scopeType, memberIds, periodStart, periodEnd), granularity, vendor);
+        return { ...row, metrics: m, skillLeverage, otel: await figures.otel(scopeType, memberIds, periodStart, periodEnd) };
       };
     for (const vendor of ['all', 'claude', 'openai'] as const) {
       const pick = (rows: typeof augmented) => vendor === 'all' ? rows : rows.filter(s => isCodexSession(s) === (vendor === 'openai'));
-      await writeScopes(pick(augmented.filter(inRolling)), rollingPeriodStart, 'rolling', vendorWriter(vendor, rollingPeriodStart, 'rolling'));
-      await writeScopes(pick(augmented.filter(inPrior)), priorPeriodStart, 'rolling_prior', vendorWriter(vendor, priorPeriodStart, 'rolling_prior', rollingPeriodStart));
-      await writeScopes(pick(augmented.filter(inSevenDays)), sevenDayPeriodStart, 'rolling_7d', vendorWriter(vendor, sevenDayPeriodStart, 'rolling_7d'));
-      await writeScopes(pick(augmented.filter(s => s.last_at >= weeklyPeriodStart)), weeklyPeriodStart, 'week', vendorWriter(vendor, weeklyPeriodStart, 'week'));
+      await writeScopes(pick(augmented.filter(inRolling)), rollingPeriodStart, 'rolling', vendorFigures(vendor, rollingPeriodStart, 'rolling'));
+      await writeScopes(pick(augmented.filter(inPrior)), priorPeriodStart, 'rolling_prior', vendorFigures(vendor, priorPeriodStart, 'rolling_prior', rollingPeriodStart));
+      await writeScopes(pick(augmented.filter(inSevenDays)), sevenDayPeriodStart, 'rolling_7d', vendorFigures(vendor, sevenDayPeriodStart, 'rolling_7d'));
+      await writeScopes(pick(augmented.filter(s => s.last_at >= weeklyPeriodStart)), weeklyPeriodStart, 'week', vendorFigures(vendor, weeklyPeriodStart, 'week'));
     }
 
     // Completed weeks whose sessions changed since the last run (every week
@@ -335,8 +454,9 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
       .selectDistinct({ week: lastAtWeek })
       .from(css)
       .where(and(gte(css.last_at, pastFrom), lt(css.last_at, weeklyPeriodStart), gte(css.computed_at, changedSince))))
-      .map(r => Number(r.week))
-      .sort((a, b) => b - a);
+      .map(r => Number(r.week));
+    if (changedSince < weeklyPeriodStart && !changedWeeks.includes(justEnded)) changedWeeks.push(justEnded);
+    changedWeeks.sort((a, b) => b - a);
     for (const week of changedWeeks) {
       const weekEnd = week + WEEK;
       const sessions = await client
@@ -349,6 +469,7 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
         })
         .from(css)
         .where(and(gte(css.last_at, week), lt(css.last_at, weekEnd)));
+      if (sessions.length === 0) continue;
       const weekCounts = await codexActionCounts(client, sessions.filter(isCodexSession).map(s => s.session_id));
       const weekSessions: Array<SessionRow & { last_at: number }> = sessions.map(s => {
         const c = isCodexSession(s) ? weekCounts.get(s.session_id) : undefined;
@@ -356,10 +477,11 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
           ? { ...s, tool_use_count: c?.tools ?? 0, error_count: c?.errors ?? 0, commit_count: c?.commits ?? 0 }
           : s;
       });
-      for (const vendor of ['all', 'claude', 'openai'] as const) {
-        const rows = vendor === 'all' ? weekSessions : weekSessions.filter(s => isCodexSession(s) === (vendor === 'openai'));
-        await writeScopes(rows, week, 'week', vendorWriter(vendor, week, 'week', weekEnd));
-      }
+      await recountWeek(week, (['all', 'claude', 'openai'] as const).map(vendor => ({
+        vendor,
+        sessions: vendor === 'all' ? weekSessions : weekSessions.filter(s => isCodexSession(s) === (vendor === 'openai')),
+        figuresFor: vendorFigures(vendor, week, 'week', weekEnd),
+      })));
     }
     await setConfigValue('codeVendorWeeksChangedSince', String(runStart - 300));
   }

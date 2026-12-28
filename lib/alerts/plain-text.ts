@@ -5,11 +5,13 @@
 // explanations). Client-safe: the Alerts page also uses it to show alerts
 // stored before the wording changed.
 
-/** "API key detected" -> "API key found in a prompt. Flagged automatically." */
-export function piiAlertExplanation(title: string, via?: string): string {
+/** "API key detected" -> "API key found in a Claude Code prompt. Flagged automatically." */
+export function piiAlertExplanation(title: string, via?: string, product?: string): string {
   const what = title.replace(/ detected$/, '').replace(/^PII detected: (.+)$/, 'Personal data ($1)');
-  // A reply's own source reads "in a Claude reply"; any other source names where the prompt came from.
-  const where = via && /\breply$/.test(via) ? `in ${via}` : via && via !== 'OTel' ? `in a prompt via ${via}` : 'in a prompt';
+  // A reply reads "in a Claude Code reply"; any other source names where the prompt came from.
+  const prompt = product && !via?.includes(product) ? `a ${product} prompt` : 'a prompt';
+  const where = via && /\breply$/.test(via) ? `in ${product ? `a ${product} reply` : via}`
+    : via && via !== 'OTel' ? `in ${prompt} via ${via}` : `in ${prompt}`;
   return `${what} found ${where}. Flagged automatically.`;
 }
 

@@ -92,7 +92,7 @@ describe('renderCodePulseSection', () => {
 
   it('states when nothing has been classified', () => {
     const md = renderCodePulseSection(codeFacts({ workMix: [], tierMix: [] }));
-    expect(md).toContain('No sessions have been classified yet');
+    expect(md).toContain('No sessions from the last 30 days have been classified yet');
   });
 });
 

@@ -20,12 +20,14 @@
  * increment and the aggregator can SUM them whatever the client was set to. A total lower than the
  * last one, or a new start time, is a restarted counter, and its value is the increase.
  *
- * Async Drizzle on Postgres. Non-transactional — each insert-or-ignore is an
- * independent, idempotent write, so no savepointEach is needed. The receiver
- * acquires its own client via getTypedClient().
+ * Async Drizzle on Postgres. Each data point is one statement, so it is saved
+ * whole or not at all and a resent batch is safe: an increment is an
+ * insert-or-ignore, and a running total is saved in the same statement as the
+ * increase it gives. The receiver acquires its own client via getTypedClient().
  */
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { rawGet } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { lookupOtelUserId } from '@/lib/otel/resolve-user';
 
@@ -99,6 +101,9 @@ function dataPointSeconds(dp: OtlpDataPoint): number {
   }
   return Math.floor(Date.now() / 1000);
 }
+
+/** Each failed attempt means another report of the series was saved, so this many is never reached in practice. */
+const SERIES_ATTEMPTS = 20;
 
 /** OTLP's cumulative temporality, as a number (2) or as the enum's name in JSON. */
 export function isCumulative(metric: OtlpMetric): boolean {
@@ -202,27 +207,60 @@ export async function processCodeOtlpMetrics(payload: unknown): Promise<ProcessR
           const type = spec.typeAttr ? (getAttr(dpAttrs, spec.typeAttr) ?? null) : null;
           const model = getAttr(dpAttrs, 'model') ?? null;
           const language = getAttr(dpAttrs, 'language') ?? null;
-          let value = dataPointValue(dp);
+          const value = dataPointValue(dp);
           const occurredAt = dataPointSeconds(dp);
+
+          // Deterministic dedup id: a re-POSTed batch maps to the same key. A
+          // session names one person; without one the id must, or two people
+          // reporting in the same second would be taken for one.
+          const sharedId = [name, sessionId ?? '', type ?? '', model ?? '', language ?? '', occurredAt].join('|');
+          const id = sessionId ? sharedId : `${sharedId}|${userId}`;
+          if (!sessionId) {
+            // Saved before 1.10.3 under the id without the person: already counted.
+            const [counted] = await client.select({ id: com.id }).from(com).where(and(eq(com.id, sharedId), eq(com.user_id, userId))).limit(1);
+            if (counted) { result.processed++; continue; }
+          }
 
           if (cumulative) {
             const seriesKey = [name, userId, sessionId ?? '', type ?? '', model ?? '', language ?? ''].join('|');
             const startTime = nanosToSeconds(dp.startTimeUnixNano);
-            const [prev] = await client.select().from(ocs).where(eq(ocs.series_key, seriesKey)).limit(1);
-            const increase = increaseSince(
-              prev ? { value: prev.value, startTime: prev.start_time, lastTime: prev.last_time } : undefined,
-              { value, startTime, time: occurredAt },
-            );
-            if (increase === null) { result.skipped++; continue; }
-            const now = Math.floor(Date.now() / 1000);
-            await client.insert(ocs)
-              .values({ series_key: seriesKey, user_id: userId, start_time: startTime, last_time: occurredAt, value, updated_at: now })
-              .onConflictDoUpdate({ target: ocs.series_key, set: { user_id: userId, start_time: startTime, last_time: occurredAt, value, updated_at: now } });
-            value = increase;
+            // Two reports of one series can arrive together, so each is worked
+            // out against the last total and saved only while that is still the
+            // last; otherwise it is worked out again.
+            let done: 'saved' | 'counted' | null = null;
+            for (let attempt = 0; done === null; attempt++) {
+              if (attempt === SERIES_ATTEMPTS) throw new Error('a metric series kept changing while a report of it was saved');
+              const [prev] = await client.select().from(ocs).where(eq(ocs.series_key, seriesKey)).limit(1);
+              const increase = increaseSince(
+                prev ? { value: prev.value, startTime: prev.start_time, lastTime: prev.last_time } : undefined,
+                { value, startTime, time: occurredAt },
+              );
+              if (increase === null) { done = 'counted'; break; }
+              const now = Math.floor(Date.now() / 1000);
+              // One statement: with only the total saved, a resend would read
+              // "already counted" and the increase would be lost.
+              const saved = await rawGet<{ n: number | string }>(client, sql`
+                WITH total AS (
+                  INSERT INTO otel_cumulative_series AS s (series_key, user_id, start_time, last_time, value, updated_at)
+                  VALUES (${seriesKey}, ${userId}, ${startTime}, ${occurredAt}, ${value}, ${now})
+                  ON CONFLICT (series_key) DO UPDATE SET user_id = excluded.user_id, start_time = excluded.start_time,
+                    last_time = excluded.last_time, value = excluded.value, updated_at = excluded.updated_at
+                  WHERE s.last_time = ${prev?.last_time ?? null}::bigint AND s.value = ${prev?.value ?? null}::double precision
+                  RETURNING 1
+                ), added AS (
+                  INSERT INTO code_otel_metrics (id, user_id, session_id, metric_name, value, type, model, language, occurred_at)
+                  SELECT ${id}::text, ${userId}::text, ${sessionId}::text, ${name}::text, ${increase}::double precision,
+                         ${type}::text, ${model}::text, ${language}::text, ${occurredAt}::bigint
+                  FROM total
+                  ON CONFLICT (id) DO NOTHING
+                )
+                SELECT COUNT(*) AS n FROM total`);
+              if (Number(saved?.n) > 0) done = 'saved';
+            }
+            if (done === 'counted') { result.skipped++; continue; }
+            result.processed++;
+            continue;
           }
-
-          // Deterministic dedup id: a re-POSTed batch maps to the same key.
-          const id = [name, sessionId ?? '', type ?? '', model ?? '', language ?? '', occurredAt].join('|');
 
           await client
             .insert(com)

@@ -29,8 +29,10 @@ function sharePct(usd: number, totalUsd: number): number | null {
   return totalUsd > 0 ? Math.round((usd / totalUsd) * 100) : null;
 }
 
-export default function WhereItGoes({ surfaces, openaiOnly = false, right, children }: {
+export default function WhereItGoes({ surfaces, missing = [], openaiOnly = false, right, children }: {
   surfaces: SurfaceSummary;
+  /** Products that could not be read this time. */
+  missing?: readonly string[];
   openaiOnly?: boolean;
   /** Header extras: the token count and the pricing basis. */
   right?: ReactNode;
@@ -100,7 +102,7 @@ export default function WhereItGoes({ surfaces, openaiOnly = false, right, child
         {/* A product not captured here is simply left out; OpenAI products still waiting on cost records are named. */}
         {notMeasured.some(i => i.spend.basis !== 'dormant') && (
           <p className="m-0 text-[12px] text-[#8F8F8F]">
-            {notMeasured.filter(i => i.spend.basis !== 'dormant').map(i => `${i.label}: no cost records from OpenAI yet.`).join(' ')}
+            {notMeasured.filter(i => i.spend.basis !== 'dormant').map(i => `${i.label}: ${missing.includes(i.key) ? 'could not be read' : 'no cost records from OpenAI yet'}.`).join(' ')}
           </p>
         )}
         {children}

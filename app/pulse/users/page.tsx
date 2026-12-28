@@ -22,6 +22,7 @@ import type { MyPeriod, PulsePeriod } from '@/lib/pulse/period-shape';
 import type { TierNames } from '@/lib/pulse/tier-names';
 import { PageBody, Toolbar, Notice, B, cx, Muted } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
+import { useFigures } from '@/components/shared/useFigures';
 import { WORK_PULSE_VENDOR_LABELS } from '@/lib/dashboard/vendor';
 import { withTierNames } from '@/lib/pulse/tier-names';
 import { sharedGet } from '@/components/shared/shared-get';
@@ -80,6 +81,8 @@ export default function UsersPickerPage() {
   // The All / Claude / ChatGPT switch, the same remembered choice as My Pulse.
   const [vendor, setVendor, vendorReady] = useVendor();
   const openaiOnly = useOpenAiOnly();
+  // Whether the figures held are this person's in this view.
+  const [state, begin] = useFigures(`${vendor}|${selectedUserId}`);
 
   // Admin gate
   useEffect(() => {
@@ -105,10 +108,12 @@ export default function UsersPickerPage() {
   // route itself limits a department-scoped role to its own department and refuses anyone else.
   useEffect(() => {
     if (!vendorReady) return; // the saved view is read after the page loads
+    let current = true; // false once another view is chosen: its answer is not this one's
     // The depth beside each name follows the switch.
     fetch(`/api/pulse/admin/users?vendor=${vendor}`)
       .then(r => r.json())
       .then(d => {
+        if (!current) return;
         const list: UserListRow[] = d.users ?? [];
         setUsers(list);
         if (!searchParams.get('userId') && list.length > 0) {
@@ -118,11 +123,13 @@ export default function UsersPickerPage() {
         }
       })
       .catch(() => {})
-      .finally(() => setUsersLoading(false));
+      .finally(() => { if (current) setUsersLoading(false); });
+    return () => { current = false; };
   }, [vendor, vendorReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadUser = useCallback((userId: string, fresh = false) => {
     if (!userId) return;
+    const request = begin(`${vendor}|${userId}`);
     setDataLoading(true);
     setError(null);
     // `fresh` after an action on the page, so it shows the change, not the kept figures.
@@ -131,10 +138,10 @@ export default function UsersPickerPage() {
         if (!r.ok) throw new Error("Couldn't load this page. Try again.");
         return r.json();
       })
-      .then(setPulseData)
-      .catch(e => setError(e.message))
-      .finally(() => setDataLoading(false));
-  }, [vendor, period]);
+      .then(d => { if (request.current()) { setPulseData(d); request.ready(); } })
+      .catch(e => { if (request.current()) { setError(e.message); request.failed(); } })
+      .finally(() => { if (request.current()) setDataLoading(false); });
+  }, [vendor, period, begin]);
 
   useEffect(() => {
     // The saved view is read after the page loads; wait for it so one view loads, not two.
@@ -224,10 +231,10 @@ export default function UsersPickerPage() {
           </p>
         )}
 
-        {dataLoading && <LoadingSpinner />}
+        {(dataLoading || (selectedUserId && state === 'loading')) && <LoadingSpinner />}
         {error && <Notice tone="error" title="Failed to load.">{error}</Notice>}
 
-        {pulseData && !dataLoading && (() => {
+        {pulseData && !dataLoading && state === 'ready' && (() => {
           const d = pulseData;
           const who: Who = { you: false, name: d.displayName ?? 'This person' };
           const q = d.period ?? null;

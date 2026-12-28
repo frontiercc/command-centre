@@ -12,9 +12,9 @@
 // lib/ingestion/scheduler.ts imports ~25 job modules that touch the database
 // at module load time, so every one of them is mocked to an inert stub here
 // (pattern borrowed from test/digest-scheduler.test.ts's @/lib/config mock).
-// Only runRetentionCleanup — the first job runCycle() awaits — is made
-// controllable, via a fresh deferred promise per call, so the test can hold
-// a cycle "in flight" and resume it on demand.
+// Only the retention clean-up is made controllable. It copies beside the cycle
+// and deletes in its place in the next one, which waits for it: a fresh deferred
+// promise per delete lets the test hold a cycle "in flight" and resume it on demand.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // ── @/lib/config ──
@@ -38,14 +38,22 @@ function makeDeferred<T>(): Deferred<T> {
   return { promise, resolve };
 }
 
-const cleanupDeferreds: Deferred<{ skipped: boolean }>[] = [];
-const runRetentionCleanupMock = vi.fn(() => {
-  const d = makeDeferred<{ skipped: boolean }>();
-  cleanupDeferreds.push(d);
-  return d.promise;
-});
-vi.mock('@/lib/retention/cleanup', () => ({
-  runRetentionCleanup: () => runRetentionCleanupMock(),
+/** One per delete that has been given its turn. */
+const cleanupDeferreds: Deferred<void>[] = [];
+/** What the scheduler answered each clean-up that asked to delete. */
+const turns: boolean[] = [];
+let cleanupDue = true;
+vi.mock('@/lib/retention/job', () => ({
+  runRetentionJob: async (beforeDelete: () => Promise<boolean>) => {
+    if (!cleanupDue) return;
+    cleanupDue = false;
+    const go = await beforeDelete();
+    turns.push(go);
+    if (!go) return;
+    const d = makeDeferred<void>();
+    cleanupDeferreds.push(d);
+    await d.promise;
+  },
 }));
 const runComplianceSyncJobMock = vi.fn((): Promise<{ skipped: boolean }> => Promise.resolve({ skipped: true }));
 vi.mock('@/lib/compliance/job', () => ({ runComplianceSyncJob: () => runComplianceSyncJobMock() }));
@@ -99,7 +107,8 @@ describe('scheduler restart generation guard', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     cleanupDeferreds.length = 0;
-    runRetentionCleanupMock.mockClear();
+    turns.length = 0;
+    cleanupDue = true;
     runUserCleanupMock.mockClear();
     for (const key of Object.keys(configStore)) delete configStore[key];
     // Clean slate regardless of what a prior test left running.
@@ -111,53 +120,67 @@ describe('scheduler restart generation guard', () => {
     vi.useRealTimers();
   });
 
-  it('a cycle started before a stop/start pair must not re-arm the loop', async () => {
-    // Cycle A starts and parks on the first cleanup call.
+  /** Runs the first cycle, whose clean-up copies, and starts the second, which waits for its delete. */
+  async function holdACycle(): Promise<void> {
     startScheduler();
     await flush();
+    expect(cleanupDeferreds.length).toBe(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    await flush();
     expect(cleanupDeferreds.length).toBe(1);
+    runUserCleanupMock.mockClear();
+  }
+
+  it('the copy holds up nothing, and the delete holds the jobs after it', async () => {
+    startScheduler();
+    await flush();
+    // The clean-up is waiting to delete; the rest of the cycle ran and the next is due.
+    expect(runUserCleanupMock).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    await flush();
+    expect(turns).toEqual([true]);
+    expect(runUserCleanupMock).toHaveBeenCalledTimes(1);
+    cleanupDeferreds[0].resolve();
+    await flush();
+    expect(runUserCleanupMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a clean-up waiting to delete is told to stop when this copy stops running the jobs', async () => {
+    startScheduler();
+    await flush();
+    stopScheduler();
+    await flush();
+    expect(turns).toEqual([false]);
+  });
+
+  it('a cycle started before a stop/start pair must not re-arm the loop', async () => {
+    // Cycle A waits for the delete.
+    await holdACycle();
 
     // Demote then re-elect while cycle A is still in flight — exactly what
-    // the leader election does across a lock loss/regain.
+    // the leader election does across a lock loss/regain. Cycle B waits for
+    // the same delete.
     stopScheduler();
     startScheduler();
     await flush();
-
-    // Cycle B has started and is parked on its own cleanup call.
-    expect(cleanupDeferreds.length).toBe(2);
-
-    // Let cycle A finish. It is stale (its generation predates the stop/start
-    // pair) and must exit right after the cleanup — never reaching
-    // runUserCleanup, the next job in its chain — rather than
-    // running the rest of its job list alongside cycle B.
-    cleanupDeferreds[0].resolve({ skipped: true });
-    await flush();
     expect(runUserCleanupMock).not.toHaveBeenCalled();
-
-    // Cycle A captured the generation from before the stop/start pair, which
-    // is now stale — it must not arm a timer for itself.
     expect(vi.getTimerCount()).toBe(0);
 
-    // Let cycle B finish — it captured the current generation, so it runs its
-    // full job list (incl. runUserCleanup) and is the only cycle
+    // Cycle A is stale and must exit right after the delete, never reaching
+    // runUserCleanup; cycle B runs its full job list and is the only one
     // allowed to keep the loop going.
-    cleanupDeferreds[1].resolve({ skipped: true });
+    cleanupDeferreds[0].resolve();
     await flush();
-
     expect(runUserCleanupMock).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(1);
   });
 
   it('stopScheduler while a cycle is in flight leaves zero timers once it resolves', async () => {
-    startScheduler();
-    await flush();
-    expect(cleanupDeferreds.length).toBe(1);
-
+    await holdACycle();
     stopScheduler();
-
-    cleanupDeferreds[0].resolve({ skipped: true });
+    cleanupDeferreds[0].resolve();
     await flush();
-
     expect(vi.getTimerCount()).toBe(0);
   });
 });
@@ -166,15 +189,13 @@ describe('scheduler restart generation guard', () => {
 describe('a slow job beside the cycle', () => {
   it('neither holds up the other jobs or the next cycle, nor starts twice', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    cleanupDeferreds.length = 0;
+    cleanupDue = false;
     runUserCleanupMock.mockClear();
     let finish: (v: { skipped: boolean }) => void = () => {};
     runComplianceSyncJobMock.mockClear().mockImplementation(() => new Promise(r => { finish = r; }));
     try {
       startScheduler();
       for (let cycle = 1; cycle <= 3; cycle++) {
-        await flush();
-        cleanupDeferreds[cycle - 1].resolve({ skipped: true });
         await flush();
         expect(runUserCleanupMock).toHaveBeenCalledTimes(cycle);
         expect(vi.getTimerCount()).toBe(1);

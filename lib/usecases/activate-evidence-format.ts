@@ -55,6 +55,18 @@ export function tierDepthLabel(tier: number): string {
   return label ? `typical depth: ${label} (tier ${tier})` : `typical depth: tier ${tier}`;
 }
 
+/** How the depth chart counts, naming only the products this use case was done in; null when there are none. */
+export function depthFootnote(s: { cowork: number; code: number; chat?: number; chatgpt?: number; codex?: number }): string | null {
+  const names = (list: Array<[string, number | undefined]>) => {
+    const n = list.filter(([, k]) => (k ?? 0) > 0).map(([name]) => name);
+    return n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}` : n[0];
+  };
+  const perMessage = names([['Claude Cowork', s.cowork], ['Claude Chat', s.chat], ['ChatGPT', s.chatgpt]]);
+  const perSession = names([['Claude Code', s.code], ['Codex', s.codex]]);
+  if (!perMessage) return perSession ? `${perSession} work is counted per session.` : null;
+  return `${perMessage} work is counted per message${perSession ? `, ${perSession} per session` : ''}.`;
+}
+
 // Raw matching-rule signal keys (lib/usecases/match.ts's `signals` set) ->
 // human words. Underscore-free, no jargon.
 const SIGNAL_LABELS: Record<string, string> = {

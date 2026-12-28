@@ -576,7 +576,7 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: proc
     // matches ChatGPT and Codex: a session matches a use case of the person's
     // department (or one for everyone) when one of its prompts carries one of
     // the use case's clue words (4 letters or more) and the use case covers
-    // that kind of work (Claude Code as Code, everything else as Work). With a
+    // that kind of work (Claude Code as Code, Claude Chat as Chat, everything else as Work). With a
     // Claude API key the Hub's session judge reads the work itself.
     // Each week's people, sessions, prompts and last-seen time are then
     // counted from its matches (a week left with none reads zero), and time and
@@ -606,7 +606,7 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: proc
         SELECT uc.id, lower(k) AS k FROM uc, jsonb_array_elements_text(uc.kw) AS k WHERE length(k) >= 4),
       sess AS (
         SELECT m.session_id, m.user_id,
-               CASE WHEN bool_or(m.surface = 'code') THEN 'code' ELSE 'cowork' END AS surface,
+               CASE WHEN bool_or(m.surface = 'code') THEN 'code' WHEN bool_or(m.surface = 'chat') THEN 'chat' ELSE 'cowork' END AS surface,
                MIN(m.occurred_at) AS first_at,
                string_agg(lower(COALESCE(m.content_full, m.content_preview, '')), ' ') AS text,
                MAX(COALESCE(NULLIF(TRIM(u.department), ''), NULLIF(TRIM(au.department), ''))) AS dept

@@ -158,9 +158,10 @@ describe('buildUseCaseImpact', () => {
     const impact = await buildUseCaseImpact(UC, NOW);
     expect(impact.totals.durationSecs).toBe(2100);
     expect(impact.totals.engagedSecs).toBe(300);
-    expect(impact.totals.sessions).toBe(2);
-    // default useCasesMinutesSavedPerSession = 30 -> 2 sessions * 30 / 60 = 1 hour.
-    expect(impact.totals.estimateHours).toBe(1);
+    // The three matched sessions, as the products beneath add up to (this fixture's weekly row says 2).
+    expect(impact.totals.sessions).toBe(3);
+    // default useCasesMinutesSavedPerSession = 30 -> 3 sessions * 30 / 60 = 1.5 hours.
+    expect(impact.totals.estimateHours).toBe(1.5);
   });
 
   it('totals carry the live per-surface active-time split, summed over the window session ids', async () => {
@@ -197,7 +198,7 @@ describe('buildUseCaseImpact', () => {
 
     // code surfaces now 2: wi-b-cd-1 (valid object models_json) + wi-b-cd-2
     // (array-shaped, contributes to the surface count but not to model names).
-    expect(impact.participation.surfaces).toEqual({ cowork: 1, code: 2, chatgpt: 0, codex: 0 });
+    expect(impact.participation.surfaces).toEqual({ cowork: 1, code: 2, chat: 0, chatgpt: 0, codex: 0, unrecorded: 0 });
     expect(impact.participation.cappedAt).toBeNull();
   });
 

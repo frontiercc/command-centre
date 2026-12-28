@@ -3,7 +3,7 @@
 
 'use client';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
@@ -23,6 +23,7 @@ import GenerateBriefingButton from '@/components/pulse/GenerateBriefingButton';
 import CoachingPrompts, { type CoachingPromptItem } from '@/components/pulse/CoachingPrompts';
 import { PageBody, Toolbar, Notice, B, cx } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
+import { useFigures } from '@/components/shared/useFigures';
 import { WORK_PULSE_VENDOR_LABELS } from '@/lib/dashboard/vendor';
 import { useAskPageNote } from '@/components/ask/useAskAvailable';
 import { sortByLabel } from '@/lib/ui/alphabetical';
@@ -78,7 +79,6 @@ export default function DeptPickerPage() {
   const [depts, setDepts] = useState<DeptListRow[]>([]);
   const [deptsLoading, setDeptsLoading] = useState(true);
   const [deptData, setDeptData] = useState<DeptData | null>(null);
-  const [dataLoading, setDataLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [delegationWeeks] = useState<13 | 26 | 52>(13);
   // The All / Claude / OpenAI switch, shared with the dashboard and Executive View.
@@ -89,6 +89,11 @@ export default function DeptPickerPage() {
   const [drill, setDrill] = useState<DrillKind | null>(null);
 
   const selectedDept = searchParams.get('dept') ?? '';
+  // Whether the figures held are this department's in this view.
+  const [state, begin] = useFigures(`${vendor}|${selectedDept}`);
+  const dataLoading = selectedDept !== '' && state === 'loading';
+  // Kept while another view loads, so the switch does not come and go.
+  const [openaiPresent, setOpenaiPresent] = useState(false);
   useAskPageNote('dept', selectedDept ? `The department page shows ${selectedDept} over ${period === 'week' ? 'the last 7 days' : period === 'month' ? 'the last 30 days' : 'the last quarter (the last 13 completed weeks)'}.` : null);
 
   // Load dept list once
@@ -112,15 +117,14 @@ export default function DeptPickerPage() {
       .finally(() => setDeptsLoading(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load dept data whenever selection changes. The full-page spinner only
-  // shows when the DEPARTMENT changes — a delegation window (13/26/52) change
+  // Load dept data whenever selection changes. The spinner only
+  // shows when the department or the product view changes — a delegation window (13/26/52) change
   // refetches quietly and swaps in place, matching the CIO page, so the pill
   // click does not blank the whole page or lose the scroll position.
-  const loadedDeptRef = useRef<string | null>(null);
   const loadDept = useCallback((dept: string, fresh = false) => {
     if (!vendorReady) return; // the saved view is read after the page loads
     if (!dept) return;
-    if (loadedDeptRef.current !== dept) setDataLoading(true);
+    const request = begin(`${vendor}|${dept}`);
     setError(null);
     // `fresh` after an action on the page, so it shows the change, not the kept figures.
     fetch(`/api/pulse/dept/${encodeURIComponent(dept)}?weeks=${delegationWeeks}&vendor=${vendor}&period=${period}${fresh ? '&fresh=1' : ''}`)
@@ -132,10 +136,9 @@ export default function DeptPickerPage() {
         if (r.status === 403) throw new Error('You can only view your own department.');
         throw new Error(body.message || "Couldn't load this page. Try again.");
       })
-      .then(d => { loadedDeptRef.current = dept; setDeptData(d); })
-      .catch(e => { loadedDeptRef.current = null; setDeptData(null); setError(e.message); })
-      .finally(() => setDataLoading(false));
-  }, [delegationWeeks, vendor, vendorReady, period]);
+      .then(d => { if (request.current()) { setDeptData(d); setOpenaiPresent(d.openaiPresent ?? false); request.ready(); } })
+      .catch(e => { if (request.current()) { setDeptData(null); setError(e.message); request.failed(); } });
+  }, [delegationWeeks, vendor, vendorReady, period, begin]);
 
   useEffect(() => {
     if (selectedDept) loadDept(selectedDept);
@@ -179,7 +182,7 @@ export default function DeptPickerPage() {
             </span>
           }
         >
-          <VendorSwitch vendor={vendor} onChange={setVendor} openaiPresent={deptData?.openaiPresent ?? false} labels={WORK_PULSE_VENDOR_LABELS} />
+          <VendorSwitch vendor={vendor} onChange={setVendor} openaiPresent={openaiPresent} labels={WORK_PULSE_VENDOR_LABELS} />
         </Toolbar>
         {vendor !== 'all' && !openaiOnly && (
           <p className="m-0 -mt-2 text-[13px] text-[#8F8F8F]">
@@ -194,7 +197,7 @@ export default function DeptPickerPage() {
           <Notice tone="error" title={error.startsWith('You can only') ? 'Not available.' : 'Failed to load.'}>{error}</Notice>
         )}
 
-        {deptData && !dataLoading && (() => {
+        {deptData && state === 'ready' && (() => {
           const d = deptData;
           const q = d.period ?? null;
           const who: Who = { you: false, name: d.dept };
@@ -305,10 +308,6 @@ export default function DeptPickerPage() {
             </>
           );
         })()}
-
-        {!dataLoading && !deptData && !error && selectedDept && (
-          <p className="m-0 text-[13px] text-[#8F8F8F]">Loading department data…</p>
-        )}
 
       </PageBody>
     </>

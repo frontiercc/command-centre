@@ -90,6 +90,13 @@ describe('renderFinopsSection', () => {
     expect(md).not.toContain('| Chat | $0.00');
   });
 
+  it('never counts spend with no person on it as a user, and says how much it is', () => {
+    const user = (userId: string, totalUsd: number) => ({ userId, displayName: userId, codeUsd: totalUsd, coworkUsd: 0, totalUsd, tokens: zeroTokens });
+    const md = render(report({ unallocated: { totalUsd: 20, users: [user('u-1', 12), user('(unknown)', 8)] } }));
+    expect(md).toContain('**$20.00** across 1 user, of which $8.00 has no person on it.');
+    expect(render(report({ unallocated: { totalUsd: 12, users: [user('u-1', 12)] } }))).toContain('**$12.00** across 1 user.');
+  });
+
   it('labels estimated spend and explains why', () => {
     const md = render(report({ estimated: true }));
     expect(md).toContain('partly estimated');

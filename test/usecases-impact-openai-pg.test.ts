@@ -39,7 +39,7 @@ afterAll(async () => cleanup());
 describe('buildUseCaseImpact with ChatGPT and Codex', () => {
   it('counts and times each product apart, and lists OpenAI models', async () => {
     const impact = await buildUseCaseImpact(UC, NOW);
-    expect(impact.participation.surfaces).toEqual({ cowork: 0, code: 1, chatgpt: 1, codex: 1 });
+    expect(impact.participation.surfaces).toEqual({ cowork: 0, code: 1, chat: 0, chatgpt: 1, codex: 1, unrecorded: 0 });
     expect(impact.totals.codeDurationSecs).toBe(600);
     expect(impact.totals.chatgptDurationSecs).toBe(1800);
     expect(impact.totals.codexDurationSecs).toBe(900);

@@ -55,6 +55,47 @@ describe('Spend Review report section', () => {
     expect(md).not.toContain('Most efficient on ChatGPT and Codex');
   });
 
+  it('says new only for someone with no spend last month, and names the month', () => {
+    const people = [
+      person({ userId: 'a', displayName: 'Small Before', totalUsd: 4, priorTotalUsd: 15 }),
+      person({ userId: 'b', displayName: 'Brand New', totalUsd: 3 }),
+      person({ userId: 'c', displayName: 'Unpriced Before', totalUsd: 2, priorTotalUsd: 0 }),
+    ];
+    const md = renderSpendReviewSection(input({ pace: 0.04, index: { ...index, people } }));
+    expect(md).toContain("| Small Before | Sales | $4.00 | not classified yet | up $3.40 on last month's pace | 0 |");
+    expect(md).toContain('| Brand New | Sales | $3.00 | not classified yet | new in September 2026 | 0 |');
+    expect(md).toContain('| Unpriced Before | Sales | $2.00 | not classified yet | not measured | 0 |');
+  });
+
+  it('says when last month could not be read, never that everyone is new', () => {
+    const summary = { ...index.summary, priorTotalUsd: null, priorCouldNotBeRead: true };
+    const md = renderSpendReviewSection(input({ index: { ...index, summary, people: [person({ displayName: 'Ana', totalUsd: 5 })] } }));
+    expect(md).toContain('**$8,449**, last month could not be read, so no change is shown, across');
+    expect(md).toContain('| Ana | Sales | $5.00 | not classified yet | could not be read | 0 |');
+    expect(md).not.toContain('new in');
+  });
+
+  it('says why a board has nobody on it when last month could not be read', () => {
+    const md = renderSpendReviewSection(input({ period: '2026-10', index: { ...index, period: '2026-10', efficiency: [] }, boards: [{ vendor: 'claude', rows: [], period: '2026-10' }], priorBoardsFailed: true }));
+    expect(md).toContain('Nobody is ranked on Claude work in October 2026 yet, and last month could not be read to show instead.');
+  });
+
+  it('gives spend with no person on it a line of its own', () => {
+    expect(renderSpendReviewSection(input())).not.toContain('no person on it');
+    const md = renderSpendReviewSection(input({ index: { ...index, summary: { ...index.summary, unmatchedUsd: 120 } } }));
+    expect(md).toContain('- $120 of the total has no person on it, so it is in nobody\'s figures below.');
+  });
+
+  it("calls re-reading a share of Claude's cost when OpenAI is connected", () => {
+    expect(renderSpendReviewSection(input({ index: { ...index, openai: true } }))).toContain("46% of the month's Claude cost is Claude re-reading");
+  });
+
+  it('says what long prompts cost on Haiku 5.5', () => {
+    const haiku = { ...save, toModel: 'claude-haiku-5-5' };
+    expect(routeSentence({ ...haiku, longPrompts: 'noted' } as never)).toContain('prompts over 100,000 tokens cost five times as much');
+    expect(routeSentence({ ...haiku, longPrompts: 'priced' } as never)).toContain('at its rate for prompts over 100,000 tokens, five times its usual rate');
+  });
+
   it('never shows unpriced spend as $0', () => {
     const md = renderSpendReviewSection(input());
     expect(md).toContain('| No Price | Sales | not priced |');

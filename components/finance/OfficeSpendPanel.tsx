@@ -44,12 +44,20 @@ function Spend({ usd, calls }: { usd: number | null; calls: number }) {
   return <>≈{fmtUsd(usd)}</>;
 }
 
-export default function OfficeSpendPanel({ data, scope = 'organisation' }: { data: OfficeSpendData | null | undefined; scope?: 'organisation' | 'person' }) {
+export default function OfficeSpendPanel({ data, scope = 'organisation', month, alone = false }: {
+  data: OfficeSpendData | null | undefined;
+  scope?: 'organisation' | 'person';
+  /** The past month shown ("October 2026"); absent for this month. */
+  month?: string;
+  /** Shown with no totals above it. */
+  alone?: boolean;
+}) {
+  const subtitle = `${month ?? 'This month'}${scope === 'person' || alone ? '' : ', not included in the totals above'}`;
   // A person who used none has null; on FinOps, which lists every app, missing data is always a failed load.
   const failed = data === undefined || (data === null && scope === 'organisation');
   if (!data || data.byProduct.length === 0) return (
-    <Panel title="Claude in Office and Google (estimate)" subtitle={scope === 'person' ? 'This month' : 'This month, not included in the totals above'}>
-      <Muted>{failed ? LOAD_FAILED : 'No use of Claude in Office or Google this month.'}</Muted>
+    <Panel title="Claude in Office and Google (estimate)" subtitle={subtitle}>
+      <Muted>{failed ? LOAD_FAILED : `No use of Claude in Office or Google ${month ? `in ${month}` : 'this month'}.`}</Muted>
     </Panel>
   );
   const showPeople = scope === 'organisation';
@@ -63,7 +71,7 @@ export default function OfficeSpendPanel({ data, scope = 'organisation' }: { dat
   return (
     <Panel
       title={title}
-      subtitle={scope === 'person' ? 'This month' : 'This month, not included in the totals above'}
+      subtitle={subtitle}
       flush
     >
       <div className="overflow-x-auto">
@@ -124,7 +132,7 @@ export default function OfficeSpendPanel({ data, scope = 'organisation' }: { dat
         </p>
       )}
       <PanelFoot>
-        Priced from model rates (estimate).{scope === 'organisation' && ' Not included in the totals above.'}
+        Priced from model rates (estimate).{scope === 'organisation' && !alone && ' Not included in the totals above.'}
         {data.total.unpricedModels.length > 0 && ` Not priced, so left out: ${data.total.unpricedModels.join(', ')}. Add a rate to include it.`}
       </PanelFoot>
     </Panel>

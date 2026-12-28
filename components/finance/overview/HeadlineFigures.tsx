@@ -5,10 +5,11 @@
 
 // The four figures at the top of FinOps: spend, pace, unallocated and what caching saved.
 import Link from 'next/link';
-import { Strip, Figure, B } from '@/components/precision/ui';
+import { Strip, Figure, B, Muted } from '@/components/precision/ui';
 import { projectionShown } from '@/components/finance/FinopsCharts';
 import { MIN_PROJECTION_DAYS } from '@/lib/finance/finops-projection';
-import { fmtUsd0, paceVsPrior, priorMonthName } from './helpers';
+import { peopleIn, unmatchedUsd } from '@/lib/finance/unmatched';
+import { fmtUsd, fmtUsd0, missingProducts, paceVsPrior, priorMonthName } from './helpers';
 import { estimateTag } from './parts';
 import type { ChargebackReport } from './types';
 
@@ -27,15 +28,18 @@ export default function HeadlineFigures({ report, period, isAdmin, openai, opena
   const paceWords = paceVsPrior(report.insight?.facts.projection?.vsPriorPct, priorMonthName(period));
   const notShown = (text: string) => <span className="text-[14px] font-normal tracking-normal text-[#8F8F8F]">{text}</span>;
 
-  const unallocatedPeople = report.unallocated.users.length;
+  const missing = missingProducts(report);
+  const unallocatedPeople = peopleIn(report.unallocated.users);
+  const noPersonUsd = unmatchedUsd(report.unallocated.users);
 
   return (
+    <>
     <Strip cols={4}>
       <Figure
         label={report.monthToDate ? 'Spend so far' : 'Spend'}
         value={fmtUsd0(report.grandTotalUsd)}
         tone="measured"
-        sub={openai && !openaiOnly && report.vendors
+        sub={missing ? <span className="text-[#B54708]">Incomplete: without {missing}</span> : openai && !openaiOnly && report.vendors
           ? `Claude ${fmtUsd0(report.vendors.claudeUsd)} · ChatGPT and Codex ${fmtUsd0(report.vendors.openaiUsd)}`
           : undefined}
       />
@@ -43,7 +47,9 @@ export default function HeadlineFigures({ report, period, isAdmin, openai, opena
         label={<span className="inline-flex items-center gap-2">On pace for {estimateTag}</span>}
         value={pace ? fmtUsd0(pace.totalUsd) : notShown('Not projected')}
         tone="judged"
-        sub={!projection
+        sub={missing
+          ? 'Not projected from incomplete spend.'
+          : !projection
           ? 'Only shown for the current, in-progress month.'
           : !pace
             ? `Too early in the month to project. Day ${projection.daysElapsed} of ${projection.daysInMonth}.`
@@ -71,5 +77,7 @@ export default function HeadlineFigures({ report, period, isAdmin, openai, opena
         sub={report.cacheSavingsUsd != null ? 'what re-reading earlier conversation would have cost at full price, so it can be more than the spend' : undefined}
       />
     </Strip>
+    {noPersonUsd > 0 && <Muted>{fmtUsd(noPersonUsd)} of the spend has no person on it, so it is in the total and in Unallocated, and in no one&apos;s figures.</Muted>}
+    </>
   );
 }

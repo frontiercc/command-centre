@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse, logError } from '@/lib/api/errors';
 import { runRetentionCleanup } from '@/lib/retention/cleanup';
+import { CleanupNotRunError } from '@/lib/retention/lock';
 import { requireAdmin } from '@/lib/auth/admin-auth';
 
 export async function POST(request: NextRequest) {
@@ -18,6 +19,7 @@ export async function POST(request: NextRequest) {
     const safe = result.archive_error ? { ...result, archive_error: 'Archive step failed; cleanup did not run. Details are in the server log.' } : result;
     return NextResponse.json(safe);
   } catch (err) {
+    if (err instanceof CleanupNotRunError) return NextResponse.json({ error: 'A clean-up is already running.', running: true }, { status: 409 });
     return errorResponse('Retention API', err);
   }
 }

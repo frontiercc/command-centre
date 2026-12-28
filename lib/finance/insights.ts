@@ -13,6 +13,7 @@ import type { ChargebackReport } from '@/lib/finance/chargeback';
 import type { SpendProjection } from '@/lib/pulse/code/projection';
 import { computeSpendConcentration } from '@/lib/pulse/code/concentration';
 import { MIN_PROJECTION_DAYS } from '@/lib/finance/finops-projection';
+import { withoutUnmatched } from '@/lib/finance/unmatched';
 import { usdWhole } from '@/lib/finance/spend-review-format';
 
 export interface InsightFacts {
@@ -69,7 +70,7 @@ function computeConcentration(current: ChargebackReport): InsightFacts['concentr
   // smallest reported tier (topN=1) is the most concentrated slice —
   // computeSpendConcentration itself returns null below the minimum-spender
   // threshold, so a thin org never shows a misleadingly precise %.
-  const spendConcentration = computeSpendConcentration(current.leaderboard.map(u => u.totalUsd));
+  const spendConcentration = computeSpendConcentration(withoutUnmatched(current.leaderboard).map(u => u.totalUsd));
   const topUsersPct = spendConcentration ? spendConcentration.tiers[0].share * 100 : null;
 
   return { topCentrePct, topUsersPct };

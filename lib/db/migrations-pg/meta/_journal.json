@@ -547,6 +547,20 @@
       "when": 1798467469443,
       "tag": "0077_unconfirmed_departments_and_old_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798467529443,
+      "tag": "0078_use_case_match_product",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1798467589443,
+      "tag": "0079_pulse_class_classified_at",
+      "breakpoints": true
     }
   ]
 }

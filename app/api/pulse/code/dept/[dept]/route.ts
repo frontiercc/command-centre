@@ -215,7 +215,7 @@ export async function GET(
       if (metricsSplit.claude) metricsSplit.claude.spend_usd = null;
       if (metricsSplit.openai) metricsSplit.openai.spend_usd = null;
     }
-    if (periodWork) periodWorkOut = await withoutSmallTeamSpend(periodWork, dept, memberIds, vendor, codexPresent);
+    if (periodWork) periodWorkOut = await withoutSmallTeamSpend(periodWork, dept, vendor, codexPresent);
   }
 
   return NextResponse.json({ dept, vendor, codexPresent, metricsSplit, metrics, spendHidden, members: membersOut, journeyGrid, tierWeeks, tierGrid, tierNames, periodWork: periodWorkOut, workMix, githubRepos, humanTime });

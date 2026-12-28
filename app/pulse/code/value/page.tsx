@@ -10,6 +10,7 @@ import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { formatCurrency, FigureGrid } from '@/components/pulse/code/CodeStatStrip';
 import { PageBody, Panel, PanelFoot, Figure, Tag, Notice, Empty, Muted, Toolbar, Bar } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
+import { useFigures } from '@/components/shared/useFigures';
 import { DEVELOPER_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 
 interface ResolvedField { value: number; provenance: 'from_data' | 'default' | 'edited'; }
@@ -44,24 +45,26 @@ function fmtHours(h: number) { return `${Math.round(h).toLocaleString('en-GB')} 
 
 export default function CodeValuePage() {
   const [data, setData] = useState<ValueData | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showFormula, setShowFormula] = useState(false);
   // The All / Claude / Codex switch, remembered across the Pulse pages.
   const [vendor, setVendor, vendorReady] = useVendor();
   const openaiOnly = useOpenAiOnly();
+  // Whether the figures held are the chosen view's.
+  const [state, begin] = useFigures(vendor);
 
   useEffect(() => {
     // The saved view is read after the page loads, so wait for it rather than load twice.
     if (!vendorReady) return;
-    setLoading(true);
+    const request = begin(vendor);
     setError(null);
     fetch(`/api/pulse/code/value?vendor=${vendor}`)
       .then(async r => { if (!r.ok) throw new Error((await r.json()).error || "Couldn't load this page. Try again."); return r.json(); })
-      .then(setData).catch(e => setError(e.message)).finally(() => setLoading(false));
-  }, [vendor, vendorReady]);
+      .then(d => { if (request.current()) { setData(d); request.ready(); } })
+      .catch(e => { if (request.current()) { setError(e.message); request.failed(); } });
+  }, [vendor, vendorReady, begin]);
 
-  if (loading) return <LoadingSpinner />;
+  if (!data && state === 'loading') return <LoadingSpinner />;
 
   const e = data?.estimate;
   const me = data?.measured;
@@ -92,7 +95,10 @@ export default function CodeValuePage() {
             Showing {vendor === 'openai' ? 'Codex only. Codex sends no pull requests or engaged time, so those, and the costs per pull request and per engaged hour, are not measured here' : 'Claude Code only'}.
           </p>
         )}
-        {error ? (
+        {/* Figures read for another view are never shown under this one's name. */}
+        {state === 'loading' ? (
+          <LoadingSpinner />
+        ) : error ? (
           <Notice tone="error">{error}</Notice>
         ) : data && !data.enabled ? (
           <Empty title="The Value view is turned off">An administrator can enable it in Admin → Developer Pulse → Value.</Empty>

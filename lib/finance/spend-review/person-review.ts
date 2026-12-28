@@ -48,7 +48,10 @@ export async function buildSpendReview(
   // 1. The person's sessions and spend this month.
   const codeAcc = await codeSpendBySession(client, rates, start, end, { userId }, unpriced, true);
   const coworkAcc = await coworkSpendBySession(client, rates, start, end, { userId });
-  const chatgpt = await chatgptSpendBySession(client, rates, start, end, { userId }, unpriced);
+  // Kept apart first: its cost in an hour with no reply on record is in no session.
+  const chatgptUnpriced = new Set<string>();
+  const chatgpt = await chatgptSpendBySession(client, rates, start, end, { userId }, chatgptUnpriced);
+  for (const m of chatgptUnpriced) unpriced.add(m);
   const chatgptAcc = chatgpt.accs;
   const codexAcc = await codexSpendBySession(client, rates, start, end, { userId }, unpriced);
   const openai = await openaiSpendSeen(client);
@@ -160,6 +163,14 @@ export async function buildSpendReview(
   const codexUsd = [...codexAcc.values()].reduce((a, s) => a + s.spend, 0);
   const totalUsd = codeUsd + coworkUsd + chatgptUsd + codexUsd;
 
+  const usedUnpriced = (accs: Map<string, SessionAcc>) => [...accs.values()].some(a => !a.priced);
+  const notPriced: ReviewSurface[] = [
+    ...(codeUsd === 0 && usedUnpriced(codeAcc) ? ['code' as const] : []),
+    ...(coworkUsd === 0 && usedUnpriced(coworkAcc) ? ['cowork' as const] : []),
+    ...(chatgptUsd === 0 && (chatgptUnpriced.size > 0 || usedUnpriced(chatgptAcc)) ? ['chatgpt' as const] : []),
+    ...(codexUsd === 0 && usedUnpriced(codexAcc) ? ['codex' as const] : []),
+  ];
+
   // 2. Group by kind of work.
   const groups = new Map<string, { surface: ReviewSurface; workKey: string | null; sessions: ReviewSession[]; accs: SessionAcc[] }>();
   for (const s of sessions) {
@@ -267,6 +278,7 @@ export async function buildSpendReview(
     totals: { totalUsd, codeUsd, coworkUsd, chatgptUsd, codexUsd, chatgptUnmatchedUsd, sessions: sessions.length },
     openai,
     unpricedModels: [...unpriced].sort(),
+    notPriced,
     work,
     sessions: sessions.slice(0, MAX_SESSIONS_LISTED),
     sessionsTotal: sessions.length,

@@ -13,7 +13,7 @@ import WhereMoneyWent from '@/components/finance/WhereMoneyWent';
 import { hasBreakdown } from '@/lib/finance/where-money-went';
 import { MIN_WORK_SHARE_FOR_ROUTES } from '@/lib/finance/spend-review/limits';
 import type { Surface, ModelFitRow, WorkRow } from '@/components/finance/spend-review/types';
-import { useTierNames } from '@/components/finance/spend-review/names';
+import { inSentence, useTierNames } from '@/components/finance/spend-review/names';
 import { routeKind, RouteText } from '@/components/finance/spend-review/RouteText';
 
 function ModelTable({ rows, name, surface }: { rows: ModelFitRow[]; name: string; surface: Surface }) {
@@ -60,7 +60,7 @@ function ModelTable({ rows, name, surface }: { rows: ModelFitRow[]; name: string
         </table>
       </div>
       <p className="m-0 text-[12px] text-[#8F8F8F] leading-4">
-        Spend is {name}&apos;s for the month. A session counts under the model that carried most of its cost.
+        Spend is {inSentence(name)}&apos;s for the month. A session counts under the model that carried most of its cost.
         {withColleagues
           ? ' Colleague columns cover models three or more colleagues used for this work; rates need five sessions to show, and a model is only suggested with 20 or more. Command Centre doesn’t judge answer quality.'
           : ''}
@@ -84,7 +84,7 @@ function SplitBar({ w, modelOrder }: { w: WorkRow; modelOrder: string[] }) {
 }
 
 /** Everything today's per-kind card showed, inside an opened row of "Where the money goes". */
-export function WorkDetail({ w, name, peerDays, modelOrder }: { w: WorkRow; name: string; peerDays: number; modelOrder: string[] }) {
+export function WorkDetail({ w, name, when, peerDays, modelOrder }: { w: WorkRow; name: string; when: string; peerDays: number; modelOrder: string[] }) {
   const topTier = useTierNames(w.surface).t3.toLowerCase();
   const facts: string[] = [sessionsFact(w)];
   if (w.typicalSessionUsd !== null) facts.push(`typical session ${money(w.typicalSessionUsd)}`);
@@ -138,7 +138,7 @@ export function WorkDetail({ w, name, peerDays, modelOrder }: { w: WorkRow; name
           {w.routes.map((r, i) => (
             <div key={i} className="flex items-start gap-2.5 text-[14px] leading-5 text-[#0A0A0A]">
               <span className="mt-0.5 shrink-0"><Tag tone="measured">{routeKind(r)}</Tag></span>
-              <RouteText r={r} name={name} surface={w.surface} />
+              <RouteText r={r} name={name} surface={w.surface} when={when} />
             </div>
           ))}
         </div>
@@ -147,7 +147,7 @@ export function WorkDetail({ w, name, peerDays, modelOrder }: { w: WorkRow; name
           {tooFew
             ? `Too few colleagues did this kind of work in the last ${peerDays} days to compare.`
             : w.share < MIN_WORK_SHARE_FOR_ROUTES
-              ? `Routes are suggested on work that's at least ${pct(MIN_WORK_SHARE_FOR_ROUTES)} of ${name}'s spend.`
+              ? `Routes are suggested on work that's at least ${pct(MIN_WORK_SHARE_FOR_ROUTES)} of ${inSentence(name)}'s spend.`
               : "Colleagues doing this work don't show a different route."}
         </p>
       ) : null}

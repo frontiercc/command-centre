@@ -66,7 +66,7 @@ interface ActivateEvidence {
   distinctUsers: number;
   sessionCount: number;
   matchedMessages: number;
-  latestTier: number | null;
+  typicalTier: number | null;
   lastSeenAt: number | null;
   windowDays: number;
   signals: string[];
@@ -562,7 +562,7 @@ export default function UseCaseDetailPage() {
                       title={
                         <>
                           Seen: {evidence.distinctUsers} user{evidence.distinctUsers === 1 ? '' : 's'} · {evidence.sessionCount} session{evidence.sessionCount === 1 ? '' : 's'}
-                          {evidence.latestTier != null && <> · {tierDepthLabel(evidence.latestTier)}</>}
+                          {evidence.typicalTier != null && <> · {tierDepthLabel(evidence.typicalTier)}</>}
                         </>
                       }
                     >

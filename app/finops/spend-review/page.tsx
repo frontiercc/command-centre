@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
-import { gapPct, routeRank, usdWhole } from '@/lib/finance/spend-review-format';
+import { gapPct, LONG_PROMPTS_COST, LONG_PROMPTS_RATE, monthChange, routeRank, usdWhole } from '@/lib/finance/spend-review-format';
 import { MonthPicker, money, pct, ukDate, LimitsNotice, LimitBar, UpdatedLine, type LimitsStatus } from '@/components/spend-review/shared';
 import { PageBody, Toolbar, Panel, PanelFoot, Strip, Figure, T, B, Tag, Chip, Notice, Muted, Segmented, cx } from '@/components/precision/ui';
 import { SURFACE_COLOR, PRODUCT_COLOR } from '@/lib/ui/chart-colours';
@@ -49,7 +49,11 @@ interface Person {
 }
 interface Summary {
   totalUsd: number;
+  /** The part of totalUsd with no person on it. */
+  unmatchedUsd?: number;
   priorKept?: boolean;
+  /** Last month could not be read this time. */
+  priorCouldNotBeRead?: true;
   priorTotalUsd: number | null;
   /** Claude / OpenAI split of totalUsd, present with ChatGPT and Codex connected and shown. */
   vendors?: { claudeUsd: number; openaiUsd: number };
@@ -124,7 +128,7 @@ function EfficiencyBoard({ boards, period, top }: { boards: Board[]; period: str
       {rows.length === 0 ? (
         <div className="p-6 text-center"><Muted>{emptyBoardReason(board.vendor, board.reach, top)}</Muted></div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className={cx(T.table, earlier && 'mt-2')}>
             <thead>
               <tr className={T.headRow}>
@@ -191,9 +195,6 @@ interface IndexData {
   topTier?: string;
 }
 
-/** Below this much spend last month, the change reads New rather than a percentage. */
-const MIN_PRIOR_FOR_CHANGE = 1;
-
 function reviewHref(p: Person, period: string): string | null {
   return p.userId && !isErasedId(p.userId) ? `/finops/spend-review/${encodeURIComponent(p.userId)}?period=${encodeURIComponent(period)}` : null;
 }
@@ -206,20 +207,27 @@ function monthElapsed(period: string): number {
   return Math.min(1, Math.max(0.01, (Date.now() - start) / (end - start)));
 }
 
-/** "▲ 40%" against last month (at the same pace for the current month); "New" when there was nothing last month. */
+/** "▲ 40%" against last month (at the same pace for the current month); the amount where last month was too small for a percentage; "New" only with no spend last month. */
 function Change({ now, prior, pace }: { now: number; prior: number | null; pace: number }) {
-  if (prior !== null) prior = prior * pace;
-  // Under $1 last month a percentage means nothing (cents to dollars reads as +50,000%).
-  if (prior === null || prior < MIN_PRIOR_FOR_CHANGE) return now > 0 ? <span className="text-[13px] text-[#666666]">New</span> : <span className="text-[13px] text-[#B3B3B3]">Not measured</span>;
-  const delta = (now - prior) / prior;
-  if (now / prior >= 3) return <span className="text-[13px] tabular-nums text-[#0A0A0A] font-medium">▲ ×{(now / prior).toFixed(now / prior >= 10 ? 0 : 1)}</span>;
-  if (Math.abs(delta) < 0.005) return <span className="text-[13px] text-[#666666]">Flat</span>;
-  const up = delta > 0;
-  return (
-    <span className={cx('text-[13px] tabular-nums', up ? 'text-[#0A0A0A] font-medium' : 'text-[#666666]')}>
-      {up ? '▲' : '▼'} {pct(Math.abs(delta))}
-    </span>
+  const c = monthChange(now, prior, pace);
+  const moved = (up: boolean, by: string) => (
+    <span className={cx('text-[13px] tabular-nums', up ? 'text-[#0A0A0A] font-medium' : 'text-[#666666]')}>{up ? '▲' : '▼'} {by}</span>
   );
+  switch (c.kind) {
+    case 'none': return <span className="text-[13px] text-[#B3B3B3]">Not measured</span>;
+    case 'new': return <span className="text-[13px] text-[#666666]">New</span>;
+    case 'flat': return <span className="text-[13px] text-[#666666]">Flat</span>;
+    case 'money': return moved(c.usd > 0, money(Math.abs(c.usd)));
+    case 'times': return moved(true, `×${c.ratio.toFixed(c.ratio >= 10 ? 0 : 1)}`);
+    case 'pct': return moved(c.delta > 0, pct(Math.abs(c.delta)));
+  }
+}
+
+/** For sorting by change: multiples and percentages first, then those with only an amount, then those with nothing to compare. */
+function changeOrder(now: number, prior: number | null, pace: number): number {
+  const c = monthChange(now, prior, pace);
+  if (c.kind === 'none' || c.kind === 'new') return -2;
+  return c.kind === 'money' || !prior ? -1 : now / (prior * pace);
 }
 
 function SplitBar({ p, openai }: { p: Person; openai: boolean }) {
@@ -259,20 +267,17 @@ function SortHeader({ label, k, sort, onSort, align = 'left' }: {
 }
 
 /** A section folded away by default: a header row that opens it. */
-function Fold({ title, sub, children, open: openProp, onOpenChange }: {
+function Fold({ title, sub, children, open, onOpenChange }: {
   title: string; sub?: ReactNode; children: ReactNode;
-  /** Controlled from outside, when another control opens it. */
-  open?: boolean; onOpenChange?: (open: boolean) => void;
+  /** Held by the page, so it stays open while another month loads and another control can open it. */
+  open: boolean; onOpenChange: (open: boolean) => void;
 }) {
-  const [openState, setOpenState] = useState(false);
-  const open = openProp ?? openState;
-  const setOpen = (f: (o: boolean) => boolean) => { const next = f(open); setOpenState(next); onOpenChange?.(next); };
   return (
     <section className="flex flex-col gap-3 min-w-0">
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
+        onClick={() => onOpenChange(!open)}
         className="flex items-center gap-x-3 gap-y-1 flex-wrap w-full text-left bg-white border border-[#EAEAEA] rounded-[14px] px-4 py-3 hover:bg-[#FAFAFA]"
       >
         <span aria-hidden="true" className={cx('text-[11px] text-[#8F8F8F] transition-transform', open && 'rotate-90')}>▶</span>
@@ -286,17 +291,18 @@ function Fold({ title, sub, children, open: openProp, onOpenChange }: {
 }
 
 /** A route in full words, with the model it moves away from where there is one. */
-function routeWords(r: SpendReviewTopRoute): { text: string; from: string | null } {
+function routeWords(r: SpendReviewTopRoute): { text: string; from: string | null; note?: string } {
   switch (r.kind) {
     case 'tool': return { text: `Use the ${r.name} ${r.toolType}`, from: null };
     case 'context': return { text: 'Long conversations', from: null };
-    case 'scheduled': return { text: `Try ${r.cheaperFamilies.join(' or ')}`, from: r.fromModel };
+    case 'scheduled': return { text: `Try ${r.cheaperFamilies.join(' or ')}`, from: r.fromModel, note: r.cheaperFamilies.includes('Haiku') ? `On Claude Haiku 5.5, ${LONG_PROMPTS_COST}` : undefined };
     case 'model':
       return {
         text: r.direction === 'save' ? `Save with ${prettyModel(r.toModel)}`
           : r.direction === 'trial' ? `Worth a trial: ${prettyModel(r.toModel)}`
           : `Worth trying ${prettyModel(r.toModel)}`,
         from: r.fromModel,
+        note: r.longPrompts === 'priced' ? `Saving at ${LONG_PROMPTS_RATE}` : r.longPrompts ? `Its ${LONG_PROMPTS_COST}` : undefined,
       };
   }
 }
@@ -305,7 +311,7 @@ function routeWords(r: SpendReviewTopRoute): { text: string; from: string | null
 const ROUTES_SHOWN = 10;
 
 /** One row per person with a better route: proven saves first, then untested trials, each largest saving first; routes with no saving after. */
-function BetterRoutes({ people, period, openai }: { people: Person[]; period: string; openai: boolean }) {
+function BetterRoutes({ people, period, isCurrentMonth, openai }: { people: Person[]; period: string; isCurrentMonth: boolean; openai: boolean }) {
   const [all, setAll] = useState(false);
   const rows = people
     .filter((p): p is Person & { topRoute: SpendReviewTopRoute } => !!p.topRoute)
@@ -321,7 +327,7 @@ function BetterRoutes({ people, period, openai }: { people: Person[]; period: st
       {rows.length === 0 ? (
         <div className="p-6 text-center"><Muted>No route colleagues&apos; work points to yet.</Muted></div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className={T.table}>
             <thead>
               <tr className={T.headRow}>
@@ -351,6 +357,7 @@ function BetterRoutes({ people, period, openai }: { people: Person[]; period: st
                     <td className={T.td}>
                       <span className="block text-[#0A0A0A]">{words.text}</span>
                       {words.from && <span className="block text-[12px] text-[#8F8F8F]">instead of {prettyModel(words.from)}</span>}
+                      {words.note && <span className="block text-[12px] text-[#8F8F8F]">{words.note}</span>}
                     </td>
                     <td className={T.tdRight}>
                       {r.estSavingUsd !== null
@@ -372,7 +379,7 @@ function BetterRoutes({ people, period, openai }: { people: Person[]; period: st
         </div>
       )}
       <PanelFoot>
-        Savings are estimates: this month&apos;s sessions repriced at list price.
+        Savings are estimates: {isCurrentMonth ? 'this month' : monthLabel(period)}&apos;s sessions repriced at list price.
       </PanelFoot>
     </Panel>
   );
@@ -382,7 +389,9 @@ function SpendReviewIndex() {
   const search = useSearchParams();
   const [period, setPeriod] = useState(() => monthFromLink(search.get('period')));
   useAskPageNote('spend-review', `Spend Review shows the calendar month ${period}.`);
-  const [data, setData] = useState<IndexData | null>(null);
+  const [answer, setData] = useState<IndexData | null>(null);
+  // Only ever the month picked, never the last one loaded.
+  const data = answer?.period === period ? answer : null;
   // Only OpenAI connected: no Anthropic limits and no Claude in the key or notes.
   const openaiOnly = useOpenAiOnly();
   // ChatGPT and Codex connected and shown (false while hidden on the OpenAI panel).
@@ -393,12 +402,17 @@ function SpendReviewIndex() {
   const [onlyNear, setOnlyNear] = useState(false);
   // The Everyone table is folded; the limits figure opens it with its filter on.
   const [everyoneOpen, setEveryoneOpen] = useState(false);
+  const [boardsOpen, setBoardsOpen] = useState(false);
   const [dept, setDept] = useState('');
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
 
+  const pickMonth = (p: string) => { setRefreshKey(0); setPeriod(p); };
+
   useEffect(() => {
+    // A month picked while another is loading: only the last one's answer is shown.
+    let cancelled = false;
     if (!refreshKey) setLoading(true);
     setError(null);
     fetch(`/api/finance/spend-review?period=${period}${refreshKey ? '&refresh=1' : ''}`)
@@ -409,12 +423,14 @@ function SpendReviewIndex() {
         return r.json();
       })
       .then(d => {
+        if (cancelled) return;
         // A link to a month no longer offered opens this month instead.
-        if (d.months && !d.months.includes(period)) { setPeriod(d.months[0]); return; }
+        if (d.months && !d.months.includes(period)) { setRefreshKey(0); setPeriod(d.months[0]); return; }
         setData(d);
       })
-      .catch(e => setError(e.message))
-      .finally(() => { setLoading(false); setRefreshing(false); });
+      .catch(e => { if (!cancelled) setError(e.message); })
+      .finally(() => { if (!cancelled) { setLoading(false); setRefreshing(false); } });
+    return () => { cancelled = true; };
   }, [period, refreshKey]);
 
   const limitsOn = data?.limits.status === 'ok' && data.isCurrentMonth && !openaiOnly;
@@ -437,7 +453,7 @@ function SpendReviewIndex() {
         case 'name': return p.displayName.toLowerCase();
         case 'work': return p.mainWork?.label.toLowerCase() ?? '\uffff';
         case 'spend': return p.totalUsd;
-        case 'change': return p.priorTotalUsd && p.priorTotalUsd >= MIN_PRIOR_FOR_CHANGE ? p.totalUsd / (p.priorTotalUsd * pace) : -1;
+        case 'change': return changeOrder(p.totalUsd, p.priorTotalUsd, pace);
         case 'routes': return p.routeCount;
         case 'limit': return p.anthropic?.shareUsed ?? -1;
       }
@@ -460,6 +476,8 @@ function SpendReviewIndex() {
   const near = limitsOn ? (data?.people ?? []).filter(p => (p.anthropic?.shareUsed ?? 0) >= nearShare && (p.anthropic?.shareUsed ?? 0) < 1).length : 0;
   const over = limitsOn ? (data?.people ?? []).filter(p => (p.anthropic?.shareUsed ?? 0) >= 1).length : 0;
   const s = data?.summary;
+  const unmatched = s?.unmatchedUsd ?? 0;
+  const nobodyYet = data?.isCurrentMonth === false ? `No one has spend in ${monthLabel(period)}.` : 'No one has spend this month yet.';
   // Claude's board unless only OpenAI is connected; OpenAI's when it is connected and shown.
   // An empty board is always this month's (the route only swaps in last month's when it has people), so this month's reach explains it.
   const reach = data?.summary.efficiencyReach;
@@ -525,9 +543,9 @@ function SpendReviewIndex() {
     >
       {data.people.length === 0 ? (
         <div className="px-6 py-8 text-center flex flex-col items-center gap-1.5">
-          <span className="text-[14px] font-medium text-[#0A0A0A]">No measured spend for this month yet.</span>
+          <span className="text-[14px] font-medium text-[#0A0A0A]">{unmatched > 0 ? nobodyYet : data.isCurrentMonth ? 'No measured spend for this month yet.' : `No measured spend in ${monthLabel(period)}.`}</span>
           {data.isCurrentMonth && data.months?.[1] && (
-            <button type="button" onClick={() => setPeriod(data.months![1])} className={B.link}>
+            <button type="button" onClick={() => pickMonth(data.months![1])} className={B.link}>
               See {monthOption(data.months![1]).label}
             </button>
           )}
@@ -535,7 +553,7 @@ function SpendReviewIndex() {
       ) : people.length === 0 ? (
         <div className="p-6 text-center"><Muted>No one matches these filters.</Muted></div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className={T.table}>
             <thead>
               <tr className={T.headRow}>
@@ -572,7 +590,7 @@ function SpendReviewIndex() {
                         ? <span className="text-[13px] text-[#B54708]">Not priced</span>
                         : <><span className="block text-[#0A0A0A]">{money(p.totalUsd)}</span><SplitBar p={p} openai={!!data.openai} /></>}
                     </td>
-                    <td className={T.tdRight}>{s?.priorKept === false ? <span className="text-[13px] text-[#B3B3B3]">Not measured</span> : <Change now={p.totalUsd} prior={p.priorTotalUsd} pace={pace} />}</td>
+                    <td className={T.tdRight}>{s?.priorCouldNotBeRead ? <span className="text-[13px] text-[#B3B3B3]">Could not be read</span> : s?.priorKept === false ? <span className="text-[13px] text-[#B3B3B3]">Not measured</span> : <Change now={p.totalUsd} prior={p.priorTotalUsd} pace={pace} />}</td>
                     <td className={T.td}>
                       {p.routeCount > 0
                         ? <Tag tone="measured">{p.routeCount} route{p.routeCount === 1 ? '' : 's'}</Tag>
@@ -618,7 +636,7 @@ function SpendReviewIndex() {
           {data.isCurrentMonth && ' The change compares this month so far with last month scaled to the same point in the month.'}
           {' '}Kind of work is AI-judged. The bar under each amount splits it {data.openai ? 'by product' : 'into Cowork and Code'}, coloured as in the key above.
           {limitsOn && " Anthropic's figures cover every surface, including Chat, so they can differ from Command Centre's."}
-          {data.unpricedModels.length > 0 && ` Not priced, so left out: ${data.unpricedModels.map(m => formatModelLabel(m).label).join(', ')}.`}
+          {data.unpricedModels.length > 0 && ` Not priced, so left out: ${data.unpricedModels.map(m => (m === '(no model)' ? 'usage with no model named' : formatModelLabel(m).label)).join(', ')}.`}
         </p>
       </div>
     </Panel>
@@ -630,7 +648,7 @@ function SpendReviewIndex() {
       <PageBody>
         <Toolbar left="Open a person to see their spend by kind of work, what it produced, and the skills, connectors and models colleagues use for the same work.">
           <UpdatedLine at={data?.updatedAt} refreshing={refreshing} onRefresh={() => { setRefreshing(true); setRefreshKey(k => k + 1); }} />
-          <MonthPicker months={data?.months} value={period} onChange={p => { setRefreshKey(0); setPeriod(p); }} />
+          <MonthPicker months={answer?.months} value={period} onChange={pickMonth} />
         </Toolbar>
 
         {loading && <LoadingSpinner />}
@@ -640,7 +658,7 @@ function SpendReviewIndex() {
           <>
             {data.isCurrentMonth && !openaiOnly && <LimitsNotice status={data.limits.status} />}
 
-            {s.people > 0 && (
+            {(s.people > 0 || unmatched > 0) && (
               <Strip cols={limitsOn ? 5 : 4}>
                 <Figure
                   label={data.isCurrentMonth ? 'Spend so far' : 'Spend'}
@@ -650,8 +668,8 @@ function SpendReviewIndex() {
                   sub={vendorSplit ? (
                     s.priorTotalUsd !== null ? (
                       <span>
-                        Claude <Change now={vendorSplit.claudeUsd} prior={s.priorVendors?.claudeUsd ?? null} pace={pace} />
-                        {' · '}ChatGPT and Codex <Change now={vendorSplit.openaiUsd} prior={s.priorVendors?.openaiUsd ?? null} pace={pace} />
+                        Claude <Change now={vendorSplit.claudeUsd} prior={s.priorVendors?.claudeUsd || null} pace={pace} />
+                        {' · '}ChatGPT and Codex <Change now={vendorSplit.openaiUsd} prior={s.priorVendors?.openaiUsd || null} pace={pace} />
                         {' '}{data.isCurrentMonth ? 'against last month’s pace' : 'against last month'}
                       </span>
                     ) : <span className="tabular-nums">Claude {money(vendorSplit.claudeUsd)} · ChatGPT and Codex {money(vendorSplit.openaiUsd)}</span>
@@ -691,19 +709,21 @@ function SpendReviewIndex() {
                 )}
               </Strip>
             )}
+            {s.priorCouldNotBeRead && <Notice tone="warn">Last month could not be read, so no change is shown. Reload the page to try again.</Notice>}
+            {unmatched > 0 && <Muted>{money(unmatched)} of the spend has no person on it, so it is in the total and in no one&apos;s row.</Muted>}
 
             {data.people.length > 0
-              ? <BetterRoutes people={data.people} period={period} openai={!!data.openai} />
-              : <Panel title="Better routes, proven savings first"><Muted>No one has spend this month yet.</Muted></Panel>}
+              ? <BetterRoutes people={data.people} period={period} isCurrentMonth={data.isCurrentMonth} openai={!!data.openai} />
+              : <Panel title="Better routes, proven savings first"><Muted>{nobodyYet}</Muted></Panel>}
             {requestsPanel}
             {rereadNotice}
 
             {/* Shown even with every board empty, so the board can say why. */}
             {boards.length > 0 && (
-              <Fold title="Most efficient" sub="Lower cost than colleagues for the same kinds of work, with work as deep as theirs">
+              <Fold title="Most efficient" sub="Lower cost than colleagues for the same kinds of work, with work as deep as theirs" open={boardsOpen} onOpenChange={setBoardsOpen}>
                 {data.people.length > 0
                   ? <EfficiencyBoard boards={boards} period={period} top={data.topTier ?? topTierName(null, null)} />
-                  : <Panel><Muted>No one has spend this month yet.</Muted></Panel>}
+                  : <Panel><Muted>{nobodyYet}</Muted></Panel>}
               </Fold>
             )}
 

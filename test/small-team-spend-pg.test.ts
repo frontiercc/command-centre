@@ -107,3 +107,64 @@ it('the list of departments carries spend for admins and managers only, in an or
   session.role = 'viewer';
   expect(await list()).toEqual([['Left behind', null], ['Mostly quiet', null], ['Solo', null], ['Trio', null]]);
 });
+
+it('counts the people who were in the department that week, not who is in it now', async () => {
+  const WAS = MONDAY - WEEK;
+  const week = (scope: string, id: string, start: number, usd: number) => sql.run(
+    `INSERT INTO code_metrics (scope_type, scope_id, period_start, period_end, granularity, spend_usd, session_count, computed_at) VALUES (?, ?, ?, ?, 'week', ?, 1, ?)`, [scope, id, start, start + WEEK, usd, NOW]);
+  const person = (id: string, dept: string) => sql.run('INSERT INTO users (id, email, department) VALUES (?, ?, ?)', [id, `${id}@team.test`, dept]);
+  const move = (id: string, from: string, to: string, isMove = 1) => sql.run(
+    `INSERT INTO department_history (id, user_id, from_department, to_department, source, is_move, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, [`h-${id}`, id, from, to, isMove ? 'directory' : 'manual', isMove, MONDAY]);
+  // Joined: one spent last week, two colleagues with spend of their own came on Monday (one moved by the directory, one put there by hand).
+  // Unrecorded: the same, with nothing on record. Left: three spent last week, two have gone since.
+  for (const [dept, elsewhere, record] of [['Joined', 'Before', true], ['Unrecorded', 'Before', false]] as const) {
+    for (const i of [1, 2, 3]) { await person(`${dept}${i}`, dept); await week('user', `${dept}${i}`, WAS, 10); await week('user', `${dept}${i}`, MONDAY, 10); }
+    if (record) { await move(`${dept}2`, elsewhere, dept); await move(`${dept}3`, elsewhere, dept, 0); }
+    await week('function', dept, WAS, 10);
+    await week('function', dept, MONDAY, 30);
+  }
+  for (const i of [1, 2, 3]) { await person(`Left${i}`, i === 1 ? 'Left' : 'After'); await week('user', `Left${i}`, WAS, 10); if (i > 1) await move(`Left${i}`, 'Left', 'After'); }
+  await week('function', 'Left', WAS, 30);
+  session.role = 'viewer';
+  const spend = async (dept: string) => {
+    const r = await (await import('@/app/api/pulse/code/dept/[dept]/route')).GET(new NextRequest(`http://localhost/api/pulse/code/dept/${dept}?period=week`), { params: Promise.resolve({ dept }) });
+    return (await r.json()).periodWork.spendUsd;
+  };
+  expect(await spend('Joined')).toBeNull();
+  expect(await spend('Unrecorded')).toBeNull();
+  expect(await spend('Left')).toEqual({ now: 0, before: 30 });
+});
+
+it('holds the 30-day total back until it includes the people who joined', async () => {
+  const rolling = (scope: string, id: string, usd: number) => sql.run(
+    `INSERT INTO code_metrics (scope_type, scope_id, period_start, period_end, granularity, spend_usd, session_count, computed_at) VALUES (?, ?, ?, ?, 'rolling', ?, 1, ?)`, [scope, id, NOW - 30 * 86400, NOW, usd, NOW]);
+  for (const i of [1, 2, 3]) { await sql.run(`INSERT INTO users (id, email, department) VALUES (?, ?, 'New')`, [`new${i}`, `new${i}@team.test`]); await rolling('user', `new${i}`, 7); }
+  await rolling('function', 'New', 7); // saved before the other two came
+  const { rollingSpendHidden } = await import('@/lib/pulse/team-spend');
+  expect((await rollingSpendHidden('New', 'all', false, async () => 7)).total).toBe(true);
+  expect((await rollingSpendHidden('New', 'all', false, async () => 21)).total).toBe(false);
+});
+
+it('counts a department\u2019s people though it was first recorded after the week', async () => {
+  const WAS = MONDAY - WEEK;
+  const week = (scope: string, id: string, usd: number) => sql.run(
+    `INSERT INTO code_metrics (scope_type, scope_id, period_start, period_end, granularity, spend_usd, session_count, computed_at) VALUES (?, ?, ?, ?, 'week', ?, 1, ?)`, [scope, id, WAS, MONDAY, usd, NOW]);
+  // Synced: four people whose department the first directory sync filled in this week.
+  // Renamed: the same, but the sync replaced a name typed by hand, and the figure holds one of them only.
+  for (const [dept, from, figure] of [['Synced', null, 40.4], ['Renamed', 'Rnmd', 10.1]] as const) {
+    for (const i of [1, 2, 3, 4]) {
+      const id = `${dept}${i}`;
+      await sql.run('INSERT INTO users (id, email, department) VALUES (?, ?, ?)', [id, `${id}@team.test`, dept]);
+      await sql.run(`INSERT INTO department_history (id, user_id, from_department, to_department, source, is_move, changed_at) VALUES (?, ?, ?, ?, 'directory', 0, ?)`, [`h-${id}`, id, from, dept, MONDAY]);
+      await week('user', id, 10.1);
+    }
+    await week('function', dept, figure);
+  }
+  session.role = 'viewer';
+  const spend = async (dept: string) => {
+    const r = await (await import('@/app/api/pulse/code/dept/[dept]/route')).GET(new NextRequest(`http://localhost/api/pulse/code/dept/${dept}?period=week`), { params: Promise.resolve({ dept }) });
+    return (await r.json()).periodWork.spendUsd;
+  };
+  expect((await spend('Synced'))?.before).toBeCloseTo(40.4, 2);
+  expect(await spend('Renamed')).toBeNull();
+});

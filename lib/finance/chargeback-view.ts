@@ -12,6 +12,7 @@ import { officeSpendByUser, summariseOfficeSpend } from '@/lib/finance/office-sp
 import { buildFinopsProjection } from '@/lib/finance/finops-projection';
 import { buildInsightFacts, composeInsightNarrative, type InsightFacts } from '@/lib/finance/insights';
 import { getSeatsSummary, getChatgptSeatsSummary } from '@/lib/finance/seats';
+import { logError } from '@/lib/api/errors';
 import { getEnterpriseCost } from '@/lib/finance/enterprise-cost';
 
 /** The FinOps report for a 'YYYY-MM' month, the same for every viewer allowed in. */
@@ -21,17 +22,21 @@ export async function buildChargebackView(period: string) {
   // --- Stage 1: this month's report and last month's, together ---
   // Both months share one set of lookups (rates, people, cost centres), read once.
   // Last month only feeds the insight and is best-effort: a failure there
-  // (e.g. a bad prior period) must never 500 the whole report.
+  // (e.g. a bad prior period) must never 500 the whole report. A product that cannot be read this
+  // month is left out and named (`missing`); last month is compared only when it is whole.
   const shared: ChargebackShared = {};
+  let lastMonthFailed = false;
   const [current, prior] = await Promise.all([
-    buildChargeback(period, nowS, shared),
+    buildChargeback(period, nowS, shared, { allowMissing: true }),
     (async (): Promise<ChargebackReport | null> => {
       const previous = await monthToCompare(period, nowS);
       return previous ? buildChargeback(previous, nowS, shared) : null;
-    })().catch(() => null),
+    })().catch(err => { logError('chargeback view: last month', err); lastMonthFailed = true; return null; }),
   ]);
 
-  const projection = buildFinopsProjection(current.grandTotalUsd, current.monthToDate, nowS);
+  // Nothing is projected, compared or summed up in words from a total that is short of a product.
+  const whole = !current.missing;
+  const projection = !whole ? null : buildFinopsProjection(current.grandTotalUsd, current.monthToDate, nowS);
   // Claude's and OpenAI's month-end figures, each projected from its own
   // month-to-date spend by the same run rate (so they add up to `projection`).
   // Only with the Claude / OpenAI split, i.e. ChatGPT and Codex connected and shown.
@@ -44,8 +49,9 @@ export async function buildChargebackView(period: string) {
 
   // Insight is fully deterministic — computed facts + a templated prose summary,
   // NO LLM call (keeps the page fast; no synchronous Claude round-trip). Best-effort.
-  let insight: { facts: InsightFacts; narrative: string | null };
-  try {
+  let insight: { facts: InsightFacts; narrative: string | null } | null;
+  if (!whole) insight = null;
+  else try {
     const facts = buildInsightFacts(current, prior, projection);
     insight = { facts, narrative: composeInsightNarrative(facts) };
   } catch {
@@ -87,6 +93,8 @@ export async function buildChargebackView(period: string) {
   ]);
   // Listed in the same order as the panels: seats, the ChatGPT licence (also 'seats'), Office.
   const failed: string[] = [];
+  if (!whole) failed.push('spend');
+  if (lastMonthFailed) failed.push('lastMonth');
   if (seatsResult === FAILED) failed.push('seats');
   if (chatgptSeatsResult === FAILED) failed.push('seats');
   if (officeResult === FAILED) failed.push('office');

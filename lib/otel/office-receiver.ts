@@ -300,7 +300,7 @@ export async function processOfficeSpans(payload: unknown): Promise<ProcessResul
           if (piiMatches.length) {
             flagged = 1;
             flagReason = `PII detected: ${piiMatches.map(m => m.type).join(', ')}`;
-            checks.push({ kind: 'pii', surface: 'cowork', userId, messageId, text: prompt, matches: piiMatches });
+            checks.push({ kind: 'pii', surface: 'cowork', userId, messageId, text: prompt, matches: piiMatches, product: officeProductLabel(product) });
           }
           const intentMatches = prompt ? detectIntent(prompt, customCategories) : [];
           if (intentMatches.length) {

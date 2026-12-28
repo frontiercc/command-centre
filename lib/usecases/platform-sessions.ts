@@ -2,22 +2,78 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Sessions per vendor for every use case, over the same 13 completed weeks
- * the use case page's Workflow Impact panel counts, so the register's
- * "Claude 12 · OpenAI 4" adds up to that panel's per-product lines.
+ * Sessions and measured time per product for every use case, over the same 13
+ * completed weeks everywhere: the register, the use case page's Workflow
+ * Impact panel and Governance all read them here, so they agree.
  *
- * A session is the vendor's when its id says so (`chatgpt:` ChatGPT,
- * `codex:` Codex, anything else Claude) and it has a row in that product's
- * session table, the same two rules buildUseCaseImpact applies. One query
- * for the whole register; measured, no model.
+ * Every matched session counts once, under the one product it was done in, or
+ * as not recorded when nothing says, so the products add up to the total. The
+ * product and time are kept with the match (migration 0078), because
+ * retention removes the session's own row first; a match without them is
+ * looked up. Measured, no model.
  */
-import { sql } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
+import { schema } from '@/lib/db/schema';
 import { weekStart, weekStarts } from '@/lib/pulse/period';
+import { activeSecondsFromTimestamps, IDLE_GAP_SECS } from '@/lib/pulse/session-active-time';
 
 const WEEK = 7 * 86400;
 const WINDOW_WEEKS = 13;
+
+/** SQL naming the product of match row `s` from what is still stored about its session; NULL when nothing is. */
+export const KNOWN_PRODUCT = sql.raw(`CASE
+    WHEN s.session_id LIKE 'chatgpt:%' THEN 'chatgpt'
+    WHEN s.session_id LIKE 'codex:%' THEN 'codex'
+    WHEN EXISTS (SELECT 1 FROM cowork_session_stats c WHERE c.session_id = s.session_id) THEN 'cowork'
+    WHEN EXISTS (SELECT 1 FROM code_session_stats d WHERE d.session_id = s.session_id) THEN 'code'
+    WHEN EXISTS (SELECT 1 FROM cowork_messages m WHERE m.session_id = s.session_id AND m.surface = 'chat') THEN 'chat'
+    ELSE (SELECT j.surface FROM use_case_session_judgements j WHERE j.session_id = s.session_id) END`);
+
+/** The gap before each prompt and reply of match row `s`'s Claude Chat conversation. */
+const CHAT_GAPS = `(SELECT at, at - LAG(at) OVER (ORDER BY at) AS gap FROM (
+        SELECT occurred_at AS at FROM cowork_messages
+         WHERE session_id = s.session_id AND surface = 'chat' AND message_type = 'cowork_user_message'
+        UNION ALL SELECT occurred_at FROM chat_assistant_meta WHERE conversation_id = s.session_id) e)`;
+
+/**
+ * SQL for match row `s`: the last prompt or reply of its Claude Chat conversation, and the working
+ * time since the row was last measured. A chat resumed after clean-up has lost its earlier events,
+ * so its later time is added to what the row already holds. NULL and 0 for every other product.
+ */
+export const CHAT_MEASURED_TO = sql.raw(`(SELECT MAX(at) FROM ${CHAT_GAPS} g)`);
+export const CHAT_LATER_SECS = sql.raw(`(SELECT COALESCE(SUM(gap), 0) FROM ${CHAT_GAPS} g WHERE gap <= ${IDLE_GAP_SECS} AND at > s.measured_to)`);
+
+/**
+ * SQL for the working time of match row `s` from its session's own rows; NULL when not measured.
+ * Claude Chat's is worked out as claudeChatSecs does.
+ */
+export const LIVE_SECS = sql.raw(`(SELECT SUM(x.active_secs) FROM (
+    SELECT active_secs FROM cowork_session_stats WHERE session_id = s.session_id
+    UNION ALL SELECT active_secs FROM code_session_stats WHERE session_id = s.session_id
+    UNION ALL SELECT active_secs FROM chatgpt_session_time WHERE session_id = s.session_id
+    UNION ALL SELECT CASE WHEN COUNT(*) > 1 THEN COALESCE(SUM(gap) FILTER (WHERE gap <= ${IDLE_GAP_SECS}), 0) END
+      FROM ${CHAT_GAPS} g) x)`);
+
+/**
+ * Working time of Claude Chat conversations, measured as ChatGPT's is: the gaps between a
+ * conversation's prompts and replies. One with a single event has no measured time and is left out.
+ */
+export async function claudeChatSecs(sessionIds: string[]): Promise<Map<string, number>> {
+  const client = await getTypedClient();
+  const rows = await rawAll<{ id: string; times: Array<number | string> }>(client, sql`
+    SELECT id, array_agg(at) AS times FROM (
+      SELECT session_id AS id, occurred_at AS at FROM cowork_messages
+       WHERE surface = 'chat' AND message_type = 'cowork_user_message' AND ${inArray(sql`session_id`, sessionIds)}
+      UNION ALL
+      SELECT conversation_id, occurred_at FROM ${schema.chatAssistantMeta} WHERE ${inArray(sql`conversation_id`, sessionIds)}) e
+     GROUP BY id HAVING COUNT(*) > 1`);
+  return new Map(rows.map(r => [r.id, activeSecondsFromTimestamps(r.times.map(Number))]));
+}
+
+type Product = 'cowork' | 'code' | 'chat' | 'chatgpt' | 'codex' | 'unrecorded';
+const PRODUCTS: Product[] = ['cowork', 'code', 'chat', 'chatgpt', 'codex', 'unrecorded'];
 
 export interface PlatformSessions {
   claude: number;
@@ -25,27 +81,37 @@ export interface PlatformSessions {
   openai: number | null;
 }
 
-/** Sessions per product, the four the use case page's Workflow Impact panel names. */
+/** Sessions per product, as the use case page's Workflow Impact panel names them. */
 export interface ProductSessions {
-  /** Claude's knowledge work: Claude Cowork, Claude Chat and Claude in Office and Google (cowork_session_stats). */
+  /** Claude Cowork, and Claude in Office and Google. */
   cowork: number;
-  /** Claude Code (code_session_stats). */
+  /** Claude Code. */
   code: number;
+  /** Claude Chat. */
+  chat: number;
   /** ChatGPT and Codex; null when ChatGPT and Codex are hidden. */
   chatgpt: number | null;
   codex: number | null;
+  /** Sessions no product can be named for: cleaned up before the match kept it, or their person since erased. */
+  unrecorded: number;
 }
 
 /** One use case's sessions in the window, per vendor and per product: the same sessions, counted two ways. */
 export interface UseCaseSessions { platforms: PlatformSessions; products: ProductSessions }
 
-interface SessionRow { use_case_id: string; claude: number | string; cowork: number | string; code: number | string; chatgpt: number | string; codex: number | string }
+export function noSessions(openaiShown: boolean): UseCaseSessions {
+  const openai = openaiShown ? 0 : null;
+  return { platforms: { claude: 0, openai }, products: { cowork: 0, code: 0, chat: 0, chatgpt: openai, codex: openai, unrecorded: 0 } };
+}
+
+/** Every session shown, whichever product: the figure the products add up to. */
+export const sessionTotal = (p: ProductSessions): number =>
+  p.cowork + p.code + p.chat + (p.chatgpt ?? 0) + (p.codex ?? 0) + p.unrecorded;
+
+interface Opts { openaiShown: boolean; /** This one only. */ useCaseId?: string }
 
 /** Sessions over the 13 completed weeks, so the register can show which products the work was done in. */
-export async function getUseCaseSessions(
-  nowS: number,
-  opts: { openaiShown: boolean },
-): Promise<Map<string, UseCaseSessions>> {
+export async function getUseCaseSessions(nowS: number, opts: Opts): Promise<Map<string, UseCaseSessions>> {
   return sessionsInWeeks(weekStarts(nowS - WEEK, WINDOW_WEEKS), opts);
 }
 
@@ -61,7 +127,7 @@ export async function getUseCaseSessionsThisWeek(
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   for (const [id, { products: p }] of await sessionsInWeeks([weekStart(nowS)], opts)) {
-    const n = p.cowork + p.code + (p.chatgpt ?? 0) + (p.codex ?? 0);
+    const n = sessionTotal(p);
     if (n > 0) out.set(id, n);
   }
   return out;
@@ -75,159 +141,162 @@ export async function getUseCaseSessionsThisWeek(
 export async function getUseCasesWithHiddenActivity(nowS: number): Promise<Set<string>> {
   const out = new Set<string>();
   const weeks = [...weekStarts(nowS - WEEK, WINDOW_WEEKS), weekStart(nowS)];
-  for (const [id, { products: p }] of await sessionsInWeeks(weeks, { openaiShown: true })) {
-    if ((p.chatgpt ?? 0) + (p.codex ?? 0) > 0) out.add(id);
+  for (const [id, { platforms: p }] of await sessionsInWeeks(weeks, { openaiShown: true })) {
+    if ((p.openai ?? 0) > 0) out.add(id);
   }
   return out;
 }
 
-async function sessionsInWeeks(
-  windowStarts: number[],
-  opts: { openaiShown: boolean },
-): Promise<Map<string, UseCaseSessions>> {
+const only = (useCaseId: string | undefined) => (useCaseId ? sql`AND use_case_id = ${useCaseId}` : sql``);
+const inWeeks = (weeks: number[]) => sql`(${sql.join(weeks.map(w => sql`${w}`), sql`, `)})`;
+
+async function sessionsInWeeks(windowStarts: number[], opts: Opts): Promise<Map<string, UseCaseSessions>> {
   const client = await getTypedClient();
-  // A Claude session is one session, whichever of Claude's two tables it is in.
-  const rows = await rawAll<SessionRow>(client, sql`
+  const rows = await rawAll<{ use_case_id: string; product: Product; n: number | string }>(client, sql`
     WITH s AS (
-      SELECT DISTINCT use_case_id, session_id
+      SELECT use_case_id, session_id, MAX(product) AS product
         FROM use_case_week_matches
-       WHERE session_id <> ''
-         AND week_start IN (${sql.join(windowStarts.map(w => sql`${w}`), sql`, `)})
-    ),
-    k AS (
-      SELECT s.use_case_id,
-             s.session_id LIKE 'chatgpt:%' AS is_chatgpt,
-             s.session_id LIKE 'codex:%' AS is_codex,
-             c.session_id IS NOT NULL AS in_cowork,
-             d.session_id IS NOT NULL AS in_code,
-             t.session_id IS NOT NULL AS in_chatgpt
-        FROM s
-        LEFT JOIN cowork_session_stats c ON c.session_id = s.session_id
-        LEFT JOIN code_session_stats d ON d.session_id = s.session_id
-        LEFT JOIN chatgpt_session_time t ON t.session_id = s.session_id
+       WHERE session_id <> '' AND week_start IN ${inWeeks(windowStarts)} ${only(opts.useCaseId)}
+       GROUP BY use_case_id, session_id
     )
-    SELECT use_case_id,
-           COUNT(*) FILTER (WHERE NOT is_chatgpt AND NOT is_codex AND (in_cowork OR in_code)) AS claude,
-           COUNT(*) FILTER (WHERE NOT is_chatgpt AND NOT is_codex AND in_cowork) AS cowork,
-           COUNT(*) FILTER (WHERE NOT is_chatgpt AND NOT is_codex AND in_code) AS code,
-           COUNT(*) FILTER (WHERE is_chatgpt AND in_chatgpt) AS chatgpt,
-           COUNT(*) FILTER (WHERE is_codex AND in_code) AS codex
-      FROM k
-     GROUP BY use_case_id`);
+    SELECT use_case_id, COALESCE(product, ${KNOWN_PRODUCT}, 'unrecorded') AS product, COUNT(*) AS n
+      FROM s GROUP BY 1, 2`);
+  // The weekly counts outlive the matches behind them (someone erased): what they have over the
+  // matches is counted as not recorded, so the products add up to the weekly total.
+  const totals = await rawAll<{ use_case_id: string; n: number | string }>(client, sql`
+    SELECT use_case_id, SUM(session_count) AS n FROM use_case_activation_weeks
+     WHERE week_start IN ${inWeeks(windowStarts)} ${only(opts.useCaseId)} GROUP BY 1`);
+  const matched = new Map<string, number>();
+  for (const r of rows) matched.set(r.use_case_id, (matched.get(r.use_case_id) ?? 0) + Number(r.n));
   const out = new Map<string, UseCaseSessions>();
   for (const r of rows) {
-    const [chatgpt, codex] = [Number(r.chatgpt), Number(r.codex)];
-    out.set(r.use_case_id, {
-      platforms: { claude: Number(r.claude), openai: opts.openaiShown ? chatgpt + codex : null },
-      products: {
-        cowork: Number(r.cowork),
-        code: Number(r.code),
-        chatgpt: opts.openaiShown ? chatgpt : null,
-        codex: opts.openaiShown ? codex : null,
-      },
-    });
+    const uc = out.get(r.use_case_id) ?? noSessions(opts.openaiShown);
+    out.set(r.use_case_id, uc);
+    const n = Number(r.n);
+    if (r.product === 'chatgpt' || r.product === 'codex') {
+      if (!opts.openaiShown) continue;
+      uc.products[r.product] = (uc.products[r.product] ?? 0) + n;
+      uc.platforms.openai = (uc.platforms.openai ?? 0) + n;
+    } else {
+      uc.products[r.product] += n;
+      uc.platforms.claude += n;
+    }
+  }
+  for (const t of totals) {
+    const gap = Number(t.n) - (matched.get(t.use_case_id) ?? 0);
+    if (gap <= 0) continue;
+    const uc = out.get(t.use_case_id) ?? noSessions(opts.openaiShown);
+    uc.products.unrecorded += gap;
+    out.set(t.use_case_id, uc);
   }
   return out;
 }
 
+/** One week's ChatGPT and Codex work, which the weekly counts hold: taken off while those products are hidden. */
+export interface HiddenWeek { sessions: number; prompts: number; secs: number }
+
+export async function getHiddenByWeek(weeks: number[], useCaseId?: string): Promise<Map<string, Map<number, HiddenWeek>>> {
+  const out = new Map<string, Map<number, HiddenWeek>>();
+  if (weeks.length === 0) return out;
+  // Time counts in the earliest week a session matched, as the weekly hours count it.
+  const rows = await rawAll<{ use_case_id: string; week_start: number | string; n: number | string; prompts: number | string; secs: number | string }>(await getTypedClient(), sql`
+    WITH s AS (
+      SELECT use_case_id, session_id, week_start, MAX(active_secs) AS active_secs,
+             week_start = MIN(week_start) OVER (PARTITION BY use_case_id, session_id) AS is_first
+        FROM use_case_week_matches
+       WHERE (session_id LIKE 'chatgpt:%' OR session_id LIKE 'codex:%') ${only(useCaseId)}
+       GROUP BY use_case_id, session_id, week_start
+    )
+    SELECT s.use_case_id, s.week_start, COUNT(*) AS n, COALESCE(SUM(j.prompt_count), 0) AS prompts,
+           COALESCE(SUM(CASE WHEN s.is_first THEN COALESCE(s.active_secs, ${LIVE_SECS}) END), 0) AS secs
+      FROM s LEFT JOIN use_case_session_judgements j ON j.session_id = s.session_id
+     WHERE s.week_start IN ${inWeeks(weeks)}
+     GROUP BY 1, 2`);
+  for (const r of rows) {
+    const byWeek = out.get(r.use_case_id) ?? new Map<number, HiddenWeek>();
+    out.set(r.use_case_id, byWeek.set(Number(r.week_start), { sessions: Number(r.n), prompts: Number(r.prompts), secs: Number(r.secs) }));
+  }
+  return out;
+}
+
+/** Measured seconds per product; null = not measured. */
+export type ProductSecs = Record<Product, number | null>;
 /** Measured hours per product; null = not measured (ChatGPT and Codex also null while hidden). */
-export interface ProductHours { cowork: number | null; code: number | null; chatgpt: number | null; codex: number | null }
+export type ProductHours = ProductSecs;
 
 /** One use case's measured hours in the window, per vendor and per product. */
-export interface UseCaseHours { platforms: PlatformHours; products: ProductHours }
-
-interface ProductHoursRow {
-  use_case_id: string;
-  cowork_n: number | string; cowork_s: number | string | null;
-  code_n: number | string; code_s: number | string | null;
-  chatgpt_n: number | string; chatgpt_s: number | string | null;
-  codex_n: number | string; codex_s: number | string | null;
+export interface UseCaseHours {
+  platforms: PlatformHours;
+  products: ProductHours;
+  /** The same time in seconds, for every product, hidden or not. */
+  secs: ProductSecs;
 }
 
 export interface PlatformHours {
-  /** Measured hours on Claude's sessions (Cowork and Claude Code); null when none carries measured time. */
+  /** Measured hours on Claude's sessions; null when none carries measured time. */
   claude: number | null;
   /** ChatGPT and Codex together; null when none carries measured time, or when ChatGPT and Codex are hidden. */
   openai: number | null;
 }
 
-function toHours(n: number | string, s: number | string | null): number | null {
-  if (Number(n) === 0) return null;
-  return Math.round((Number(s ?? 0) / 3600) * 10) / 10;
+/** Hours fine enough to give the seconds back, so a page rounds once, when it shows them (measuredTimeText). */
+export function secsToHours(secs: number | null): number | null {
+  return secs === null ? null : Math.round((secs / 3600) * 10_000) / 10_000;
+}
+
+const addUp = (values: Array<number | null>): number | null =>
+  values.reduce<number | null>((sum, v) => (v === null ? sum : (sum ?? 0) + v), null);
+
+/**
+ * Measured hours per vendor and per product for every use case, over the same window as
+ * getUseCaseSessions. Each session counts in the earliest week it matched, the rule the weekly
+ * measured hours use (lib/usecases/impact-rollup.ts): a session first matched before the window is
+ * left out here exactly as it is there. A product with no measured time is null, never 0.
+ */
+export async function getUseCaseHours(nowS: number, opts: Opts): Promise<Map<string, UseCaseHours>> {
+  const client = await getTypedClient();
+  const rows = await rawAll<{ use_case_id: string; product: Product; secs: number | string | null }>(client, sql`
+    WITH s AS (
+      SELECT use_case_id, session_id, MAX(product) AS product, MAX(active_secs) AS active_secs
+        FROM use_case_week_matches
+       WHERE session_id <> '' ${only(opts.useCaseId)}
+       GROUP BY use_case_id, session_id
+      HAVING MIN(week_start) IN ${inWeeks(weekStarts(nowS - WEEK, WINDOW_WEEKS))}
+    )
+    SELECT use_case_id, COALESCE(product, ${KNOWN_PRODUCT}, 'unrecorded') AS product, SUM(COALESCE(active_secs, ${LIVE_SECS})) AS secs
+      FROM s GROUP BY 1, 2`);
+  const secsById = new Map<string, ProductSecs>();
+  for (const r of rows) {
+    const secs = secsById.get(r.use_case_id) ?? { cowork: null, code: null, chat: null, chatgpt: null, codex: null, unrecorded: null };
+    secs[r.product] = r.secs === null ? null : Number(r.secs);
+    secsById.set(r.use_case_id, secs);
+  }
+  return new Map([...secsById].map(([id, secs]) => {
+    const shown = opts.openaiShown ? secs : { ...secs, chatgpt: null, codex: null };
+    return [id, {
+      platforms: {
+        claude: secsToHours(addUp([shown.cowork, shown.code, shown.chat, shown.unrecorded])),
+        openai: secsToHours(addUp([shown.chatgpt, shown.codex])),
+      },
+      products: Object.fromEntries(PRODUCTS.map(p => [p, secsToHours(shown[p])])) as ProductHours,
+      secs,
+    }];
+  }));
 }
 
 /**
- * Measured hours per vendor and per product for every use case, over the same window and
- * session-id rules as getUseCaseSessions (each session in its
- * earliest matched week, as the headline hours count it), summing active time the way
- * buildUseCaseImpact's per-product lines do: Claude = cowork_session_stats +
- * code_session_stats, ChatGPT = chatgpt_session_time, Codex = its
- * code_session_stats rows. Null-aware: a vendor with no measured active time
- * is null (not measured), never 0.
+ * The headline time and the part of it no product can be named for. The weekly totals outlive the
+ * matches behind them (someone erased, or a session cleaned up before its match kept its time), so
+ * the difference is stated rather than left for the parts not to add up. Under a minute is not.
+ * With ChatGPT and Codex hidden their time is in neither.
  */
-export async function getUseCaseHours(
-  nowS: number,
-  opts: { openaiShown: boolean },
-): Promise<Map<string, UseCaseHours>> {
-  const windowStarts = weekStarts(nowS - WEEK, WINDOW_WEEKS);
-  const client = await getTypedClient();
-  // Each session counts in the earliest week it matched, the rule the weekly
-  // measured hours use (lib/usecases/impact-rollup.ts), so the parts add
-  // up to the headline hours: a session first matched before the window is
-  // left out here exactly as it is there.
-  const rows = await rawAll<ProductHoursRow>(client, sql`
-    WITH firsts AS (
-      SELECT use_case_id, session_id, MIN(week_start) AS first_week
-        FROM use_case_week_matches
-       WHERE session_id <> ''
-       GROUP BY use_case_id, session_id
-    ),
-    s AS (
-      SELECT use_case_id, session_id
-        FROM firsts
-       WHERE first_week IN (${sql.join(windowStarts.map(w => sql`${w}`), sql`, `)})
-    ),
-    t AS (
-      SELECT s.use_case_id, 'cowork' AS v, c.active_secs
-        FROM s JOIN cowork_session_stats c ON c.session_id = s.session_id
-       WHERE s.session_id NOT LIKE 'chatgpt:%' AND s.session_id NOT LIKE 'codex:%'
-      UNION ALL
-      SELECT s.use_case_id, 'code', d.active_secs
-        FROM s JOIN code_session_stats d ON d.session_id = s.session_id
-       WHERE s.session_id NOT LIKE 'chatgpt:%' AND s.session_id NOT LIKE 'codex:%'
-      UNION ALL
-      SELECT s.use_case_id, 'chatgpt', g.active_secs
-        FROM s JOIN chatgpt_session_time g ON g.session_id = s.session_id
-       WHERE s.session_id LIKE 'chatgpt:%'
-      UNION ALL
-      SELECT s.use_case_id, 'codex', d.active_secs
-        FROM s JOIN code_session_stats d ON d.session_id = s.session_id
-       WHERE s.session_id LIKE 'codex:%'
-    )
-    SELECT use_case_id,
-           COUNT(active_secs) FILTER (WHERE v = 'cowork') AS cowork_n, SUM(active_secs) FILTER (WHERE v = 'cowork') AS cowork_s,
-           COUNT(active_secs) FILTER (WHERE v = 'code') AS code_n, SUM(active_secs) FILTER (WHERE v = 'code') AS code_s,
-           COUNT(active_secs) FILTER (WHERE v = 'chatgpt') AS chatgpt_n, SUM(active_secs) FILTER (WHERE v = 'chatgpt') AS chatgpt_s,
-           COUNT(active_secs) FILTER (WHERE v = 'codex') AS codex_n, SUM(active_secs) FILTER (WHERE v = 'codex') AS codex_s
-      FROM t
-     GROUP BY use_case_id`);
-  const out = new Map<string, UseCaseHours>();
-  // Two products' hours are added before rounding, so a vendor's figure is rounded once.
-  const both = (an: number | string, as: number | string | null, bn: number | string, bs: number | string | null) =>
-    toHours(Number(an) + Number(bn), Number(as ?? 0) + Number(bs ?? 0));
-  for (const r of rows) {
-    out.set(r.use_case_id, {
-      platforms: {
-        claude: both(r.cowork_n, r.cowork_s, r.code_n, r.code_s),
-        openai: opts.openaiShown ? both(r.chatgpt_n, r.chatgpt_s, r.codex_n, r.codex_s) : null,
-      },
-      products: {
-        cowork: toHours(r.cowork_n, r.cowork_s),
-        code: toHours(r.code_n, r.code_s),
-        chatgpt: opts.openaiShown ? toHours(r.chatgpt_n, r.chatgpt_s) : null,
-        codex: opts.openaiShown ? toHours(r.codex_n, r.codex_s) : null,
-      },
-    });
-  }
-  return out;
+export function measuredTime(weeklySecs: number | null, secs: ProductSecs | undefined, openaiShown = true): { total: number | null; unrecorded: number | null } {
+  const parts = secs ? addUp(Object.values(secs)) : null;
+  const total = weeklySecs === null && parts === null ? null : Math.max(weeklySecs ?? 0, parts ?? 0);
+  const gap = (total ?? 0) - (parts ?? 0);
+  const hidden = openaiShown ? 0 : (secs?.chatgpt ?? 0) + (secs?.codex ?? 0);
+  return {
+    total: total === null || (hidden > 0 && total === hidden) ? null : total - hidden,
+    unrecorded: addUp([secs?.unrecorded ?? null, gap >= 60 ? gap : null]),
+  };
 }

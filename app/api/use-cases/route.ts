@@ -8,7 +8,7 @@ import { ownUserId } from '@/lib/auth/own-user';
 import { grantPage } from '@/lib/auth/nav-access';
 import { createUseCase, listUseCases } from '@/lib/usecases/queries';
 import { keptFigures } from '@/lib/kept-figures';
-import { getUseCaseSessions, getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity } from '@/lib/usecases/platform-sessions';
+import { getUseCaseSessions, getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity, noSessions } from '@/lib/usecases/platform-sessions';
 import { shownLifecycle } from '@/lib/usecases/lifecycle';
 import { openaiShown } from '@/lib/sources/openai-visibility';
 
@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
   // Sessions per vendor over the last 13 completed weeks, for the register's
   // Claude / OpenAI column (lib/usecases/platform-sessions.ts).
   const shown = await openaiShown();
-  // The same sessions per product (Claude Cowork, Claude Code, ChatGPT, Codex), which the column shows.
+  // The same sessions per product (Claude Cowork, Claude Code, Claude Chat, ChatGPT, Codex), which the column shows.
   // Counted over a quarter of matched sessions, so kept a few minutes (lib/kept-figures.ts); the use cases themselves are read afresh.
   const [sessions, thisWeek, hidden] = await keptFigures(`use-case-sessions:${shown ? 'all' : 'claude'}`, () => {
     const nowS = Math.floor(Date.now() / 1000);
@@ -54,8 +54,8 @@ export async function GET(request: NextRequest) {
     ...uc,
     // An archived use case is no longer tracked: no stage (null), not the stale one.
     lifecycle: shownLifecycle(uc),
-    platformSessions: sessions.get(uc.id)?.platforms ?? { claude: 0, openai: shown ? 0 : null },
-    productSessions: sessions.get(uc.id)?.products ?? { cowork: 0, code: 0, chatgpt: shown ? 0 : null, codex: shown ? 0 : null },
+    platformSessions: (sessions.get(uc.id) ?? noSessions(shown)).platforms,
+    productSessions: (sessions.get(uc.id) ?? noSessions(shown)).products,
     sessionsThisWeek: thisWeek.get(uc.id) ?? 0,
     hiddenActivity: hidden.has(uc.id),
   })));

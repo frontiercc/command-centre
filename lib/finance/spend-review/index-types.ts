@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The shapes of the index: each person's month, their leading suggestion and the efficiency boards.
+import type { LongPrompts } from '@/lib/finance/spend-review-format';
 import type { ReviewSurface } from '@/lib/finance/spend-review/types';
 
 // ─── Index: everyone's month in one pass ─────────────────────────────────────
@@ -17,9 +18,9 @@ export interface SpendReviewPerson {
   chatgptUsd?: number;
   codexUsd?: number;
   totalUsd: number;
-  /** Last month's measured spend; null when there was none. */
+  /** Last month's measured spend; null when there was none, 0 when they used AI with no price on it. */
   priorTotalUsd: number | null;
-  /** Used Claude this month, but only on models with no price. */
+  /** Used something this month, but none of it had a price. */
   unpricedOnly: boolean;
   /** The kind of work carrying most of their spend. */
   mainWork: { label: string; surface: ReviewSurface; share: number } | null;
@@ -42,7 +43,7 @@ export interface SpendReviewPerson {
  */
 export type SpendReviewTopRoute = (
   | { kind: 'tool'; toolType: 'skill' | 'connector'; name: string }
-  | { kind: 'model'; direction: 'save' | 'step_up' | 'trial'; fromModel: string; toModel: string }
+  | { kind: 'model'; direction: 'save' | 'step_up' | 'trial'; fromModel: string; toModel: string; longPrompts?: LongPrompts }
   | { kind: 'context' }
   /** A scheduled task running on a costly model; cheaperFamilies as on the person's page (e.g. ["Sonnet", "Haiku"]). */
   | { kind: 'scheduled'; name: string; fromModel: string | null; cheaperFamilies: string[] }
@@ -100,11 +101,16 @@ export interface SpendReviewIndex {
   efficiency: EfficiencyEntry[];
   /** The same board on OpenAI's work (ChatGPT and Codex only). Empty while ChatGPT and Codex are hidden. */
   efficiencyOpenai: EfficiencyEntry[];
+  /** Every connected product's models with no price, ChatGPT's and Codex's included. */
   unpricedModels: string[];
   summary: {
     totalUsd: number;
+    /** The part of totalUsd that arrived with no person on it, so it is in nobody's row. Absent when there is none. */
+    unmatchedUsd?: number;
     /** False when retention has started on last month: no change can be worked out, for anyone. */
     priorKept?: boolean;
+    /** Last month could not be read this time: nobody's change is known, and nobody is new. Never kept (keepIndex). */
+    priorCouldNotBeRead?: true;
     priorTotalUsd: number | null;
     /** Claude / OpenAI split of totalUsd: FinOps's own. Present only with that split (ChatGPT and Codex connected and shown). */
     vendors?: { claudeUsd: number; openaiUsd: number };

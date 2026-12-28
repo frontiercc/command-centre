@@ -20,10 +20,15 @@
  * excluded from the sum rather than silently falling back to wall time — if
  * every matched session for the week has a null active_secs, the whole
  * column goes null ("not measured"), same honesty convention as engaged_secs.
+ * Each match keeps its session's product and active_secs (migration 0078), and
+ * the week is summed from those, so clean-up removing the session's own row
+ * changes neither the total nor its split by product.
  */
 import { and, eq, inArray, lt, ne, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { rawRun } from '@/lib/db/raw';
+import { CHAT_LATER_SECS, CHAT_MEASURED_TO, KNOWN_PRODUCT, LIVE_SECS } from '@/lib/usecases/platform-sessions';
 
 export function chunk<T>(arr: T[], n: number): T[][] {
   const out: T[][] = [];
@@ -36,6 +41,12 @@ const CHUNK = 500;
 export async function recomputeWeekImpact(useCaseId: string, weekStartS: number): Promise<void> {
   const client = await getTypedClient();
   const jm = schema.useCaseWeekMatches;
+  // GREATEST: a session's time only grows, except when clean-up has removed some of its events.
+  await rawRun(client, sql`UPDATE use_case_week_matches s
+      SET product = COALESCE(s.product, ${KNOWN_PRODUCT}), 
+          active_secs = GREATEST(s.active_secs + ${CHAT_LATER_SECS}, ${LIVE_SECS}),
+          measured_to = GREATEST(s.measured_to, ${CHAT_MEASURED_TO})
+    WHERE s.use_case_id = ${useCaseId} AND s.week_start = ${weekStartS} AND s.session_id <> ''`);
 
   const idRows = await client
     .select({ session_id: jm.session_id })
@@ -79,38 +90,19 @@ export async function recomputeWeekImpact(useCaseId: string, weekStartS: number)
   let flagged = 0;
 
   for (const ids of chunk(sessionIds, CHUNK)) {
-    const cs = schema.coworkSessionStats;
-    const cwRows = await client
-      .select({
-        d: sql<number>`COALESCE(SUM(${cs.active_secs}), 0)`,
-        n: sql<number>`COUNT(${cs.active_secs})`,
-      })
-      .from(cs).where(inArray(cs.session_id, ids));
-    if (Number(cwRows[0]?.n ?? 0) > 0) {
-      measuredDurationSecs = (measuredDurationSecs ?? 0) + Number(cwRows[0]?.d ?? 0);
-    }
+    const timeRows = await client
+      .select({ secs: sql<number | string | null>`MAX(${jm.active_secs})` })
+      .from(jm)
+      .where(and(eq(jm.use_case_id, useCaseId), eq(jm.week_start, weekStartS), inArray(jm.session_id, ids)))
+      .groupBy(jm.session_id);
+    for (const r of timeRows) if (r.secs !== null) measuredDurationSecs = (measuredDurationSecs ?? 0) + Number(r.secs);
 
     const cds = schema.codeSessionStats;
     const cdRows = await client
-      .select({
-        d: sql<number>`COALESCE(SUM(${cds.active_secs}), 0)`,
-        n: sql<number>`COUNT(${cds.active_secs})`,
-        e: sql<number>`COALESCE(SUM(${cds.error_count}), 0)`,
-      })
+      .select({ e: sql<number>`COALESCE(SUM(${cds.error_count}), 0)` })
       .from(cds).where(inArray(cds.session_id, ids));
-    if (Number(cdRows[0]?.n ?? 0) > 0) {
-      measuredDurationSecs = (measuredDurationSecs ?? 0) + Number(cdRows[0]?.d ?? 0);
-    }
     toolErrors += Number(cdRows[0]?.e ?? 0);
 
-    // ChatGPT conversations: their working time is in chatgpt_session_time.
-    const ct = schema.chatgptSessionTime;
-    const gptRows = await client
-      .select({ d: sql<number>`COALESCE(SUM(${ct.active_secs}), 0)`, n: sql<number>`COUNT(*)` })
-      .from(ct).where(inArray(ct.session_id, ids));
-    if (Number(gptRows[0]?.n ?? 0) > 0) {
-      measuredDurationSecs = (measuredDurationSecs ?? 0) + Number(gptRows[0]?.d ?? 0);
-    }
     // Codex: failed actions are in codex_actions (its code_session_stats row carries no errors).
     const ca = schema.codexActions;
     const cxRows = await client

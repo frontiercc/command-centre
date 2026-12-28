@@ -12,7 +12,7 @@
  * ChatGPT, Codex) in the product colours. The FinOps page places each card in
  * its own folded section.
  */
-import { Panel, Tag, Bar, Muted } from '@/components/precision/ui';
+import { Panel, Tag, Bar, Muted, LOAD_FAILED } from '@/components/precision/ui';
 import type { SpendProjection } from '@/lib/pulse/code/projection';
 import { MIN_PROJECTION_DAYS } from '@/lib/finance/finops-projection';
 import {
@@ -124,7 +124,8 @@ function MonthBars({ series, products }: { series: SpendTrendPoint[]; products: 
   );
 }
 
-export function SpendTrendCard({ trend, openaiOnly }: { trend: SpendTrend | null; openaiOnly: boolean }) {
+export function SpendTrendCard({ trend, openaiOnly }: { trend: SpendTrend | null | 'failed'; openaiOnly: boolean }) {
+  if (trend === 'failed') return <Panel title="Spend trend"><Muted>{LOAD_FAILED}</Muted></Panel>;
   if (!trend || !trend.render) {
     return (
       <Panel title="Spend trend">
@@ -246,11 +247,15 @@ export function concentrationOfTotal(centres: ProductRow[], grandTotalUsd: numbe
   });
 }
 
-export function ConcentrationCard({ costCentres, grandTotalUsd, openaiOnly }: { costCentres: ProductRow[]; grandTotalUsd: number; openaiOnly: boolean }) {
+export function ConcentrationCard({ costCentres, grandTotalUsd, openaiOnly, month }: {
+  costCentres: ProductRow[]; grandTotalUsd: number; openaiOnly: boolean;
+  /** The past month shown ("October 2026"); absent for this month. */
+  month?: string;
+}) {
   const tiers = concentrationOfTotal(costCentres, grandTotalUsd);
   if (!tiers) return (
     <Panel title="Spend concentration" subtitle="Share of total spend by top cost centres">
-      <Muted>Too few cost centres with spend this month to say.</Muted>
+      <Muted>Too few cost centres with spend {month ? `in ${month}` : 'this month'} to say.</Muted>
     </Panel>
   );
   const products = productsPresent(costCentres.map(partsOfRow), { openaiOnly });

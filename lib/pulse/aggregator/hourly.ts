@@ -18,11 +18,12 @@ import {
   averageOfBatch, countConfirmedCapabilities, getClassificationIdsSince, getTierCountsByUser,
   getTierCountsForUsers, NO_TIER_COUNTS, otiValueMap,
 } from '@/lib/pulse/aggregator/counts';
-import { aggregateVendor } from '@/lib/pulse/aggregator/vendor';
-import { writeMetric } from '@/lib/pulse/aggregator/write-metric';
+import { collectAndSave } from '@/lib/db/save-in-batches';
+import { aggregateVendor, refreshPastWeeks } from '@/lib/pulse/aggregator/vendor';
+import { writeMetrics, type PulseMetric } from '@/lib/pulse/aggregator/write-metric';
 
 /** Longer than the longest call to Claude with its retries. */
-const DETECTION_OVERLAP_MS = 15 * 60 * 1000;
+const GRADING_OVERLAP_MS = 15 * 60 * 1000;
 
 /**
  * Hourly aggregation:
@@ -32,6 +33,7 @@ const DETECTION_OVERLAP_MS = 15 * 60 * 1000;
  */
 export async function runHourlyAggregation(): Promise<void> {
   const client = await getTypedClient();
+  const save = (rows: PulseMetric[]) => writeMetrics(client, rows);
   const now = Math.floor(Date.now() / 1000);
   const SEVEN_DAYS = 7 * 24 * 60 * 60;
 
@@ -61,36 +63,38 @@ export async function runHourlyAggregation(): Promise<void> {
   // their own later start date (pulse_start_at) needs a query of their own.
   const rollingCountsByUser = await getTierCountsByUser(client, periodStart, periodEnd + 1);
 
-  for (const { user_id } of users) {
-    const otiRes = otiByUser.get(user_id) ?? null;
-    const oti = otiRes && otiRes.value !== null ? otiRes.value : null;
-    const dds = ddsByUser.get(user_id) ?? null;
+  await collectAndSave(save, async (add) => {
+    for (const { user_id } of users) {
+      const otiRes = otiByUser.get(user_id) ?? null;
+      const oti = otiRes && otiRes.value !== null ? otiRes.value : null;
+      const dds = ddsByUser.get(user_id) ?? null;
 
-    const pulseStartAt = startDateMap.get(user_id) ?? null;
-    const effectiveStart = pulseStartAt !== null ? Math.max(periodStart, pulseStartAt) : periodStart;
+      const pulseStartAt = startDateMap.get(user_id) ?? null;
+      const effectiveStart = pulseStartAt !== null ? Math.max(periodStart, pulseStartAt) : periodStart;
 
-    const counts = effectiveStart === periodStart
-      ? rollingCountsByUser.get(user_id) ?? NO_TIER_COUNTS
-      : await getTierCountsForUsers(client, [user_id], effectiveStart, periodEnd + 1);
+      const counts = effectiveStart === periodStart
+        ? rollingCountsByUser.get(user_id) ?? NO_TIER_COUNTS
+        : await getTierCountsForUsers(client, [user_id], effectiveStart, periodEnd + 1);
 
-    await writeMetric(client, {
-      scopeType: 'user',
-      scopeId: user_id,
-      periodStart: effectiveStart,
-      periodEnd,
-      oti,
-      // OTI v2 provenance is per-user (the "Early read" badge + active-day quality).
-      otiEarlyRead: otiRes?.earlyRead ?? false,
-      otiActiveDays: otiRes?.activeDaysCurrent ?? null,
-      dds,
-      psr: await countConfirmedCapabilities(client, [user_id]),
-      ors: null,    // ORS is team-scoped only
-      tier1Count: counts.t1,
-      tier2Count: counts.t2,
-      tier3Count: counts.t3,
-      eventCount: counts.total,
-    });
-  }
+      await add({
+        scopeType: 'user',
+        scopeId: user_id,
+        periodStart: effectiveStart,
+        periodEnd,
+        oti,
+        // OTI v2 provenance is per-user (the "Early read" badge + active-day quality).
+        otiEarlyRead: otiRes?.earlyRead ?? false,
+        otiActiveDays: otiRes?.activeDaysCurrent ?? null,
+        dds,
+        psr: await countConfirmedCapabilities(client, [user_id]),
+        ors: null,    // ORS is team-scoped only
+        tier1Count: counts.t1,
+        tier2Count: counts.t2,
+        tier3Count: counts.t3,
+        eventCount: counts.total,
+      });
+    }
+  });
 
   // ── Per-team metrics ──────────────────────────────────────────────────────
 
@@ -100,39 +104,41 @@ export async function runHourlyAggregation(): Promise<void> {
     .where(isNotNull(schema.users.team_id)))
     .map(r => r.team_id as string);
 
-  for (const team_id of teams) {
-    // Collect member IDs for count aggregation
-    const memberIds = (await client
-      .select({ id: schema.users.id })
-      .from(schema.users)
-      .where(eq(schema.users.team_id, team_id))).map(r => r.id);
+  await collectAndSave(save, async (add) => {
+    for (const team_id of teams) {
+      // Collect member IDs for count aggregation
+      const memberIds = (await client
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.team_id, team_id))).map(r => r.id);
 
-    // Batch OTI/DDS across team members instead of computeTeamOti/computeTeamDds'
-    // internal per-member loop — same "average of member values, nulls excluded" semantics.
-    const oti = averageOfBatch(otiValueMap(await computeOtiForUsers(memberIds)), memberIds);
-    const dds = averageOfBatch(await computeDdsForUsers(memberIds), memberIds);
-    const orsDetail = await computeTeamOrsDetail(team_id);
+      // Batch OTI/DDS across team members instead of computeTeamOti/computeTeamDds'
+      // internal per-member loop — same "average of member values, nulls excluded" semantics.
+      const oti = averageOfBatch(otiValueMap(await computeOtiForUsers(memberIds)), memberIds);
+      const dds = averageOfBatch(await computeDdsForUsers(memberIds), memberIds);
+      const orsDetail = await computeTeamOrsDetail(team_id);
 
-    const counts = await getTierCountsForUsers(client, memberIds, periodStart, periodEnd + 1);
+      const counts = await getTierCountsForUsers(client, memberIds, periodStart, periodEnd + 1);
 
-    await writeMetric(client, {
-      scopeType: 'team',
-      scopeId: team_id,
-      periodStart,
-      periodEnd,
-      oti,
-      dds,
-      psr: await countConfirmedCapabilities(client, memberIds),
-      ors: orsDetail?.ors ?? null,
-      tier1Count: counts.t1,
-      tier2Count: counts.t2,
-      tier3Count: counts.t3,
-      eventCount: counts.total,
-      orsBreadth: orsDetail?.breadth ?? null,
-      orsOverlap: orsDetail?.overlap ?? null,
-      orsPropagation: orsDetail?.propagation ?? null,
-    });
-  }
+      await add({
+        scopeType: 'team',
+        scopeId: team_id,
+        periodStart,
+        periodEnd,
+        oti,
+        dds,
+        psr: await countConfirmedCapabilities(client, memberIds),
+        ors: orsDetail?.ors ?? null,
+        tier1Count: counts.t1,
+        tier2Count: counts.t2,
+        tier3Count: counts.t3,
+        eventCount: counts.total,
+        orsBreadth: orsDetail?.breadth ?? null,
+        orsOverlap: orsDetail?.overlap ?? null,
+        orsPropagation: orsDetail?.propagation ?? null,
+      });
+    }
+  });
 
   // ── Per-department metrics (OTI, DDS, PSR, ORS grouped by admin_users.department) ────
   // Department is set on admin login accounts (Access & Keys page), not on agent users.
@@ -144,37 +150,39 @@ export async function runHourlyAggregation(): Promise<void> {
     .where(and(isNotNull(schema.adminUsers.department), ne(schema.adminUsers.department, ''))))
     .map(r => r.department as string);
 
-  for (const department of departments) {
-    const deptMemberIds = (await client
-      .select({ id: schema.adminUsers.linked_cowork_user_id })
-      .from(schema.adminUsers)
-      .where(and(eq(schema.adminUsers.department, department), isNotNull(schema.adminUsers.linked_cowork_user_id))))
-      .map(r => r.id as string);
+  await collectAndSave(save, async (add) => {
+    for (const department of departments) {
+      const deptMemberIds = (await client
+        .select({ id: schema.adminUsers.linked_cowork_user_id })
+        .from(schema.adminUsers)
+        .where(and(eq(schema.adminUsers.department, department), isNotNull(schema.adminUsers.linked_cowork_user_id))))
+        .map(r => r.id as string);
 
-    const dOti = averageOfBatch(otiValueMap(await computeOtiForUsers(deptMemberIds)), deptMemberIds);
-    const dDds = averageOfBatch(await computeDdsForUsers(deptMemberIds), deptMemberIds);
-    const dOrsDetail = await computeDeptOrsDetail(department);
+      const dOti = averageOfBatch(otiValueMap(await computeOtiForUsers(deptMemberIds)), deptMemberIds);
+      const dDds = averageOfBatch(await computeDdsForUsers(deptMemberIds), deptMemberIds);
+      const dOrsDetail = await computeDeptOrsDetail(department);
 
-    const dCounts = await getTierCountsForUsers(client, deptMemberIds, periodStart, periodEnd + 1);
+      const dCounts = await getTierCountsForUsers(client, deptMemberIds, periodStart, periodEnd + 1);
 
-    await writeMetric(client, {
-      scopeType: 'function',
-      scopeId: department,
-      periodStart,
-      periodEnd,
-      oti: dOti,
-      dds: dDds,
-      psr: await countConfirmedCapabilities(client, deptMemberIds),
-      ors: dOrsDetail?.ors ?? null,
-      tier1Count: dCounts.t1,
-      tier2Count: dCounts.t2,
-      tier3Count: dCounts.t3,
-      eventCount: dCounts.total,
-      orsBreadth: dOrsDetail?.breadth ?? null,
-      orsOverlap: dOrsDetail?.overlap ?? null,
-      orsPropagation: dOrsDetail?.propagation ?? null,
-    });
-  }
+      await add({
+        scopeType: 'function',
+        scopeId: department,
+        periodStart,
+        periodEnd,
+        oti: dOti,
+        dds: dDds,
+        psr: await countConfirmedCapabilities(client, deptMemberIds),
+        ors: dOrsDetail?.ors ?? null,
+        tier1Count: dCounts.t1,
+        tier2Count: dCounts.t2,
+        tier3Count: dCounts.t3,
+        eventCount: dCounts.total,
+        orsBreadth: dOrsDetail?.breadth ?? null,
+        orsOverlap: dOrsDetail?.overlap ?? null,
+        orsPropagation: dOrsDetail?.propagation ?? null,
+      });
+    }
+  });
 
   // ── Weekly rows (calendar-week trend, upserted) ───────────────────────────
   // Volume-only: tier counts + event_count + inline dds for the window
@@ -188,86 +196,101 @@ export async function runHourlyAggregation(): Promise<void> {
     total > 0 ? (3 * t3 + 2 * t2 + t1) / total : null;
 
   const weeklyCountsByUser = await getTierCountsByUser(client, wkStart, now + 1);
-  for (const { user_id } of users) {
-    const counts = weeklyCountsByUser.get(user_id) ?? NO_TIER_COUNTS;
-    await writeMetric(client, {
-      scopeType: 'user',
-      scopeId: user_id,
-      periodStart: wkStart,
-      periodEnd: now,
-      oti: null,
-      dds: weeklyDds(counts.t1, counts.t2, counts.t3, counts.total),
-      psr: null,
-      ors: null,
-      tier1Count: counts.t1,
-      tier2Count: counts.t2,
-      tier3Count: counts.t3,
-      eventCount: counts.total,
-      granularity: 'week',
-    });
-  }
+  await collectAndSave(save, async (add) => {
+    for (const { user_id } of users) {
+      const counts = weeklyCountsByUser.get(user_id) ?? NO_TIER_COUNTS;
+      await add({
+        scopeType: 'user',
+        scopeId: user_id,
+        periodStart: wkStart,
+        periodEnd: now,
+        oti: null,
+        dds: weeklyDds(counts.t1, counts.t2, counts.t3, counts.total),
+        psr: null,
+        ors: null,
+        tier1Count: counts.t1,
+        tier2Count: counts.t2,
+        tier3Count: counts.t3,
+        eventCount: counts.total,
+        granularity: 'week',
+      });
+    }
+  });
 
-  for (const team_id of teams) {
-    const memberIds = (await client
-      .select({ id: schema.users.id })
-      .from(schema.users)
-      .where(eq(schema.users.team_id, team_id))).map(r => r.id);
-    const counts = await getTierCountsForUsers(client, memberIds, wkStart, now + 1);
-    await writeMetric(client, {
-      scopeType: 'team',
-      scopeId: team_id,
-      periodStart: wkStart,
-      periodEnd: now,
-      oti: null,
-      dds: weeklyDds(counts.t1, counts.t2, counts.t3, counts.total),
-      psr: null,
-      ors: null,
-      tier1Count: counts.t1,
-      tier2Count: counts.t2,
-      tier3Count: counts.t3,
-      eventCount: counts.total,
-      granularity: 'week',
-    });
-  }
+  await collectAndSave(save, async (add) => {
+    for (const team_id of teams) {
+      const memberIds = (await client
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.team_id, team_id))).map(r => r.id);
+      const counts = await getTierCountsForUsers(client, memberIds, wkStart, now + 1);
+      await add({
+        scopeType: 'team',
+        scopeId: team_id,
+        periodStart: wkStart,
+        periodEnd: now,
+        oti: null,
+        dds: weeklyDds(counts.t1, counts.t2, counts.t3, counts.total),
+        psr: null,
+        ors: null,
+        tier1Count: counts.t1,
+        tier2Count: counts.t2,
+        tier3Count: counts.t3,
+        eventCount: counts.total,
+        granularity: 'week',
+      });
+    }
+  });
 
-  for (const department of departments) {
-    const deptMemberIds = (await client
-      .select({ id: schema.adminUsers.linked_cowork_user_id })
-      .from(schema.adminUsers)
-      .where(and(eq(schema.adminUsers.department, department), isNotNull(schema.adminUsers.linked_cowork_user_id))))
-      .map(r => r.id as string);
-    const counts = await getTierCountsForUsers(client, deptMemberIds, wkStart, now + 1);
-    await writeMetric(client, {
-      scopeType: 'function',
-      scopeId: department,
-      periodStart: wkStart,
-      periodEnd: now,
-      oti: null,
-      dds: weeklyDds(counts.t1, counts.t2, counts.t3, counts.total),
-      psr: null,
-      ors: null,
-      tier1Count: counts.t1,
-      tier2Count: counts.t2,
-      tier3Count: counts.t3,
-      eventCount: counts.total,
-      granularity: 'week',
-    });
-  }
+  await collectAndSave(save, async (add) => {
+    for (const department of departments) {
+      const deptMemberIds = (await client
+        .select({ id: schema.adminUsers.linked_cowork_user_id })
+        .from(schema.adminUsers)
+        .where(and(eq(schema.adminUsers.department, department), isNotNull(schema.adminUsers.linked_cowork_user_id))))
+        .map(r => r.id as string);
+      const counts = await getTierCountsForUsers(client, deptMemberIds, wkStart, now + 1);
+      await add({
+        scopeType: 'function',
+        scopeId: department,
+        periodStart: wkStart,
+        periodEnd: now,
+        oti: null,
+        dds: weeklyDds(counts.t1, counts.t2, counts.t3, counts.total),
+        psr: null,
+        ors: null,
+        tier1Count: counts.t1,
+        tier2Count: counts.t2,
+        tier3Count: counts.t3,
+        eventCount: counts.total,
+        granularity: 'week',
+      });
+    }
+  });
 
   // ── Per-vendor rows (Claude / OpenAI), only while OpenAI data exists ──────
-  if (await hasOpenAiData()) {
-    // Past weeks are recounted from the prompts graded since the last run
-    // (all of them the first time), so a week that gains prompts late (an
-    // OpenAI backfill, or the classifier catching up) is brought up to date.
-    // Five minutes of overlap, so nothing graded while this run starts is
-    // missed; recounting a week twice gives the same answer.
-    const gradedSince = Number(await getConfigValue('pulseVendorWeeksGradedSince')) || 0;
-    const runStart = Math.floor(Date.now() / 1000);
-    for (const vendor of SPLIT_VENDORS) {
-      await aggregateVendor(client, vendor, now, startDateMap, departments, gradedSince);
-    }
-    await setConfigValue('pulseVendorWeeksGradedSince', String(runStart - 300));
-  }
+  const openai = await hasOpenAiData();
+  if (openai) for (const vendor of SPLIT_VENDORS) await aggregateVendor(client, vendor, now, startDateMap, departments);
+
+  // ── Completed weeks ───────────────────────────────────────────────────────
+  // Recounted from the prompts graded since the last run, so a week that gains
+  // some late (an OpenAI backfill, or the classifier catching up) is brought up
+  // to date. All of them the first time a view is counted, every view together,
+  // so All always agrees with Claude and OpenAI. The overlap covers a prompt
+  // stamped before the last run and stored after it; counting a week twice
+  // gives the same answer.
+  const saved = Number(await getConfigValue('pulseWeeksGradedSince')) || 0;
+  const allSince = Math.max(0, saved);
+  // The first run settles rows an older version saved. Its start is kept (as a
+  // negative) until it finishes, so one cut short can tell those from its own.
+  const ruleSince = saved < 0 ? -saved : saved === 0 ? Math.floor(Date.now() / 1000) - 1 : 0;
+  if (saved === 0) await setConfigValue('pulseWeeksGradedSince', String(-ruleSince));
+  const vendorSince = Number(await getConfigValue('pulseVendorWeeksGradedSince')) || 0;
+  const weeksRunStart = Math.floor(Date.now() / 1000);
+  await refreshPastWeeks(client, openai ? ['all', ...SPLIT_VENDORS] : ['all'], now, openai ? Math.min(allSince, vendorSince) : allSince, ruleSince);
+  const gradedFrom = String(weeksRunStart - GRADING_OVERLAP_MS / 1000);
+  await setConfigValue('pulseWeeksGradedSince', gradedFrom);
+  if (openai) await setConfigValue('pulseVendorWeeksGradedSince', gradedFrom);
 
   // ── Event detection ───────────────────────────────────────────────────────
   // detectFrontierPushes/detectCapabilityCreation each open their OWN withTx
@@ -280,7 +303,7 @@ export async function runHourlyAggregation(): Promise<void> {
   // (Run now on Admin → Work Pulse can overlap this job). Detection skips what
   // it has already recorded.
   const lastRun = Date.parse((await getConfigValue('pulseAggregatorLastRun')) || '');
-  const newClassificationIds = await getClassificationIdsSince(client, Number.isNaN(lastRun) ? null : new Date(lastRun - DETECTION_OVERLAP_MS).toISOString());
+  const newClassificationIds = await getClassificationIdsSince(client, Number.isNaN(lastRun) ? null : new Date(lastRun - GRADING_OVERLAP_MS).toISOString());
 
   if (newClassificationIds.length > 0) {
     await detectFrontierPushes(newClassificationIds);

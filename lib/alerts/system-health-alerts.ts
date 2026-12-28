@@ -10,7 +10,9 @@
  *   2. job failing    — two consecutive failures (one for a job that runs
  *                       daily or less often, see JOB_CATALOG.infrequent);
  *   3. retention stale — retention has not succeeded in 26 hours although it
- *                       is not failing, i.e. it is not running at all.
+ *                       is not failing, i.e. it is not running at all. Not
+ *                       raised while a clean-up is going: a first run with
+ *                       archiving on can take that long.
  *
  * When COMBINE_AT or more jobs are failing at once — usually one shared cause
  * such as the database or network — rule 2 raises ONE combined alert instead
@@ -210,7 +212,11 @@ export async function runSystemHealthAlerts(nowS: number = Math.floor(Date.now()
     last_error: r.last_error ?? null,
     consecutive_failures: Number(r.consecutive_failures ?? 0),
   }));
-  const planned = planSystemHealthAlerts(rows, nowS);
+  let planned = planSystemHealthAlerts(rows, nowS);
+  if (planned.some(p => p.rule === 'retention_stale')) {
+    const { cleanupIsRunning } = await import('@/lib/retention/lock');
+    if (await cleanupIsRunning(client)) planned = planned.filter(p => p.rule !== 'retention_stale');
+  }
   // A stored key this server cannot decrypt.
   const { getUnreadableSecretKeys } = await import('@/lib/config');
   for (const k of await getUnreadableSecretKeys()) {

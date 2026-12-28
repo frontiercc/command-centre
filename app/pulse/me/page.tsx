@@ -19,6 +19,7 @@ import { WorkPanel, TaskList, DeeperPanel, ByHandPanel, ProducedPanel, Colleague
 import { PageBody, Toolbar, Notice, Dot, B, C, Muted } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
 import ReplyOutcomesPanel from '@/components/pulse/ReplyOutcomesPanel';
+import { useFigures } from '@/components/shared/useFigures';
 import { WORK_PULSE_VENDOR_LABELS } from '@/lib/dashboard/vendor';
 import { UNLINKED_TITLE } from '@/lib/pulse/unlinked';
 
@@ -80,9 +81,13 @@ export default function PersonalPulsePage() {
   // The All / Claude / OpenAI switch, shared with the dashboard and Executive View.
   const [vendor, setVendor, vendorReady] = useVendor();
   const openaiOnly = useOpenAiOnly();
+  // Whether the figures held are this person's in this view.
+  const chosen = `${vendor}|${viewingUserId ?? ''}`;
+  const [state, begin] = useFigures(chosen);
 
   useEffect(() => {
     if (!vendorReady) return; // the saved view is read after the page loads
+    const request = begin(chosen);
     setLoading(true);
     setError(null);
     const meUrl = viewingUserId
@@ -95,21 +100,23 @@ export default function PersonalPulsePage() {
       fetch('/api/pulse/user-prefs').then(r => r.ok ? r.json() : { pulse_start_at: null }),
     ])
       .then(([meData, prefs]) => {
+        if (!request.current()) return;
         setData(meData);
+        request.ready();
         setPulseStartAt(prefs.pulse_start_at ?? null);
       })
-      .catch(e => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [refreshKey, viewingUserId, vendor, vendorReady, period]);
+      .catch(e => { if (request.current()) { setError(e.message); request.failed(); } })
+      .finally(() => { if (request.current()) setLoading(false); });
+  }, [refreshKey, viewingUserId, vendor, vendorReady, period, chosen, begin]);
 
-  if (loading) return (
+  if (!data && !error) return (
     <>
       <TopBar title={TITLE} subtitle={SUBTITLE} />
       <LoadingSpinner />
     </>
   );
 
-  if (error) return (
+  if (!data) return (
     <>
       <TopBar title={TITLE} subtitle={SUBTITLE} />
       <PageBody>
@@ -117,8 +124,6 @@ export default function PersonalPulsePage() {
       </PageBody>
     </>
   );
-
-  if (!data) return null;
 
   async function handleCapabilityAction(id: number, action: 'confirm' | 'dismiss') {
     await fetch('/api/pulse/capabilities', {
@@ -129,6 +134,7 @@ export default function PersonalPulsePage() {
     setRefreshKey(k => k + 1);
   }
 
+  const ready = state === 'ready' && !loading;
   const pending = data.capabilitiesDetail?.pending ?? [];
   const product = vendor === 'openai' ? 'ChatGPT' : vendor === 'claude' || !data.openaiPresent ? 'Claude' : 'Claude and ChatGPT';
   const who: Who = { you: !viewingUserId, name: data.displayName ?? 'This person' };
@@ -148,7 +154,7 @@ export default function PersonalPulsePage() {
               </Dot>
             ) : undefined}
           >
-            {reviewHref && (
+            {ready && reviewHref && (
               <Link href={reviewHref} className={B.link}>{viewingUserId ? 'Spend review' : 'Your spend review'}</Link>
             )}
             <VendorSwitch vendor={vendor} onChange={setVendor} openaiPresent={data.openaiPresent ?? false} labels={WORK_PULSE_VENDOR_LABELS} />
@@ -160,6 +166,8 @@ export default function PersonalPulsePage() {
           </p>
         )}
 
+        {/* Figures read for another view or person are never shown under this one's name. */}
+        {!ready ? (error ? <Notice tone="error" title="Failed to load.">{error}</Notice> : <LoadingSpinner />) : (<>
         {q ? (
           <>
             {/* 1. Your work, over the chosen period */}
@@ -260,6 +268,7 @@ export default function PersonalPulsePage() {
         )}
 
         {data.userId && <ReplyOutcomesPanel surface="cowork" scope="me" userId={viewingUserId} vendor={data.openaiPresent || openaiOnly ? vendor : 'claude'} />}
+        </>)}
 
       </PageBody>
     </>

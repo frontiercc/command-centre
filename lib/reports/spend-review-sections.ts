@@ -18,7 +18,8 @@ import { monthOf, periodMatchesMonth, reportOfficeSpend } from '@/lib/reports/fi
 import { productFullName } from '@/lib/pulse/cowork/products';
 import type { OfficeSpendSummary } from '@/lib/finance/office-spend';
 import { currentPeriod } from '@/lib/finance/period';
-import { gapPct, surfaceName } from '@/lib/finance/spend-review-format';
+import { logError } from '@/lib/api/errors';
+import { gapPct, LONG_PROMPTS_COST, LONG_PROMPTS_RATE, monthChange, surfaceName } from '@/lib/finance/spend-review-format';
 import { getConnectedProducts } from '@/lib/sources/connected';
 import { isOpenAiOnly, type ConnectedProducts } from '@/lib/sources/connected-shared';
 import { topTierName } from '@/lib/pulse/tier-names';
@@ -52,15 +53,19 @@ export function monthElapsed(period: string, nowMs: number): number {
   return Math.min(1, Math.max(0.01, (nowMs - start) / (end - start)));
 }
 
-function change(now: number, prior: number | null, pace: number, priorKept = true): string {
+function change(period: string, now: number, prior: number | null, pace: number, priorKept = true, priorCouldNotBeRead = false): string {
+  if (priorCouldNotBeRead) return 'last month could not be read, so no change is shown';
   if (!priorKept) return 'last month is past retention, so no change is shown';
   const against = pace < 1 ? "last month's pace" : 'last month';
-  if (prior !== null) prior = prior * pace;
-  if (prior === null || prior < 1) return 'new this month';
-  const ratio = now / prior;
-  if (ratio >= 3) return `${ratio.toFixed(1)} times ${against}`;
-  const d = ratio - 1;
-  return Math.abs(d) < 0.005 ? `flat on ${against}` : `${d > 0 ? 'up' : 'down'} ${Math.round(Math.abs(d) * 100)}% on ${against}`;
+  const c = monthChange(now, prior, pace);
+  switch (c.kind) {
+    case 'none': return 'not measured';
+    case 'new': return `new in ${monthName(period)}`;
+    case 'flat': return `flat on ${against}`;
+    case 'money': return `${c.usd > 0 ? 'up' : 'down'} ${usd(Math.abs(c.usd))} on ${against}`;
+    case 'times': return `${c.ratio.toFixed(1)} times ${against}`;
+    case 'pct': return `${c.delta > 0 ? 'up' : 'down'} ${Math.round(Math.abs(c.delta) * 100)}% on ${against}`;
+  }
 }
 
 /** One plain sentence per suggestion. */
@@ -72,11 +77,12 @@ export function routeSentence(r: ReviewRoute): string {
     return `long conversations: ${pct(r.rereadShare)} of this cost is re-reading earlier conversation, against ${pct(r.peerRereadShare)} for colleagues; a fresh session for each new piece of work would cut it`;
   }
   const saving = r.estSavingUsd !== null ? `, about ${usd(r.estSavingUsd)}${r.savingShare !== null ? ` (${pct(r.savingShare)} of this work)` : ''} less at list price (estimate)` : '';
+  const long = r.longPrompts === 'priced' ? `; much of this work re-reads long conversations, so this is at ${LONG_PROMPTS_RATE}` : r.longPrompts ? `; ${LONG_PROMPTS_COST}` : '';
   if (r.direction === 'save') {
-    return `save with ${model(r.toModel)} instead of ${model(r.fromModel)}: ${pct(r.priceRatio)} of the price per token, backed by ${r.to.sessions} colleague sessions of this work${saving}`;
+    return `save with ${model(r.toModel)} instead of ${model(r.fromModel)}: ${pct(r.priceRatio)} of the price per token, backed by ${r.to.sessions} colleague sessions of this work${saving}${long}`;
   }
   if (r.direction === 'trial') {
-    return `worth a trial: ${model(r.toModel)} at ${pct(r.priceRatio)} of ${model(r.fromModel)}'s price per token; too few colleagues use it for this work to show results${saving}`;
+    return `worth a trial: ${model(r.toModel)} at ${pct(r.priceRatio)} of ${model(r.fromModel)}'s price per token; too few colleagues use it for this work to show results${saving}${long}`;
   }
   return `worth trying ${model(r.toModel)}: colleagues' sessions on it reach the outcome ${pct(r.to.rate)} of the time against ${pct(r.from.rate)}, over ${r.to.sessions} sessions, at ${r.priceRatio.toFixed(1)} times the price`;
 }
@@ -97,6 +103,8 @@ export interface SpendReviewSectionInput {
    * boards from `index`, Claude's always and OpenAI's with OpenAI spend.
    */
   boards?: EfficiencyBoard[];
+  /** Last month was needed for a board nobody is on yet, and could not be read. */
+  priorBoardsFailed?: boolean;
   /** Claude in Office this month: an estimate, never in the totals. Null when none or hidden. */
   office?: OfficeSpendSummary | null;
   /** What this customer calls the top tier (topTierName). Absent: the shipped name. */
@@ -161,18 +169,20 @@ export function renderSpendReviewSection(input: SpendReviewSectionInput): string
     : `Spend Review works by calendar month, so these figures cover ${monthName(period)}, the month containing the report's end date, not the full report window. ${sources} Kind of work is AI-judged; savings are estimates at list price.`);
 
   const officeLine = officeSentence(input.office);
+  const unmatched = s.unmatchedUsd ?? 0;
   if (index.people.length === 0) {
-    out.push('No measured spend in this month.');
+    out.push(unmatched > 0 ? `Total measured spend: **${usd(s.totalUsd)}**, none of it with a person on it.` : 'No measured spend in this month.');
     if (officeLine) out.push(`- ${officeLine}`);
     return out.join('\n\n');
   }
 
   out.push('#### Where the money goes');
   const bullets = [
-    `Total measured spend: **${usd(s.totalUsd)}**, ${change(s.totalUsd, s.priorTotalUsd, pace, s.priorKept)}, across ${s.people} people.`,
+    `Total measured spend: **${usd(s.totalUsd)}**, ${change(period, s.totalUsd, s.priorTotalUsd, pace, s.priorKept, s.priorCouldNotBeRead)}, across ${s.people} people.`,
+    unmatched > 0 ? `${usd(unmatched)} of the total has no person on it, so it is in nobody's figures below.` : null,
     s.halfSpendPeople !== null ? `${s.halfSpendPeople} ${s.halfSpendPeople === 1 ? 'person accounts' : 'people account'} for half of it.` : null,
     s.topWork.length ? `Biggest kinds of work: ${s.topWork.map(w => `${w.label} (${surfaceName(w.surface, index.openai)}, ${pct(w.share)})`).join(', ')}.` : null,
-    s.orgRereadShare !== null ? `${pct(s.orgRereadShare)} of the month's cost is Claude re-reading earlier conversation on every message.` : null,
+    s.orgRereadShare !== null ? `${pct(s.orgRereadShare)} of the month's ${index.openai ? 'Claude ' : ''}cost is Claude re-reading earlier conversation on every message.` : null,
     officeLine,
   ].filter(Boolean) as string[];
   out.push(bullets.map(b => `- ${b}`).join('\n'));
@@ -180,7 +190,7 @@ export function renderSpendReviewSection(input: SpendReviewSectionInput): string
   out.push('#### Biggest spenders');
   const top = [...index.people].sort((a, b) => b.totalUsd - a.totalUsd).slice(0, REPORT_PEOPLE);
   out.push(['| Person | Department | Spend | Main kind of work | Change | Suggestions |', '|---|---|---|---|---|---|',
-    ...top.map(p => `| ${p.displayName} | ${p.department ?? 'no department'} | ${p.unpricedOnly ? 'not priced' : usd(p.totalUsd)} | ${p.mainWork ? `${p.mainWork.label} (${pct(p.mainWork.share)})` : p.totalUsd > 0 ? 'not classified yet' : 'not measured'} | ${s.priorKept === false ? 'not measured' : change(p.totalUsd, p.priorTotalUsd, pace)} | ${p.routeCount} |`),
+    ...top.map(p => `| ${p.displayName} | ${p.department ?? 'no department'} | ${p.unpricedOnly ? 'not priced' : usd(p.totalUsd)} | ${p.mainWork ? `${p.mainWork.label} (${pct(p.mainWork.share)})` : p.totalUsd > 0 ? 'not classified yet' : 'not measured'} | ${s.priorCouldNotBeRead ? 'could not be read' : s.priorKept === false ? 'not measured' : change(period, p.totalUsd, p.priorTotalUsd, pace)} | ${p.routeCount} |`),
   ].join('\n'));
 
   // Advice person by person, for the biggest spenders.
@@ -191,7 +201,7 @@ export function renderSpendReviewSection(input: SpendReviewSectionInput): string
     out.push(withAdvice.map(r => {
       const lines = r.work.filter(w => w.routes.length).map(w => `  - ${w.label} (${pct(w.share)} of their spend, ${usd(w.spendUsd)}): ${w.routes.map(routeSentence).join('; ')}.`);
       for (const t of flagged(r)) {
-        lines.push(`  - Scheduled task ${t.name} (${t.runs} runs, ${usd(t.spendUsd)}): runs unattended with ${t.costlyShare >= 0.995 && t.mainModel === t.costlyModel ? `all of its cost on ${model(t.costlyModel!)}` : `${pct(t.costlyShare)} of its cost on pricier models, mainly ${model(t.costlyModel!)}`}; routine work like this usually runs fine on ${t.cheaperFamilies.join(' or ')}.`);
+        lines.push(`  - Scheduled task ${t.name} (${t.runs} runs, ${usd(t.spendUsd)}): runs unattended with ${t.costlyShare >= 0.995 && t.mainModel === t.costlyModel ? `all of its cost on ${model(t.costlyModel!)}` : `${pct(t.costlyShare)} of its cost on pricier models, mainly ${model(t.costlyModel!)}`}; routine work like this usually runs fine on ${t.cheaperFamilies.join(' or ')}.${t.cheaperFamilies.includes('Haiku') ? ` On Claude Haiku 5.5, ${LONG_PROMPTS_COST}.` : ''}`);
       }
       return `- **${r.displayName}** (${usd(r.totals.totalUsd)})\n${lines.join('\n')}`;
     }).join('\n'));
@@ -212,8 +222,11 @@ export function renderSpendReviewSection(input: SpendReviewSectionInput): string
   // One board per vendor, Claude's then OpenAI's; a board with nobody ranked is left out.
   const topTier = input.topTier ?? topTierName(null, null);
   for (const board of boards) {
-    if (!board.rows.length) continue;
     const name = BOARD_NAME[board.vendor];
+    if (!board.rows.length) {
+      if (input.priorBoardsFailed) out.push(`Nobody is ranked on ${name} work in ${monthName(period)} yet, and last month could not be read to show instead.`);
+      continue;
+    }
     out.push(`#### Most efficient on ${name} in ${monthName(board.period)}`);
     if (board.period !== period) out.push(`Showing ${monthName(board.period)}: nobody has ${EFFICIENCY_MIN_SESSIONS} sessions of ${name} work in ${monthName(period)} yet, which the comparison needs to be fair.`);
     out.push(`Scored on ${BOARD_WORK[board.vendor]} work only. Each session's cost against colleagues' typical session for the same kind of work, and the middle of those comparisons for each person; ranked only when their share of ${topTier} work is no more than 10 points below colleagues'.`);
@@ -254,14 +267,15 @@ export async function buildSpendReviewSection(periodStart: string, periodEnd: st
   // board shows last month's. Last month is built only when a shown board needs it.
   const connected = await getConnectedProducts().catch(() => null);
   const shown = chooseEfficiencyBoards({ period, index, prior: null, connected });
+  let priorBoardsFailed = false;
   let prior: (SpendReviewIndex & { period: string }) | null = null;
   if (isCurrent && shown.some(b => b.rows.length === 0)) {
     const previous = await monthToCompare(period, Math.floor(nowMs / 1000));
-    prior = previous ? await buildSpendReviewIndex(previous).catch(() => null) : null;
+    prior = previous ? await buildSpendReviewIndex(previous).catch(err => { logError('report: last month\'s spend review', err); priorBoardsFailed = true; return null; }) : null;
   }
   const boards = chooseEfficiencyBoards({ period, index, prior, connected });
   const office = await reportOfficeSpend(period);
   const topTier = topTierName(await getTierNames(), await getCodeTierNames());
-  return renderSpendReviewSection({ period, periodStart, periodEnd, index, reviews, limits, pace: isCurrent ? monthElapsed(period, nowMs) : 1, boards, office, topTier })
+  return renderSpendReviewSection({ period, periodStart, periodEnd, index, reviews, limits, pace: isCurrent ? monthElapsed(period, nowMs) : 1, boards, priorBoardsFailed, office, topTier })
     + await partMonthNote(period, Math.floor(nowMs / 1000));
 }

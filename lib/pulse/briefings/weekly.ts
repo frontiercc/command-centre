@@ -221,7 +221,7 @@ export async function runWeeklyBriefingJob(
   const model = await getUserBriefingModel();
   const [active, written] = await Promise.all([
     client.selectDistinct({ user_id: pc.user_id }).from(pc)
-      .where(and(eq(pc.classifier_status, 'classified'), gte(pc.classified_at, run.periodStart), lt(pc.classified_at, run.periodEnd + 1))),
+      .where(and(eq(pc.classifier_status, 'classified'), gte(pc.msg_occurred_at, run.periodStart), lt(pc.msg_occurred_at, run.periodEnd))),
     client.selectDistinct({ user_id: b.scope_id }).from(b).where(forThisRun),
   ]);
   const settled = new Set([...written.map(w => hashOf(w.user_id)), ...run.failed]);

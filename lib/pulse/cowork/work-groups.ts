@@ -19,8 +19,8 @@
  * worth, and the cards say so.
  *
  * The card refuses rather than guesses: a group under MIN_GROUP people is too few to tell (which
- * also stops a chart pointing at anyone), and a group with under MIN_MEASURED measured sessions
- * cannot be compared.
+ * also stops a chart pointing at anyone), a group with under MIN_MEASURED measured sessions cannot
+ * be compared, and with nothing made by either group there is nothing to compare.
  */
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
@@ -54,7 +54,7 @@ export interface GroupFigures {
   share: number | null;
 }
 
-export type GroupsVerdict = 'ok' | 'too_few' | 'not_measured';
+export type GroupsVerdict = 'ok' | 'too_few' | 'not_measured' | 'no_output';
 
 export interface WorkGroups {
   department: string;
@@ -133,7 +133,8 @@ export function groupsFrom(department: string, people: Person[]): WorkGroups {
   const verdict: GroupsVerdict =
     deep.people < MIN_GROUP || shallow.people < MIN_GROUP ? 'too_few'
       : deep.share === null || shallow.share === null ? 'not_measured'
-        : 'ok';
+        : deep.produced + shallow.produced === 0 ? 'no_output'
+          : 'ok';
   return {
     department,
     people: people.length,

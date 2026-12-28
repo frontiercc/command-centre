@@ -15,6 +15,7 @@ import { DataSourceIndicator } from '@/components/dashboard/DataSourceIndicator'
 import Link from 'next/link';
 import { PageBody, Toolbar, Strip, Panel, Tag, Notice, B, Muted, LOAD_FAILED } from '@/components/precision/ui';
 import { useVendor, VendorSwitch, formatSplit } from '@/components/shared/VendorSwitch';
+import { figuresState } from '@/components/shared/figures-state';
 import { PRODUCTS, dashboardProducts, type Vendor, type VendorSplit, type ProductCounts, type ProductId } from '@/lib/dashboard/vendor';
 import PulseBand from '@/components/pulse/PulseBand';
 import CodePulseBand from '@/components/pulse/code/CodePulseBand';
@@ -144,6 +145,9 @@ export default function DashboardPage() {
   const [pulseEnabled, setPulseEnabled] = useState<boolean | 'failed' | null>(null); // null until the settings say
   // The vendor switch, remembered per browser and shared with Work Pulse.
   const [vendor, setVendor, vendorReady] = useVendor();
+  // The view `data` was read for, and the view that could not be read.
+  const [loadedView, setLoadedView] = useState<Vendor | null>(null);
+  const [failedView, setFailedView] = useState<Vendor | null>(null);
 
   // Manual Refresh click refreshes both dashboard data AND briefing
   const refreshDashboard = () => {
@@ -153,6 +157,8 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (!vendorReady) return; // the saved view is read after the page loads
+    let current = true; // false once another view is chosen: its answer is not this one's
+    setFailedView(null);
     // Refresh asks for figures built now, not the ones kept from the last background refresh.
     fetch(`/api/dashboard?vendor=${vendor}${refreshKey > 0 ? '&fresh=1' : ''}`)
       .then(r => {
@@ -163,10 +169,11 @@ export default function DashboardPage() {
         return r.json();
       })
       .then(d => {
-        if (d?.stats) { setData(d); setLastRefreshed(new Date()); }
+        if (current && d?.stats) { setData(d); setLoadedView(vendor); setLastRefreshed(new Date()); }
       })
-      .catch(console.error)
-      .finally(() => setLoading(false));
+      .catch(err => { console.error(err); if (current) setFailedView(vendor); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
   }, [refreshKey, vendor, vendorReady]);
 
   useEffect(() => {
@@ -199,6 +206,7 @@ export default function DashboardPage() {
   );
 
   const { stats } = data;
+  const figures = figuresState(vendor, loadedView, failedView);
   // The switch shows once OpenAI data exists (or while a narrowed view is chosen).
   const split = vendor === 'all' && data.openaiPresent;
   // The products the charts show, in display order.
@@ -256,6 +264,10 @@ export default function DashboardPage() {
           <AiBriefing refreshKey={briefingRefreshKey} coversBoth={data.openaiPresent === true} />
         )}
 
+        {/* Figures read for another view are never shown under this one's name. */}
+        {figures !== 'ready' ? (
+          figures === 'failed' ? <Panel><Muted>{LOAD_FAILED}</Muted></Panel> : <LoadingSpinner />
+        ) : (<>
         {/* Headline figures */}
         <Strip cols={3}>
           <StatCard
@@ -340,6 +352,8 @@ export default function DashboardPage() {
             )}
           </div>
         </div>
+
+        </>)}
 
         {/* Work Pulse band with the Developer Pulse strip nested directly below its signal strip */}
         {pulseEnabled === true ? (

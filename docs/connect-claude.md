@@ -41,7 +41,7 @@ These settings turn on Claude Code's telemetry and point it at your collector:
 | `CLAUDE_CODE_ENABLE_TELEMETRY` | `1` | Turns telemetry export on |
 | `OTEL_LOGS_EXPORTER` | `otlp` | Prompts, model requests, tool results, skills used |
 | `OTEL_METRICS_EXPORTER` | `otlp` | Engaged time, lines changed, commits, pull requests, edit decisions |
-| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | `delta` | Command Centre adds metric points together; cumulative values would be counted many times over |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | `delta` | Recommended: each point is the increase since the last, which Command Centre adds together |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | The collector listens for OTLP over HTTP only |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Your collector | Destination |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Bearer token | The collector rejects requests without it |
@@ -49,7 +49,7 @@ These settings turn on Claude Code's telemetry and point it at your collector:
 | `OTEL_LOG_TOOL_DETAILS` | `1` | Connector and skill names, AI-assisted commit counts, and the features built from a written spec |
 | `OTEL_SERVICE_NAME` | `claude-code` | Names the client, so Command Centre files its events under Claude Code |
 
-Set delta explicitly, even where it is already the client's default, so that no local setting can change it. With cumulative temporality, Developer Pulse's measured figures are inflated and cannot be corrected after the fact. Command Centre needs no change to the clients' default export intervals.
+Set delta explicitly, even where it is already the client's default, so that no local setting can change it. A client that sends cumulative running totals is counted correctly too: Command Centre works out the increase since the client's previous report. Command Centre needs no change to the clients' default export intervals.
 
 ## Optional and privacy-relevant settings
 

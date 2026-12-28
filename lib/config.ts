@@ -166,6 +166,8 @@ export interface AppConfig {
   pulseAuditLastRun: string;
   pulseSessionDescriptionsLastRun: string;
   pulseAggregatorLastRun: string;
+  /** Job-written: graded-at time the all-products past weeks were last brought up to date from. */
+  pulseWeeksGradedSince: string;
   /** Job-written: graded-at time the per-vendor past weeks were last brought up to date from. */
   pulseVendorWeeksGradedSince: string;
   pulseAggregatorDailyLastRun: string;
@@ -195,6 +197,8 @@ export interface AppConfig {
   codePulseEnabled: boolean;
   codeModelRates: string;
   codeAggregatorLastRun: string;
+  /** Job-written: arrival time the past weeks were last brought up to date from. */
+  codeWeeksChangedSince: string;
   /** Job-written: session-stats time the per-product past weeks were last brought up to date from. */
   codeVendorWeeksChangedSince: string;
   // Developer Pulse alerts (deterministic, evaluated hourly)
@@ -337,6 +341,8 @@ export interface AppConfig {
   skillDraftModel: string;
   useCaseJudgeModel: string;
   useCaseJudgeLastRun: string;
+  /** Written by the job: older Claude Chat conversations read today, as "day:count". */
+  useCaseJudgeChatRead: string;
   // Did the AI's answers work first time (lib/pulse/reply-outcomes.ts): 'false' stops the judge and hides the panels.
   replyOutcomesEnabled: string;
   replyOutcomesLastRun: string;
@@ -505,6 +511,7 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   pulseAuditLastRun: 'pulse_audit_last_run',
   pulseSessionDescriptionsLastRun: 'pulse_session_descriptions_last_run',
   pulseAggregatorLastRun: 'pulse_aggregator_last_run',
+  pulseWeeksGradedSince: 'pulse_weeks_graded_since',
   pulseVendorWeeksGradedSince: 'pulse_vendor_weeks_graded_since',
   pulseAggregatorDailyLastRun: 'pulse_aggregator_daily_last_run',
   coworkSessionAggLastRun: 'cowork_session_agg_last_run',
@@ -522,6 +529,7 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   codePulseEnabled: 'code_pulse_enabled',
   codeModelRates: 'code_model_rates',
   codeAggregatorLastRun: 'code_aggregator_last_run',
+  codeWeeksChangedSince: 'code_weeks_changed_since',
   codeVendorWeeksChangedSince: 'code_vendor_weeks_changed_since',
   codeAlertCostSpikeEnabled: 'code_alert_cost_spike_enabled',
   codeCostSpikeMultiplier: 'code_cost_spike_multiplier',
@@ -620,6 +628,7 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   skillDraftModel: 'skill_draft_model',
   useCaseJudgeModel: 'use_case_judge_model',
   useCaseJudgeLastRun: 'use_case_judge_last_run',
+  useCaseJudgeChatRead: 'use_case_judge_chat_read',
   replyOutcomesEnabled: 'reply_outcomes_enabled',
   replyOutcomesLastRun: 'reply_outcomes_last_run',
   agentActionsEnabled: 'agent_actions_enabled',
@@ -944,6 +953,7 @@ export async function getAllConfig(): Promise<AppConfig> {
     pulseAuditLastRun: resolve('pulseAuditLastRun'),
     pulseSessionDescriptionsLastRun: resolve('pulseSessionDescriptionsLastRun'),
     pulseAggregatorLastRun: resolve('pulseAggregatorLastRun'),
+    pulseWeeksGradedSince: resolve('pulseWeeksGradedSince'),
     pulseVendorWeeksGradedSince: resolve('pulseVendorWeeksGradedSince'),
     pulseAggregatorDailyLastRun: resolve('pulseAggregatorDailyLastRun'),
     coworkSessionAggLastRun: resolve('coworkSessionAggLastRun'),
@@ -962,6 +972,7 @@ export async function getAllConfig(): Promise<AppConfig> {
     codePulseEnabled: resolve('codePulseEnabled', 'true') === 'true',
     codeModelRates: resolve('codeModelRates', '{}'),
     codeAggregatorLastRun: resolve('codeAggregatorLastRun'),
+    codeWeeksChangedSince: resolve('codeWeeksChangedSince'),
     codeVendorWeeksChangedSince: resolve('codeVendorWeeksChangedSince'),
     codeAlertCostSpikeEnabled: resolve('codeAlertCostSpikeEnabled', 'true') === 'true',
     codeCostSpikeMultiplier: parseFloat(resolve('codeCostSpikeMultiplier', '3')),
@@ -1071,6 +1082,7 @@ export async function getAllConfig(): Promise<AppConfig> {
     skillDraftModel: resolve('skillDraftModel', 'claude-sonnet-5'),
     useCaseJudgeModel: resolve('useCaseJudgeModel', 'claude-sonnet-5'),
     useCaseJudgeLastRun: resolve('useCaseJudgeLastRun', ''),
+    useCaseJudgeChatRead: resolve('useCaseJudgeChatRead', ''),
     replyOutcomesEnabled: resolve('replyOutcomesEnabled', 'true'),
     replyOutcomesLastRun: resolve('replyOutcomesLastRun', ''),
     agentActionsEnabled: resolve('agentActionsEnabled', 'false'),

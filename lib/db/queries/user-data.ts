@@ -42,6 +42,11 @@ export async function exportUserData(userId: string): Promise<{
   /** What AI agents ran for the person, masked (Audit Log, Agent actions). */
   agent_actions: (typeof schema.agentActions.$inferSelect)[];
   code_spec_steps: (typeof schema.codeSpecSteps.$inferSelect)[];
+  /** Which use cases the person's sessions were judged to be, with Claude's reason, and the weekly matches. */
+  use_cases: {
+    judged_sessions: (typeof schema.useCaseSessionJudgements.$inferSelect)[];
+    matched_sessions: (typeof schema.useCaseWeekMatches.$inferSelect)[];
+  };
 } | null> {
   const db = await getTypedClient();
   const u = schema.users;
@@ -69,6 +74,10 @@ export async function exportUserData(userId: string): Promise<{
   ]);
   const specStepRows = await db.select().from(schema.codeSpecSteps).where(eq(schema.codeSpecSteps.user_id, userId)).orderBy(desc(schema.codeSpecSteps.last_at));
   const agentActionRows = await db.select().from(schema.agentActions).where(eq(schema.agentActions.user_id, userId)).orderBy(desc(schema.agentActions.occurred_at));
+  const ucj = schema.useCaseSessionJudgements;
+  const ucm = schema.useCaseWeekMatches;
+  const judgedSessions = await db.select().from(ucj).where(eq(ucj.user_id, userId)).orderBy(desc(ucj.last_event_at));
+  const matchedSessions = await db.select().from(ucm).where(eq(ucm.user_id, userId)).orderBy(desc(ucm.week_start));
   // The person's ChatGPT and Codex records beyond their prompts (which are in cowork_messages).
   const [gptReplies, gptTimes, cxTurns, cxActions, oaCosts] = await Promise.all([
     db.select().from(schema.openaiReplies).where(eq(schema.openaiReplies.user_id, userId)).orderBy(desc(schema.openaiReplies.occurred_at)),
@@ -97,6 +106,7 @@ export async function exportUserData(userId: string): Promise<{
     openai: { chatgpt_replies: gptReplies, chatgpt_conversation_times: gptTimes, codex_turns: cxTurns, codex_actions: cxActions, hourly_costs: oaCosts },
     agent_actions: agentActionRows,
     code_spec_steps: specStepRows,
+    use_cases: { judged_sessions: judgedSessions, matched_sessions: matchedSessions },
   };
 }
 

@@ -5,6 +5,7 @@
 import type { ModelRates, TokenUsage } from '@/lib/pulse/code/rates';
 import { rankModelsByPrice, estimateCeilingUsd, modelPrice } from '@/lib/finance/model-tiering';
 import { normalizeModelId, OPENAI_SPECIALIST_MODELS, openaiModelOffered, type OpenAiProduct } from '@/lib/pulse/code/rates';
+import type { LongPrompts } from '@/lib/finance/spend-review-format';
 import { MIN_PEER_USERS, MIN_PEER_SESSIONS } from '@/lib/finance/spend-review/limits';
 import type { ReviewSurface, ModelFigures, ModelFitRow, ModelAdvice, ContextAdvice } from '@/lib/finance/spend-review/types';
 import { median, bySpend, type ModelTally, type TallyLike } from '@/lib/finance/spend-review/tally';
@@ -31,6 +32,35 @@ export const REREAD_SHARE_MIN = 0.4;
 export const REREAD_ABOVE_PEERS = 0.15;
 /** ...but never below this: trivial sums are not advice. */
 export const MIN_SAVE_FLOOR_USD = 1;
+
+/**
+ * Claude Haiku 5.5 costs five times as much on prompts over 100,000 tokens (published pricing). Spend
+ * is priced at the usual rate; advice towards it says so, and uses the higher rate for work that
+ * mostly re-reads long conversations, so a saving is never worked out as if its prompts were short.
+ */
+const LONG_PROMPT_TIMES = 5;
+const chargesMoreForLongPrompts = (model: string) => /^claude-haiku-5-5(-\d{8})?$/.test(normalizeModelId(model));
+function atLongPromptRates(rates: ModelRates): ModelRates {
+  return Object.fromEntries(Object.entries(rates).map(([m, r]) => [m, !chargesMoreForLongPrompts(m) ? r : {
+    in: r.in * LONG_PROMPT_TIMES, out: r.out * LONG_PROMPT_TIMES,
+    cacheWrite: r.cacheWrite * LONG_PROMPT_TIMES, cacheRead: r.cacheRead * LONG_PROMPT_TIMES,
+  }]));
+}
+
+/**
+ * What moving this usage off `current` would cost: the usual rates, but Haiku 5.5's long-prompt rate
+ * where the usage mostly re-reads earlier conversation. `longPrompts` is the note a suggested model needs.
+ */
+export function movePricing(current: string, usage: TokenUsage | undefined, rates: ModelRates): {
+  rates: ModelRates; longPrompts: (toModel: string) => { longPrompts?: LongPrompts };
+} {
+  const long = !!usage && !chargesMoreForLongPrompts(current)
+    && (rereadShare(new Map([[current, usage]]), rates) ?? 0) >= REREAD_SHARE_MIN;
+  return {
+    rates: long ? atLongPromptRates(rates) : rates,
+    longPrompts: m => (chargesMoreForLongPrompts(m) ? { longPrompts: long ? 'priced' : 'noted' } : {}),
+  };
+}
 
 export function savingWorthIt(saving: number | null, workSpendUsd: number | null): boolean {
   if (saving === null || saving < MIN_SAVE_FLOOR_USD) return false;
@@ -124,7 +154,9 @@ export function deriveModelFit(
   const basis: 'colleagues' | 'you' = baseColleagues ? 'colleagues' : 'you';
   const preferred: Array<'produced' | 'deep'> = surface === 'cowork' ? ['produced', 'deep'] : ['deep'];
 
-  const price = (m: string) => { const r = rates[m] ?? rates[normalizeModelId(m)]; return r ? modelPrice(r) : null; };
+  const usage = personUsageByModel.get(current);
+  const { rates: moveRates, longPrompts } = movePricing(current, usage, rates);
+  const price = (m: string) => { const r = moveRates[m] ?? moveRates[normalizeModelId(m)]; return r ? modelPrice(r) : null; };
   const currentPrice = price(current)!;
   // Enough colleague sessions of this work on a model to trust its outcome figures.
   const evidenced = (m: string) => (colleagues.get(m)?.sessions ?? 0) >= MIN_ADVICE_SESSIONS;
@@ -137,8 +169,7 @@ export function deriveModelFit(
     : [];
   const offered = (m: string) => vendor === 'anthropic' || products.every(p => openaiModelOffered(normalizeModelId(m), p));
   const candidates = rows.filter(r => r.model !== current && modelVendor(r.model) === vendor && offered(r.model) && r.colleagues && price(r.model) !== null && evidenced(r.model));
-  const usage = personUsageByModel.get(current);
-  const savingTo = (m: string) => usage ? estimateCeilingUsd(usage, current, m, rates) : null;
+  const savingTo = (m: string) => usage ? estimateCeilingUsd(usage, current, m, moveRates) : null;
   const sessionsOn = (m: string) => colleagues.get(m)?.sessions ?? 0;
 
   /** Equally good suggestions: the one more colleague sessions stand behind, then by name. */
@@ -171,7 +202,7 @@ export function deriveModelFit(
       kind: 'model', direction: 'save', fromModel: current, toModel: r.model, metric,
       from: { typicalSessionUsd: base.typicalSessionUsd, rate: metric ? outcomeRate(base, metric) : null, basis },
       to: { typicalSessionUsd: r.colleagues!.typicalSessionUsd, rate: metric ? outcomeRate(r.colleagues!, metric) : null, people: r.colleagues!.people, sessions: sessionsOn(r.model) },
-      estSavingUsd: saving, priceRatio: price(r.model)! / currentPrice, savingShare: savingShare(saving),
+      estSavingUsd: saving, priceRatio: price(r.model)! / currentPrice, savingShare: savingShare(saving), ...longPrompts(r.model),
     };
   }
 
@@ -217,7 +248,7 @@ export function deriveModelFit(
         kind: 'model', direction: 'trial', fromModel: current, toModel: pick.m, metric: null,
         from: { typicalSessionUsd: base.typicalSessionUsd, rate: null, basis },
         to: { typicalSessionUsd: null, rate: null, people: colleagues.get(pick.m)?.people.size ?? 0, sessions: sessionsOn(pick.m) },
-        estSavingUsd: pick.saving, priceRatio: price(pick.m)! / currentPrice, savingShare: savingShare(pick.saving),
+        estSavingUsd: pick.saving, priceRatio: price(pick.m)! / currentPrice, savingShare: savingShare(pick.saving), ...longPrompts(pick.m),
       };
     }
   }

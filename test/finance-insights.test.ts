@@ -184,5 +184,8 @@ describe('buildInsightFacts', () => {
     const facts = buildInsightFacts(rich, null, null);
     // Top-1 share of the 5 leaderboard spenders: 50 / (50+20+15+10+5) = 50/100.
     expect(facts.concentration.topUsersPct).toBeCloseTo(50, 6);
+    // A month closed earlier can still list spend with no person on it: never the top spender.
+    const nobody = { userId: '(unknown)', displayName: '(unknown)', totalUsd: 900, codeUsd: 900, coworkUsd: 0 };
+    expect(buildInsightFacts({ ...rich, leaderboard: [nobody, ...rich.leaderboard] }, null, null).concentration.topUsersPct).toBeCloseTo(50, 6);
   });
 });

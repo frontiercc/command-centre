@@ -4,7 +4,7 @@
 'use client';
 
 // A section that opens and closes, and its arrow.
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { cx } from '@/components/precision/ui';
 
 export function Chevron({ open }: { open: boolean }) {
@@ -16,14 +16,17 @@ export function Chevron({ open }: { open: boolean }) {
 }
 
 /** A section that starts folded: the header opens and closes it. */
-export function Fold({ title, caption, children }: { title: ReactNode; caption?: ReactNode; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+export function Fold({ title, caption, open, onOpenChange, children }: {
+  title: ReactNode; caption?: ReactNode; children: ReactNode;
+  /** Held by the page, so the section stays open while another month loads. */
+  open: boolean; onOpenChange: (open: boolean) => void;
+}) {
   return (
     <section className="bg-white border border-[#EAEAEA] rounded-[14px] min-w-0 overflow-hidden">
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
+        onClick={() => onOpenChange(!open)}
         className="w-full flex items-start gap-2 px-4 py-3 text-left hover:bg-[#FAFAFA]"
       >
         <Chevron open={open} />

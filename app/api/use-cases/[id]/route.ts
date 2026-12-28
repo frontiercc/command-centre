@@ -6,7 +6,8 @@ import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getUseCase, updateUseCase, deleteUseCase } from '@/lib/usecases/queries';
-import { getMeasuredCompletedWeeks, getCurrentWeek } from '@/lib/usecases/weeks';
+import { getMeasuredCompletedWeeks, getCurrentWeek, withoutHidden } from '@/lib/usecases/weeks';
+import { openaiShown } from '@/lib/sources/openai-visibility';
 import { findSpreadCandidates } from '@/lib/usecases/spread';
 import { buildUseCaseImpact } from '@/lib/usecases/impact';
 import { activateUseCase, type ActivateEvidence } from '@/lib/usecases/match';
@@ -63,10 +64,12 @@ export async function GET(
 
   const nowS = Math.floor(Date.now() / 1000);
   const currentWeek = await getCurrentWeek(uc.id, nowS);
-  const weeks = [
+  const allWeeks = [
     ...(await getMeasuredCompletedWeeks(uc.id, 8, nowS)),
     ...(currentWeek ? [currentWeek] : []),
   ];
+
+  const weeks = await openaiShown() ? allWeeks : await withoutHidden(uc.id, allWeeks);
 
   const [spread, impact, liveEvidence] = await Promise.all([
     findSpreadCandidates(uc, nowS),

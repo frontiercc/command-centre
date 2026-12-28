@@ -16,7 +16,9 @@ import { getAdminSession, canAccessCorePlatform } from '@/lib/auth/admin-auth';
 import { grantPage } from '@/lib/auth/nav-access';
 import { listUseCases } from '@/lib/usecases/queries';
 import { getTierNames } from '@/lib/pulse/tier-config';
-import { briefingCount, briefingUsd, largestTierLine, wholeShares } from '@/lib/pulse/briefings/format';
+import { briefingCount, briefingUsd } from '@/lib/pulse/briefings/format';
+import { tierSentence } from '@/lib/pulse/briefings/tier-sentence';
+import { readCodeMetrics } from '@/lib/pulse/code/vendor-view';
 import { listOpenDeptBoxes } from '@/lib/usecases/suggestion-store';
 import { logAccess } from '@/lib/audit/log';
 import {
@@ -38,26 +40,6 @@ import {
   getTierMixThisWeekByVendor,
   hasOpenAiData,
 } from '@/lib/dashboard/queries';
-
-/** The Code snapshot without its session count, which includes Codex sessions. */
-/**
- * The week's tier mix as shares of the classified prompts, each under the customer's own tier
- * name, adding up to 100, with the largest kind named so the model cannot call a smaller share
- * "mostly". Null when nothing was classified (not measured, not 0%).
- */
-function namedTierMix(
-  names: { t1: string; t2: string; t3: string },
-  mix: { tier1: number; tier2: number; tier3: number },
-): { shareOfClassifiedPrompts: Record<string, string>; largestKindOfWork: string } | null {
-  const counts: [number, number, number] = [mix.tier1, mix.tier2, mix.tier3];
-  const shares = wholeShares(counts);
-  const largest = largestTierLine([names.t1, names.t2, names.t3], counts);
-  if (!shares || !largest) return null;
-  return {
-    shareOfClassifiedPrompts: { [names.t1]: `${shares[0]}%`, [names.t2]: `${shares[1]}%`, [names.t3]: `${shares[2]}%` },
-    largestKindOfWork: largest.replace(/^Largest kind of work: /, ''),
-  };
-}
 
 // Disable Next.js route caching — all API routes read live data from the database
 export const dynamic = 'force-dynamic';
@@ -206,6 +188,17 @@ export async function GET(request: NextRequest) {
     : null;
   const codeCommitCount = Number(codeMetricsRaw?.commit_count ?? 0);
 
+  // Codex's own commits and spend for the same 7 days, never mixed into Claude Code's.
+  const [codexWeek] = openaiPresent ? await readCodeMetrics('openai', true, (t, only) => client
+    .select({ spend: t.spend_usd, commits: t.commit_count, sessions: t.session_count })
+    .from(t)
+    .where(and(eq(t.scope_type, 'organisation'), eq(t.scope_id, ORG_SCOPE_ID), eq(t.granularity, 'rolling_7d'), only))
+    .orderBy(desc(t.computed_at))
+    .limit(1)) : [];
+  const codexSevenDay = codexWeek && codexWeek.sessions > 0
+    ? { commit_count: briefingCount(codexWeek.commits), spend: briefingUsd(codexWeek.spend) ?? 'not priced' }
+    : undefined;
+
   const codeLabel = await getCodeWorkTypeLabeller();
   const codeWorkMix = await getConfigValue('codeClassifierEnabled') !== 'false'
     ? (await client
@@ -231,7 +224,8 @@ export async function GET(request: NextRequest) {
     .from(schema.pulseEvents)
     .where(and(eq(schema.pulseEvents.event_type, 'capability_creation'), eq(schema.pulseEvents.status, 'confirmed')));
   const capabilitiesConfirmed = Number(capabilitiesConfirmedRows[0]?.c ?? 0);
-  const tierNames = await getTierNames();
+  // Written here and added after the model's text, so it can never name the wrong tier.
+  const tierLine = tierSentence(await getTierNames(), tierMixByVendor.claude, openaiPresent ? tierMixByVendor.openai : null);
 
   // Changes and shares worked out here, so the model never calculates a figure.
   const aiShare = codeMetrics && githubCommits7d > 0 ? pctOf(codeCommitCount, githubCommits7d) : null;
@@ -245,15 +239,11 @@ export async function GET(request: NextRequest) {
     sessionsThisWeek,
     ...(openaiPresent ? { activeUsersByVendor: activeByVendor } : {}),
     workPulse: {
-      // Shares, not prompt counts, so they are never read beside session counts. Each tier
-      // under the customer's own name, adding up to 100, with the largest kind named.
-      tierMixThisWeek: openaiPresent
-        ? { claude: namedTierMix(tierNames, tierMixByVendor.claude), openai: namedTierMix(tierNames, tierMixByVendor.openai) }
-        : namedTierMix(tierNames, tierMixByVendor.claude),
       newWaysOfWorkingConfirmedAllTime: briefingCount(capabilitiesConfirmed),
     },
     codePulse: codeMetrics ? {
       sevenDay: codeMetrics,
+      codexSevenDay,
       workMixAiJudged: codeWorkMix,
       githubTotalCommitsInMappedRepos: githubCommits7d > 0 ? briefingCount(githubCommits7d) : undefined,
     } : null,
@@ -292,7 +282,7 @@ WRITING STYLE (mandatory):
 - Use British punctuation conventions (single quotes for speech, logical comma placement).
 - NEVER use em dashes (—) or en dashes (–). Use commas, colons, semicolons, or full stops instead.
 - Plain business language only. This rule is absolute: NEVER put an internal metric name or jargon phrase in the output. Banned phrases include (not limited to) autonomy ratio, delegation depth, DDS, output throughput, output quality, OTI, resilience score, ORS, PSR, friction, cache hit ratio, Tier 1, Tier 2, Tier 3, routine admin, multi-step work, high-stakes autonomous, tool actions per instruction.
-- Describe EVERY product in the data (Claude Cowork, Claude Code, Claude Chat, and ChatGPT Chat, ChatGPT Work and Codex when present) the same way: by concrete measured activity in plain words. Lead with things a manager can picture (sessions run, commits shipped, new ways of working confirmed, flags raised, users active) and treat cost as context. NEVER present an internal ratio or score as a headline measure (no "autonomy ratio", no "N tool actions per instruction", no numeric scores). If you describe how deep the work is, use the tier names given in workPulse.tierMixThisWeek and attribute it to Claude's judgement (e.g. "of the prompts Claude judged, the largest share was <tier name> work"). Never use tier numbers or any other names for the tiers. For efficiency, say "most context is reused, keeping costs down" NOT "cache hit ratio of 83%".
+- Describe EVERY product in the data (Claude Cowork, Claude Code, Claude Chat, and ChatGPT Chat, ChatGPT Work and Codex when present) the same way: by concrete measured activity in plain words. Lead with things a manager can picture (sessions run, commits shipped, new ways of working confirmed, flags raised, users active) and treat cost as context. NEVER present an internal ratio or score as a headline measure (no "autonomy ratio", no "N tool actions per instruction", no numeric scores). For efficiency, say "most context is reused, keeping costs down" NOT "cache hit ratio of 83%".
 
 TONE CALIBRATION (this is critical):
 - You are a helpful advisor, NOT a threat detection system.
@@ -326,7 +316,7 @@ RISK SCORE CALIBRATION:
 
 Return a JSON object with exactly these fields:
 {
-  "briefing": "4-6 sentences. ONE executive narrative covering the whole platform, in this order of usefulness: (1) adoption and governance state from Command Centre, with alerts by type, proportionate; (2) knowledge work (Work and Chat): sessions run in each product and new ways of working confirmed, plus in plain words how the work splits across the tiers (attribute the judged part); (3) Code: engineering scale and shipping (sessions run in each product and commits made in Claude Code sessions), with cost as context. Weave them into one story, do not write three labelled sections. British English. Conversational but professional.",
+  "briefing": "4-6 sentences. ONE executive narrative covering the whole platform, in this order of usefulness: (1) adoption and governance state from Command Centre, with alerts by type, proportionate; (2) knowledge work (Work and Chat): sessions run in each product and new ways of working confirmed; (3) Code: engineering scale and shipping (sessions run in each product, and commits made in Claude Code and in Codex when given), with cost as context. Weave them into one story, do not write three labelled sections. British English. Conversational but professional.",
   "risk_score": <number 0-100>,
   "risk_label": "low" | "moderate" | "elevated" | "high" | "critical",
   "risk_reasoning": "1-2 sentences explaining the score. Be proportionate. Reference specific data points.",
@@ -349,13 +339,13 @@ PRODUCTS AND SESSIONS:
 
 WORK PULSE DATA UNDERSTANDING:
 - Report knowledge work by concrete activity first: the Work and Chat sessions in sessionsThisWeek, and workPulse.newWaysOfWorkingConfirmedAllTime (new ways of working a person has confirmed, counted since Command Centre started, not this week). Call them "new ways of working confirmed", never "capabilities".
-- workPulse.tierMixThisWeek is an AI-JUDGED read of the prompts (Claude judges every product's prompts). shareOfClassifiedPrompts gives each tier, under the organisation's own tier name, as a share of the week's classified prompts; the shares add up to 100%. largestKindOfWork names the tier with the largest share: only that tier may be described as the largest or as "most" of the work. It is null when no prompt was classified. Name the tiers only by these names. The shares cover Claude Chat, Cowork and the Office and Google apps prompts together, not any one product. NEVER pair a share with a session count, never describe it as a share of sessions or of one product's activity, and never turn it back into a number of prompts. When it has "claude" and "openai" parts, they cover prompts sent to Claude and prompts sent to ChatGPT. Use it only to describe in plain words how the character of work is shifting, always attributed ("work Claude judged to be…"). Never quote tier numbers or a score.
+- Never describe how deep, simple, routine or demanding the work was, and never mention tiers: a sentence on that is added after yours.
 
 DEVELOPER PULSE DATA UNDERSTANDING:
-- Report Code by concrete activity: the Code sessions in sessionsThisWeek, and from codePulse.sevenDay commit_count (git commits shipped inside Claude Code sessions, the "shipping" signal), repo_count when present, and spend (cost, as context not a verdict). commit_count and spend cover Claude Code only; Codex spend and commits are not measured yet, so never attribute them to Codex or say Codex costs nothing. When repo_count is absent, say nothing about repositories.
+- Report Code by concrete activity: the Code sessions in sessionsThisWeek, and from codePulse.sevenDay commit_count (git commits shipped inside Claude Code sessions, the "shipping" signal), repo_count when present, and spend (cost, as context not a verdict). sevenDay is Claude Code's alone. codePulse.codexSevenDay, when present, is Codex's own commit_count and spend for the same days: give it as Codex's, by name, and never add the two together. When it is absent, say nothing about Codex's commits or spend. When repo_count is absent, say nothing about repositories.
 - codePulse.sevenDay.shareOfContextReused is how much of the context Claude Code reused rather than re-read. At most describe it in plain words ("most context is reused, keeping costs down"). Never say "cache hit ratio".
 - codePulse.workMixAiJudged is an AI judgement of what kind of work the sessions were. When you cite it, attribute it (e.g. "sessions Claude judged to be mostly exploration"). All other codePulse numbers are measured, not judged.
-- codePulse.githubTotalCommitsInMappedRepos, when present, is the total commits shipped in GitHub repos mapped for the overlay; derived.aiAssistedShareOfShippedCommits, when present, is the AI-assisted share of that shipping.
+- codePulse.githubTotalCommitsInMappedRepos, when present, is the total commits shipped in GitHub repos mapped for the overlay; derived.aiAssistedShareOfShippedCommits, when present, is the share of that shipping committed in Claude Code sessions.
 
 NUMBERS (mandatory): use only numbers that appear in the data, exactly as written (rounding is fine). Never calculate a new figure: no sums, differences, ratios or percentages of your own. Every change or share you may need is already in "derived" (e.g. activeUsersChangeVsLastWeek). The only number you author yourself is risk_score.
 - Spend is context, not a verdict: rising spend with more sessions and commits is healthy; rising spend without them is worth a look.
@@ -386,6 +376,7 @@ IMPORTANT: Return ONLY valid JSON. No markdown, no code fences.`,
     // Trimming only removes text, so everything kept has already passed the number check.
     const result = {
       ...grounded,
+      briefing: tierLine ? `${grounded.briefing.trim()} ${tierLine}` : grounded.briefing,
       recommendations: grounded.recommendations.map(r => ({ ...r, detail: r.detail ? tightenRecommendation(r.detail) : r.detail })),
     };
 

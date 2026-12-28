@@ -155,7 +155,7 @@ export async function POST(request: NextRequest) {
     const activeUsers = await client
       .selectDistinct({ user_id: pc.user_id })
       .from(pc)
-      .where(and(eq(pc.classifier_status, 'classified'), gte(pc.classified_at, sevenDaysAgo)));
+      .where(and(eq(pc.classifier_status, 'classified'), gte(pc.msg_occurred_at, sevenDaysAgo)));
 
     let succeeded = 0;
     let failed = 0;

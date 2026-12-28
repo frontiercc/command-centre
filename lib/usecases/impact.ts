@@ -23,6 +23,8 @@ import { chunk } from '@/lib/usecases/impact-rollup';
 import { listUseCases } from '@/lib/usecases/queries';
 import { getWindowDistinctUsers } from '@/lib/usecases/weeks';
 import { rawAll } from '@/lib/db/raw';
+import { openaiShown } from '@/lib/sources/openai-visibility';
+import { getHiddenByWeek, getUseCaseHours, getUseCaseSessions, measuredTime, noSessions, sessionTotal } from '@/lib/usecases/platform-sessions';
 
 const WEEK = 7 * 86400;
 const WINDOW_WEEKS = 13;
@@ -49,24 +51,17 @@ export interface UseCaseImpact {
   weeks: ImpactWeek[];                    // ascending, absent week -> all-null entry
   totals: {
     durationSecs: number | null; engagedSecs: number | null; sessions: number; estimateHours: number | null;
-    // Additive: the live per-surface split behind
-    // durationSecs — Σ active_secs on cowork_session_stats / code_session_stats
-    // for the window's matched session ids (same id set as participation,
-    // chunked the same way). May not sum exactly to durationSecs (this is a
-    // live query over the window's session ids; durationSecs is the sum of
-    // the WEEKLY measured_duration_secs columns, which attribute a session
-    // straddling two weeks to its earliest week only) — that's fine, the panel
-    // uses this live pair for the split and their own sum for the split's
-    // headline, so the split always adds up on its own terms. Null when no
-    // non-null active_secs rows exist on that surface for the window.
+    // The split by product behind durationSecs, which it adds up to; null = not measured.
     coworkDurationSecs: number | null;
     codeDurationSecs: number | null;
-    /** ChatGPT (chatgpt_session_time) and Codex (its code_session_stats rows); Claude's two above leave them out. */
+    chatDurationSecs: number | null;
     chatgptDurationSecs: number | null;
     codexDurationSecs: number | null;
+    /** Time no product can be named for any more. */
+    unrecordedDurationSecs: number | null;
   };
-  /** Session counts per product: cowork and code are Claude's; chatgpt and codex OpenAI's. */
-  participation: { skills: ImpactParticipationItem[]; connectors: ImpactParticipationItem[]; models: ImpactParticipationItem[]; surfaces: { cowork: number; code: number; chatgpt: number; codex: number }; cappedAt: number | null };
+  /** Session counts per product: cowork, code and chat are Claude's; chatgpt and codex OpenAI's. */
+  participation: { skills: ImpactParticipationItem[]; connectors: ImpactParticipationItem[]; models: ImpactParticipationItem[]; surfaces: { cowork: number; code: number; chat: number; chatgpt: number; codex: number; unrecorded: number }; cappedAt: number | null };
   depth: { weeks: ImpactDepthWeek[]; rubricChangesAt: number[] };
 }
 
@@ -118,14 +113,15 @@ async function buildWeeklySeries(useCaseId: string, windowStarts: number[]): Pro
  * slots, not one per week it appears in), ordered by its most recent
  * matched week, capped at 2,000.
  */
-async function windowSessionIds(useCaseId: string, windowStarts: number[]): Promise<{ sessionIds: string[]; cappedAt: number | null }> {
+async function windowSessionIds(useCaseId: string, windowStarts: number[], openaiShown: boolean): Promise<{ sessionIds: string[]; cappedAt: number | null }> {
   const client = await getTypedClient();
   const jm = schema.useCaseWeekMatches;
   const maxWeekStart = sql<number>`MAX(${jm.week_start})`;
   const rows = await client
     .select({ session_id: jm.session_id, max_week_start: maxWeekStart })
     .from(jm)
-    .where(and(eq(jm.use_case_id, useCaseId), inArray(jm.week_start, windowStarts), ne(jm.session_id, '')))
+    .where(and(eq(jm.use_case_id, useCaseId), inArray(jm.week_start, windowStarts), ne(jm.session_id, ''),
+      openaiShown ? undefined : sql`${jm.session_id} NOT LIKE 'chatgpt:%' AND ${jm.session_id} NOT LIKE 'codex:%'`))
     .groupBy(jm.session_id)
     .orderBy(desc(maxWeekStart))
     .limit(SESSION_ID_QUERY_LIMIT);
@@ -165,50 +161,6 @@ async function topByName(
     .map(([name, sessions]) => ({ name, sessions }));
 }
 
-/**
- * Σ active_secs for one session-stats table over the id set, chunked
- * (disjoint chunks -> sum is exact). Null-aware like impact-rollup.ts's
- * recomputeWeekImpact: a chunk with zero non-null active_secs rows
- * contributes nothing, and the whole result is null (not 0) when NO row in
- * the id set has a non-null active_secs.
- */
-async function sumActiveSecs(table: any, sessionIds: string[]): Promise<number | null> { // eslint-disable-line @typescript-eslint/no-explicit-any
-  if (sessionIds.length === 0) return null;
-  const client: any = await getTypedClient(); // eslint-disable-line @typescript-eslint/no-explicit-any
-  let sum = 0;
-  let anyNonNull = false;
-  for (const ids of chunk(sessionIds, NAME_QUERY_CHUNK)) {
-    const rows: Array<{ n: number; s: number }> = await client
-      .select({
-        n: sql<number>`COUNT(${table.active_secs})`,
-        s: sql<number>`COALESCE(SUM(${table.active_secs}), 0)`,
-      })
-      .from(table)
-      .where(inArray(table.session_id, ids));
-    const n = Number(rows[0]?.n ?? 0);
-    if (n > 0) {
-      anyNonNull = true;
-      sum += Number(rows[0]?.s ?? 0);
-    }
-  }
-  return anyNonNull ? sum : null;
-}
-
-/** COUNT(DISTINCT session_id) for one stats table over the id set, chunked (disjoint chunks -> sum is exact). */
-async function countSessionsIn(table: any, sessionIds: string[]): Promise<number> { // eslint-disable-line @typescript-eslint/no-explicit-any
-  if (sessionIds.length === 0) return 0;
-  const client: any = await getTypedClient(); // eslint-disable-line @typescript-eslint/no-explicit-any
-  let total = 0;
-  for (const ids of chunk(sessionIds, NAME_QUERY_CHUNK)) {
-    const rows: Array<{ n: number }> = await client
-      .select({ n: sql<number>`COUNT(DISTINCT ${table.session_id})` })
-      .from(table)
-      .where(inArray(table.session_id, ids));
-    total += Number(rows[0]?.n ?? 0);
-  }
-  return total;
-}
-
 /** Sessions-per-model count, JSON.parse per row (skip malformed), keyed by parsed model name. */
 async function modelParticipation(sessionIds: string[]): Promise<ImpactParticipationItem[]> {
   if (sessionIds.length === 0) return [];
@@ -232,7 +184,7 @@ async function modelParticipation(sessionIds: string[]): Promise<ImpactParticipa
       .select({ models_json: schema.codeSessionStats.models_json })
       .from(schema.codeSessionStats)
       .where(inArray(schema.codeSessionStats.session_id, ids));
-    // Codex sessions' models are on their turns, ChatGPT conversations' on their replies.
+    // Codex sessions' models are on their turns, ChatGPT and Claude Chat conversations' on their replies.
     const cxRows = await client
       .selectDistinct({ s: schema.codexTurns.session_id, m: schema.codexTurns.model })
       .from(schema.codexTurns)
@@ -241,7 +193,11 @@ async function modelParticipation(sessionIds: string[]): Promise<ImpactParticipa
       .selectDistinct({ s: schema.openaiReplies.session_id, m: schema.openaiReplies.model })
       .from(schema.openaiReplies)
       .where(inArray(schema.openaiReplies.session_id, ids));
-    for (const row of [...cxRows, ...gptRows]) if (row.m) acc.set(row.m, (acc.get(row.m) ?? 0) + 1);
+    const chatRows = await client
+      .selectDistinct({ s: schema.chatAssistantMeta.conversation_id, m: schema.chatAssistantMeta.model })
+      .from(schema.chatAssistantMeta)
+      .where(inArray(schema.chatAssistantMeta.conversation_id, ids));
+    for (const row of [...cxRows, ...gptRows, ...chatRows]) if (row.m) acc.set(row.m, (acc.get(row.m) ?? 0) + 1);
 
     for (const row of cdRows) {
       if (!row.models_json) continue;
@@ -306,7 +262,9 @@ async function depthByWeek(sessionIds: string[], windowStartsSet: Set<number>): 
 }
 
 
-export async function buildUseCaseImpact(useCaseId: string, nowS: number): Promise<UseCaseImpact> {
+/** With ChatGPT and Codex hidden (the setting, unless given), their work is in none of the figures, as on Governance. */
+export async function buildUseCaseImpact(useCaseId: string, nowS: number, opts: { openaiShown?: boolean } = {}): Promise<UseCaseImpact> {
+  const shown = opts.openaiShown ?? await openaiShown();
   const windowStarts = weekStarts(nowS - WEEK, WINDOW_WEEKS); // 13 completed weeks, ascending
   const windowStartsSet = new Set(windowStarts);
 
@@ -314,50 +272,51 @@ export async function buildUseCaseImpact(useCaseId: string, nowS: number): Promi
 
   const measuredDurations = weeks.map(w => w.durationSecs).filter((v): v is number => v !== null);
   const measuredEngaged = weeks.map(w => w.engagedSecs).filter((v): v is number => v !== null);
-  const totalSessions = weeks.reduce((acc, w) => acc + (w.sessions ?? 0), 0);
 
   const config = await getAllConfig();
   const minutes = parseInt(config.useCasesMinutesSavedPerSession || '30', 10) || 30;
 
-  const { sessionIds, cappedAt } = await windowSessionIds(useCaseId, windowStarts);
-  // Codex sessions have code_session_stats rows too: counted as Codex, never as Claude Code.
-  const codexIds = sessionIds.filter(id => id.startsWith('codex:'));
-  const chatgptIds = sessionIds.filter(id => id.startsWith('chatgpt:'));
-  const claudeIds = sessionIds.filter(id => !id.startsWith('codex:') && !id.startsWith('chatgpt:'));
-
-  const [skills, connectors, models, cowork, code, chatgpt, codex, depthWeeks, coworkDurationSecs, codeDurationSecs, chatgptDurationSecs, codexDurationSecs] = await Promise.all([
+  const { sessionIds, cappedAt } = await windowSessionIds(useCaseId, windowStarts, shown);
+  const [skills, connectors, models, sessions, hours, depthWeeks] = await Promise.all([
     topByName(schema.coworkSkillInvocations, schema.coworkSkillInvocations.skill_name, sessionIds, PARTICIPATION_TOP_N),
     topByName(schema.coworkMcpInvocations, schema.coworkMcpInvocations.mcp_server, sessionIds, PARTICIPATION_TOP_N),
     modelParticipation(sessionIds),
-    countSessionsIn(schema.coworkSessionStats, claudeIds),
-    countSessionsIn(schema.codeSessionStats, claudeIds),
-    countSessionsIn(schema.chatgptSessionTime, chatgptIds),
-    countSessionsIn(schema.codeSessionStats, codexIds),
+    getUseCaseSessions(nowS, { openaiShown: shown, useCaseId }),
+    getUseCaseHours(nowS, { openaiShown: shown, useCaseId }),
     depthByWeek(sessionIds, windowStartsSet),
-    sumActiveSecs(schema.coworkSessionStats, claudeIds),
-    sumActiveSecs(schema.codeSessionStats, claudeIds),
-    sumActiveSecs(schema.chatgptSessionTime, chatgptIds),
-    sumActiveSecs(schema.codeSessionStats, codexIds),
   ]);
+  const products = (sessions.get(useCaseId) ?? noSessions(shown)).products;
+  const { cowork, code, chat, chatgpt, codex, unrecorded } = products;
+  const totalSessions = sessionTotal(products);
+  const secs = hours.get(useCaseId)?.secs;
+  const time = measuredTime(measuredDurations.length > 0 ? measuredDurations.reduce((a, b) => a + b, 0) : null, secs, shown);
+  const hidden = shown ? undefined : (await getHiddenByWeek(windowStarts, useCaseId)).get(useCaseId);
 
   const totals = {
-    durationSecs: measuredDurations.length > 0 ? measuredDurations.reduce((a, b) => a + b, 0) : null,
+    durationSecs: time.total,
     engagedSecs: measuredEngaged.length > 0 ? measuredEngaged.reduce((a, b) => a + b, 0) : null,
     sessions: totalSessions,
     estimateHours: totalSessions === 0 ? null : (totalSessions * minutes) / 60,
-    coworkDurationSecs,
-    codeDurationSecs,
-    chatgptDurationSecs,
-    codexDurationSecs,
+    coworkDurationSecs: secs?.cowork ?? null,
+    codeDurationSecs: secs?.code ?? null,
+    chatDurationSecs: secs?.chat ?? null,
+    chatgptDurationSecs: shown ? secs?.chatgpt ?? null : null,
+    codexDurationSecs: shown ? secs?.codex ?? null : null,
+    unrecordedDurationSecs: time.unrecorded,
   };
 
   return {
     windowWeeks: WINDOW_WEEKS,
-    weeks,
+    weeks: weeks.map(w => {
+      const h = hidden?.get(w.weekStart);
+      if (!h) return w;
+      const secs = w.durationSecs === null || w.durationSecs === h.secs ? null : Math.max(0, w.durationSecs - h.secs);
+      return { ...w, sessions: w.sessions === null ? null : Math.max(0, w.sessions - h.sessions), durationSecs: secs };
+    }),
     totals,
     participation: {
       skills, connectors, models,
-      surfaces: { cowork, code, chatgpt, codex },
+      surfaces: { cowork, code, chat, chatgpt: chatgpt ?? 0, codex: codex ?? 0, unrecorded },
       cappedAt,
     },
     // Rubric saves no longer mark the depth panel, the same

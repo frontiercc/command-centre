@@ -20,6 +20,7 @@ import type { PulsePeriod } from '@/lib/pulse/period-shape';
 import type { TierNames } from '@/lib/pulse/tier-names';
 import { PageBody, Toolbar, Panel, Tag, Empty, Muted, Notice, B, cx, LOAD_FAILED } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
+import { useFigures } from '@/components/shared/useFigures';
 import { DEVELOPER_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 import { useSessionAccess } from '@/components/shared/useSessionRole';
 import { sortByLabel } from '@/lib/ui/alphabetical';
@@ -97,6 +98,8 @@ function CodeUsersContent() {
 
   const [users, setUsers] = useState<UserListRow[]>([]);
   const [usersLoading, setUsersLoading] = useState(true);
+  /** The view `users` was read for. */
+  const [usersView, setUsersView] = useState<Vendor | null>(null);
   const [data, setData] = useState<UserData | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataFailed, setDataFailed] = useState(false);
@@ -115,18 +118,23 @@ function CodeUsersContent() {
   useEffect(() => { if (refused) router.replace('/pulse/code/me'); }, [refused, router]);
 
   const selectedUserId = searchParams.get('userId') ?? '';
+  // Whether the figures held are this person's in this view.
+  const [state, begin] = useFigures(`${vendor}|${selectedUserId}`);
   // What the switch's view covers, for the empty states.
   const viewLabel = vendor === 'openai' ? 'Codex' : codexView && vendor === 'all' ? 'coding' : 'Claude Code';
   // A person missing from the picker has no activity in this view; their
   // page is not shown, so no figure from another view stands under the name.
-  const notInView = !usersLoading && selectedUserId !== '' && !users.some(u => u.user_id === selectedUserId);
+  const notInView = !usersLoading && usersView === vendor && selectedUserId !== '' && !users.some(u => u.user_id === selectedUserId);
 
   // Load the user list for the dropdown
   useEffect(() => {
     if (!vendorReady) return; // the saved view is read after the page loads
+    let current = true; // false once another view is chosen: its answer is not this one's
     fetch(`/api/pulse/code/users?vendor=${vendor}`)
       .then(r => r.json())
       .then(d => {
+        if (!current) return;
+        setUsersView(vendor);
         setCodexPresent(!!d.codexPresent);
         const list: UserListRow[] = (d.users ?? []).map((u: UserListRow) => ({
           user_id: u.user_id, display_name: u.display_name, email: u.email, department: u.department, products: u.products,
@@ -140,20 +148,22 @@ function CodeUsersContent() {
         }
       })
       .catch(() => {})
-      .finally(() => setUsersLoading(false));
+      .finally(() => { if (current) setUsersLoading(false); });
+    return () => { current = false; };
   }, [vendor, vendorReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadUser = useCallback((userId: string) => {
     if (!vendorReady) return; // the saved view is read after the page loads
     if (!userId) return;
+    const request = begin(`${vendor}|${userId}`);
     setDataLoading(true);
     setDataFailed(false);
     fetch(`/api/pulse/code/me?userId=${encodeURIComponent(userId)}&vendor=${vendor}&period=${period}`)
       .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
-      .then(setData)
-      .catch(() => { setData(null); setDataFailed(true); })
-      .finally(() => setDataLoading(false));
-  }, [vendor, vendorReady, period]);
+      .then(d => { if (request.current()) { setData(d); request.ready(); } })
+      .catch(() => { if (request.current()) { setData(null); setDataFailed(true); request.failed(); } })
+      .finally(() => { if (request.current()) setDataLoading(false); });
+  }, [vendor, vendorReady, period, begin]);
 
   useEffect(() => {
     if (selectedUserId) loadUser(selectedUserId);
@@ -212,7 +222,7 @@ function CodeUsersContent() {
           <VendorSwitch vendor={vendor} onChange={setVendor} openaiPresent={codexPresent} labels={DEVELOPER_PULSE_VENDOR_LABELS} />
         </Toolbar>
 
-        {dataLoading && <LoadingSpinner />}
+        {(dataLoading || (selectedUserId && state === 'loading')) && <LoadingSpinner />}
 
         {!dataLoading && notInView && (
           <Empty title={`No ${viewLabel} activity for this person`}>
@@ -224,7 +234,7 @@ function CodeUsersContent() {
           <Notice tone="error" title="Couldn’t load this person.">Try refreshing the page.</Notice>
         )}
 
-        {!dataLoading && !notInView && data && (
+        {!dataLoading && !notInView && state === 'ready' && data && (
           !data.userId ? (
             <Empty title={openaiOnly ? 'No Codex activity for this user yet' : codexPresent ? 'No coding activity for this user yet' : 'No Claude Code activity for this user yet'}>
               Activity appears after the next hourly aggregation.

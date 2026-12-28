@@ -15,12 +15,12 @@ import { schema } from '@/lib/db/schema';
 import { listUseCases } from '@/lib/usecases/queries';
 import { weekStarts } from '@/lib/pulse/period';
 import {
-  computeHoursRecovered, computeDollarsRecovered, sumMeasuredSessions,
+  computeHoursRecovered, computeDollarsRecovered,
   WORKING_HOURS_PER_YEAR, type BetCalibration,
 } from '@/lib/usecases/value';
 import { getWindowDistinctUsers, type WeekActivity } from '@/lib/usecases/weeks';
 import {
-  getUseCaseSessions, getUseCaseHours, type PlatformSessions, type PlatformHours,
+  getUseCaseSessions, getUseCaseHours, getHiddenByWeek, measuredTime, noSessions, secsToHours, sessionTotal, type HiddenWeek, type PlatformSessions, type PlatformHours,
   getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity, type ProductSessions, type ProductHours,
 } from '@/lib/usecases/platform-sessions';
 import { openaiShown } from '@/lib/sources/openai-visibility';
@@ -45,7 +45,7 @@ export interface GovernanceBet {
     platformSessions: PlatformSessions;
     /** Measured hours per vendor over the same sessions; null = not measured (openai also null while hidden). */
     platformHours: PlatformHours;
-    /** The same sessions and hours per product (Claude Cowork, Claude Code, ChatGPT, Codex), which the page shows. */
+    /** The same sessions and hours per product (Claude Cowork, Claude Code, Claude Chat, ChatGPT, Codex), which the page shows. */
     productSessions: ProductSessions;
     productHours: ProductHours;
     /** Sessions this week, not yet in the 13 weeks; the lifecycle counts them, so the page says so beside a 0. */
@@ -156,10 +156,6 @@ function sumNullable(rows: Array<Record<string, number | null>>, keys: string[])
   return any ? total : null;
 }
 
-function secsToHours(secs: number | null): number | null {
-  return secs === null ? null : Math.round((secs / 3600) * 10) / 10;
-}
-
 function formatWindowLabel(endsWeekStart: number): string {
   const end = new Date((endsWeekStart + 6 * 86400) * 1000); // Sunday of the last completed week
   return `Quarter to ${end.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
@@ -240,18 +236,29 @@ export async function buildGovernanceRollup(
   // Per-vendor split (Claude / OpenAI), same window and session rules as the
   // register column and the use case page's Workflow Impact panel.
   const shown = opts.openaiShown ?? await openaiShown();
-  const [sessionCounts, hourCounts, thisWeek, hidden] = await Promise.all([
+  // Every figure on the page covers the products shown; only the stage counts hidden work (hiddenActivity says so).
+  const [sessionCounts, hourCounts, thisWeek, hidden, hiddenWeeks] = await Promise.all([
     getUseCaseSessions(nowS, { openaiShown: shown }),
     getUseCaseHours(nowS, { openaiShown: shown }),
     getUseCaseSessionsThisWeek(nowS, { openaiShown: shown }),
     shown ? Promise.resolve(new Set<string>()) : getUseCasesWithHiddenActivity(nowS),
+    shown ? Promise.resolve(new Map<string, Map<number, HiddenWeek>>()) : getHiddenByWeek(windowStarts),
   ]);
+  const seriesFor = (id: string, series: Array<number | null>): Array<number | null> =>
+    series.map((n, i) => (n === null ? null : Math.max(0, n - (hiddenWeeks.get(id)?.get(windowStarts[i])?.sessions ?? 0))));
   const productSessionsFor = (id: string): ProductSessions =>
-    sessionCounts.get(id)?.products ?? { cowork: 0, code: 0, chatgpt: shown ? 0 : null, codex: shown ? 0 : null };
-  const productHoursFor = (id: string): ProductHours =>
-    hourCounts.get(id)?.products ?? { cowork: null, code: null, chatgpt: null, codex: null };
+    (sessionCounts.get(id) ?? noSessions(shown)).products;
+  // The same headline and parts as the use case page's Workflow Impact panel (measuredTime).
+  const timeFor = (id: string, rows: ImpactRow[]): { hours: number | null; productHours: ProductHours } => {
+    const uc = hourCounts.get(id);
+    const { total, unrecorded } = measuredTime(sumNullable(rows, ['measured_duration_secs']), uc?.secs, shown);
+    return {
+      hours: secsToHours(total),
+      productHours: { ...(uc?.products ?? { cowork: null, code: null, chat: null, chatgpt: null, codex: null }), unrecorded: secsToHours(unrecorded) },
+    };
+  };
   const sessionsFor = (id: string): PlatformSessions =>
-    sessionCounts.get(id)?.platforms ?? { claude: 0, openai: shown ? 0 : null };
+    (sessionCounts.get(id) ?? noSessions(shown)).platforms;
   const hoursFor = (id: string): PlatformHours => hourCounts.get(id)?.platforms ?? { claude: null, openai: null };
 
   const confirmed = await listUseCases({ status: 'confirmed' });
@@ -259,11 +266,12 @@ export async function buildGovernanceRollup(
   const workflowsRaw = confirmed.filter(u => u.strategic !== 1);
 
   const bets: GovernanceBet[] = await Promise.all(betsRaw.map(async uc => {
-    const { series, measuredWeeks, impactRows } = await buildSeries(uc.id, windowStarts);
-    const sessions = sumMeasuredSessions(measuredWeeks);
-    const distinctUsers = await getWindowDistinctUsers(uc.id, windowStarts);
+    const { series, impactRows } = await buildSeries(uc.id, windowStarts);
+    const productSessions = productSessionsFor(uc.id);
+    const sessions = sessionTotal(productSessions);
+    const distinctUsers = await getWindowDistinctUsers(uc.id, windowStarts, shown);
     const hoursRecovered = computeHoursRecovered(sessions, cal);
-    const hours = secsToHours(sumNullable(impactRows, ['measured_duration_secs']));
+    const { hours, productHours } = timeFor(uc.id, impactRows);
     const weeksInLifecycle = uc.lifecycleChangedAt != null
       ? Math.max(0, Math.floor((nowS - uc.lifecycleChangedAt) / WEEK))
       : null;
@@ -277,19 +285,20 @@ export async function buildGovernanceRollup(
       quietWeeks: trailingQuietWeeks(series),
       measured: {
         distinctUsers, sessions, hours, platformSessions: sessionsFor(uc.id), platformHours: hoursFor(uc.id),
-        productSessions: productSessionsFor(uc.id), productHours: productHoursFor(uc.id),
+        productSessions, productHours,
         sessionsThisWeek: thisWeek.get(uc.id) ?? 0,
         hiddenActivity: hidden.has(uc.id),
       },
       estimated: { hoursRecovered },
-      series,
+      series: seriesFor(uc.id, series),
     };
   }));
 
   const allWorkflowsUnranked: GovernanceWorkflow[] = await Promise.all(workflowsRaw.map(async uc => {
-    const { series, impactRows } = await buildSeries(uc.id, windowStarts);
-    const distinctUsers = await getWindowDistinctUsers(uc.id, windowStarts);
-    const measuredHours = secsToHours(sumNullable(impactRows, ['measured_duration_secs']));
+    const { series: allSeries, impactRows } = await buildSeries(uc.id, windowStarts);
+    const series = seriesFor(uc.id, allSeries);
+    const distinctUsers = await getWindowDistinctUsers(uc.id, windowStarts, shown);
+    const measuredHours = timeFor(uc.id, impactRows).hours;
     // frictionCount removed: a raw 13-week count
     // with no rate/baseline invited unsupported conclusions; the weekly
     // friction columns are still collected.

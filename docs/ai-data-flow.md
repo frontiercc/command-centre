@@ -266,7 +266,7 @@ No prompt text is sent. Alerts it proposes are filtered to the alert types you h
 
 ### Use case session judging
 
-Each finished Claude Cowork, ChatGPT, Claude Code or Codex session (idle 30 minutes, within the last 13 weeks) in a department with live use cases is judged once. The judgement decides which, if any, of that department's use cases the session is an instance of. It is judged again when the session gains new activity or those use cases change.
+Each finished Claude Cowork, Claude Chat, ChatGPT, Claude Code or Codex session (idle 30 minutes, within the last 13 weeks) in a department with live use cases is judged once. The judgement decides which, if any, of that department's use cases the session is an instance of. It is judged again when the session gains new activity or those use cases change. Claude Chat conversations that ended more than a day ago, such as history just imported or read again because a use case changed, are read after everything else, newest first and at most 2,000 a day (about 200 calls), so a large hub's history is sent over several days. One whose reply could not be read counts towards that day's 2,000.
 
 A call covers up to ten sessions and carries:
 
@@ -282,7 +282,7 @@ The reply is constrained to a JSON schema, with extended thinking off. Models th
 
 ### Process mining
 
-Every seven days, Command Centre reads each department's recent prompts to suggest specific, recurring processes. Each read sends up to 120 cleaned prompts of 600 characters, sampled across the window with a limit per person, and up to six reads per department per surface (Work: Claude Cowork and ChatGPT; Code: Claude Code and Codex) depending on volume. A cross-department pass makes four further reads of up to 120 prompts, each labelled with its department name, never a person. Each session's first excerpt may carry the same file-name and connector-action clues as session judging. Previously proposed titles are included so that dismissed work is not proposed again.
+Every seven days, Command Centre reads each department's recent prompts to suggest specific, recurring processes. Each read sends up to 120 cleaned prompts of 600 characters, sampled across the window with a limit per person, and up to six reads per department per surface (Work: Claude Cowork, Claude Chat and ChatGPT; Code: Claude Code and Codex) depending on volume. A cross-department pass makes four further reads of up to 120 prompts, each labelled with its department name, never a person. Each session's first excerpt may carry the same file-name and connector-action clues as session judging. Previously proposed titles are included so that dismissed work is not proposed again.
 
 Replies are schema-constrained with thinking off (on models that cannot turn it off, such as the newest Opus, at low effort). A proposal is discarded if:
 
@@ -311,7 +311,7 @@ From a confirmed use case, an administrator or manager can draft an Agent Skill.
 - the story, rhythm and delegation depth from its mined suggestion, where there is one;
 - the skill and connector names observed in its sessions;
 - the digit sequences that appear in the excerpts;
-- up to 60 cleaned excerpts of 600 characters (at most ten per person) from Work sessions already matched to the use case, in Claude Cowork or ChatGPT. Each is dated to the day, labelled by person as A, B, C and marked if it is a follow-up.
+- up to 60 cleaned excerpts of 600 characters (at most ten per person) from Work sessions already matched to the use case, in Claude Cowork, Claude Chat or ChatGPT. Each is dated to the day, labelled by person as A, B, C and marked if it is a follow-up.
 
 Measured usage counts are not sent; the message states only how many excerpts it carries.
 
@@ -344,7 +344,7 @@ With the same key, Command Centre also reads Claude Cowork sessions (in Anthropi
 
 It discards the rest of the transcript once read: the rest of each reply, tool inputs and results, and the text Claude's apps add to a session themselves. Anthropic's export does not mark which messages a person typed, so Command Centre removes a helper agent's instructions (which Claude writes into its own tool call) and recognises the text Claude Code and Claude Cowork add by how it starts. Where telemetry saw the session, telemetry decides which prompts count: Command Centre fills the words into a prompt that telemetry sent redacted, adds the reply's opening, and keeps nothing else from the transcript. Each prompt is matched to telemetry's copy, so it is stored once. Claude Cowork does not say which telemetry session a transcript belongs to, so a prompt that cannot be matched with certainty is kept, and can occasionally be counted twice. Claude Code's own telemetry can also send reply text (`OTEL_LOG_ASSISTANT_RESPONSES`, see [Connect Claude](connect-claude.md)), and so can Claude Cowork's; the same 50 words are kept from either. Reply openings are checked for personal data and raise an alert like a prompt. They are sent to Claude for two features: masked, for [Did the AI's answers work first time?](#did-the-ais-answers-work-first-time); and as written, for the personal-data confirmation, when one matches a pattern that needs confirming
 
-Within Command Centre, Claude Chat prompts are part of Work Pulse: the Work classifier sorts each one into a tier and a kind of work, and a conversation with Tier 3 work can receive a session description. Both calls are described above and send the prompt masked. The intent severity assessment also sends prompt text, and a governance report can carry that assessment's reasoning, which may quote the prompt. Claude Chat prompts are not judged against use cases or mined for processes.
+Within Command Centre, Claude Chat prompts are part of Work Pulse: the Work classifier sorts each one into a tier and a kind of work, and a conversation with Tier 3 work can receive a session description. Both calls are described above and send the prompt masked. The intent severity assessment also sends prompt text, and a governance report can carry that assessment's reasoning, which may quote the prompt. With Use Cases on, Claude Chat prompts are also sent, cleaned, for use case session judging, process mining and skill drafting, unless its content switch is off.
 
 ## Agent actions
 

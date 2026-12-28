@@ -5,7 +5,7 @@
  * Who is doing a use case, judged by the work.
  *
  * For each finished session (idle 30 minutes): Claude Cowork and ChatGPT as Work,
- * Claude Code and Codex as Code; whose person's
+ * Claude Code and Codex as Code, Claude Chat as Chat; whose person's
  * department has live use cases (confirmed or candidate; a use case with no
  * department applies to everyone), a model reads up to six of the session's
  * prompts, cleaned and spread across the session, plus the tools used, and
@@ -36,7 +36,7 @@ import { schema } from '@/lib/db/schema';
 import { BULK_CALL_OPTIONS, countsAsTry, inTurn, READERS, runBulkCalls, runError } from '@/lib/anthropic/bulk-calls';
 import { weekStart } from '@/lib/pulse/period';
 import { chunk, recomputeWeekImpact } from '@/lib/usecases/impact-rollup';
-import { cleanPromptText, formatClues, stripIdentity } from '@/lib/usecases/prompt-text';
+import { cleanPromptText, formatClues, PROMPT_READ_CHARS, stripIdentity } from '@/lib/usecases/prompt-text';
 import { loadSessionClues } from '@/lib/usecases/process-corpus';
 import { listUseCases, type UseCase } from '@/lib/usecases/queries';
 import { addSessionMatch, refreshWeekFromJunction, removeSessionMatches } from '@/lib/usecases/weeks';
@@ -49,6 +49,12 @@ export const JUDGE_WINDOW_DAYS = 91; // 13 weeks: the governance window, and the
 /** Sessions read together: loaded, judged and saved before the next ones. */
 export const JUDGE_AT_A_TIME = 400;
 export const JUDGE_BATCH = 10;
+/**
+ * Claude Chat conversations that ended more than a day ago, read in a day: about 200 calls. Those that
+ * finish while the hub is running are read within the hour, so older ones are history just imported,
+ * or being read again because a use case changed, and a large hub's are spread over days.
+ */
+export const CHAT_BACKLOG_A_DAY = 2000;
 export const JUDGE_MAX_TOKENS = 4000;
 const PROMPTS_PER_SESSION = 6;
 const PROMPT_CHARS = 400;
@@ -149,7 +155,7 @@ export function isCodifiedSkill(skillName: string, telemetryName: string): boole
 interface LiveUseCase { uc: UseCase; cand: JudgeCandidate; skillName: string | null }
 
 interface ReadySession {
-  surface: 'cowork' | 'code';
+  surface: 'cowork' | 'code' | 'chat';
   session_id: string;
   user_id: string;
   dept: string | null;
@@ -157,7 +163,12 @@ interface ReadySession {
   last_at: number;
   j_ids: string | null;
   j_skill: string | null;
+  /** A Claude Chat conversation that ended more than a day ago. */
+  backlog: boolean;
 }
+
+/** How many Claude Chat conversations of the backlog may still be read today. */
+export interface ChatBacklog { room: number }
 
 export interface JudgeRunResult {
   considered: number;
@@ -204,7 +215,7 @@ function candidateSets(live: LiveUseCase[]): { of: (surface: string, dept: strin
   const sets = new Map<string, CandidateSet>();
   const rows: Array<{ surface: string; dept: string | null; key: string; count: number }> = [];
   const id = (surface: string, dept: string | null) => JSON.stringify([surface, dept]);
-  for (const surface of ['cowork', 'code']) {
+  for (const surface of ['cowork', 'code', 'chat']) {
     for (const dept of [null, ...depts]) {
       const cands = candidatesFor(live, dept, surface);
       const key = candidateKey(cands.map(c => c.cand));
@@ -220,14 +231,29 @@ function candidateSets(live: LiveUseCase[]): { of: (surface: string, dept: strin
  * activity, judged against use cases that have since changed, or recorded
  * without a model answer (content was off, or no key) now that Claude can read it. A session with no use case to
  * judge against counts only while it still holds an earlier match to undo.
+ * Claude Chat conversations that ended more than a day ago come last, and only as many as there is room for.
  */
-async function loadWaitingSessions(nowS: number, sets: ReturnType<typeof candidateSets>['rows'], canRead: boolean, skip: ReadonlySet<string>): Promise<ReadySession[]> {
+export async function loadWaitingSessions(nowS: number, sets: ReturnType<typeof candidateSets>['rows'], canRead: boolean, skip: ReadonlySet<string>, chat: ChatBacklog): Promise<ReadySession[]> {
   const client = await getTypedClient();
   const since = nowS - JUDGE_WINDOW_DAYS * 86400;
   const idleBefore = nowS - JUDGE_IDLE_SECS;
-  const known = sql.join(sets.map(k => sql`(${k.surface}::text, ${k.dept}::text, ${k.key}::text, ${k.count}::int)`), sql`, `);
-  const rows = await rawAll<Record<string, unknown>>(client, sql`
-    WITH k (surface, dept, key, n) AS (VALUES ${known}),
+  // Looked up by surface and department in the query: named departments, and everyone else's set.
+  const named: Record<string, Record<string, { key: string; n: number }>> = {};
+  const rest: Record<string, { key: string; n: number }> = {};
+  for (const k of sets) {
+    if (k.dept === null) rest[k.surface] = { key: k.key, n: k.count };
+    else (named[k.surface] ??= {})[k.dept] = { key: k.key, n: k.count };
+  }
+  const backlogRoom = canRead ? chat.room : JUDGE_AT_A_TIME;
+  const query = sql`
+    WITH chat AS MATERIALIZED (
+      -- Claude Chat conversations have no session row: their times are their prompts'.
+      SELECT session_id, MIN(user_id) AS user_id, MAX(occurred_at) AS last_at
+        FROM cowork_messages
+       WHERE surface = 'chat' AND message_type = 'cowork_user_message' AND occurred_at >= ${since}
+         AND user_id IS NOT NULL AND session_id IS NOT NULL
+       GROUP BY session_id
+    ),
     s AS (
       SELECT 'cowork' AS surface, session_id, user_id, first_event_at AS first_at, last_event_at AS last_at
         FROM cowork_session_stats
@@ -242,29 +268,49 @@ async function loadWaitingSessions(nowS: number, sets: ReturnType<typeof candida
       SELECT 'cowork', session_id, user_id, first_at, last_at
         FROM chatgpt_session_time
        WHERE last_at >= ${since} AND last_at < ${idleBefore}
+      UNION ALL
+      SELECT 'chat', session_id, user_id, NULL, last_at FROM chat WHERE last_at < ${idleBefore}
     ),
-    people AS (
+    people AS MATERIALIZED (
       -- One department a person, also when two accounts are linked to them:
       -- two would have the session judged against each in turn, for ever.
       SELECT u.id, COALESCE(MIN(NULLIF(TRIM(au.department), '')), NULLIF(TRIM(MIN(u.department)), '')) AS dept
         FROM users u LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id
        GROUP BY u.id
+    ),
+    placed AS (
+      SELECT s.surface, s.session_id, s.user_id, s.first_at, s.last_at, p.dept,
+             COALESCE(${JSON.stringify(named)}::jsonb -> s.surface -> p.dept, ${JSON.stringify(rest)}::jsonb -> s.surface) AS k
+        FROM s LEFT JOIN people p ON p.id = s.user_id
+      OFFSET 0
+    ),
+    waiting AS MATERIALIZED (
+      SELECT s.surface, s.session_id, s.user_id, s.first_at, s.last_at, s.dept, j.use_case_ids AS j_ids, j.skill_matched_ids AS j_skill,
+             s.surface = 'chat' AND s.last_at < ${nowS - 86400} AS backlog
+        FROM placed s
+        LEFT JOIN use_case_session_judgements j ON j.session_id = s.session_id
+       WHERE ((s.k ->> 'n')::int > 0 OR COALESCE(j.use_case_ids, '[]') <> '[]' OR COALESCE(j.skill_matched_ids, '[]') <> '[]')
+         AND (j.last_event_at IS NULL OR j.last_event_at < s.last_at OR j.candidate_key IS DISTINCT FROM (s.k ->> 'key')
+              OR (${canRead} AND j.model IS NULL AND COALESCE(j.prompt_count, 0) > 0 AND (s.k ->> 'n')::int > 0))
+         ${skip.size ? sql`AND s.session_id <> ALL(${sql.param([...skip])}::text[])` : sql``}
     )
-    SELECT s.surface, s.session_id, s.user_id, COALESCE(s.first_at, s.last_at) AS first_at, s.last_at, p.dept,
-           j.use_case_ids AS j_ids, j.skill_matched_ids AS j_skill
-      FROM s
-      LEFT JOIN people p ON p.id = s.user_id
-      LEFT JOIN k named ON named.surface = s.surface AND named.dept = p.dept
-      JOIN k rest ON rest.surface = s.surface AND rest.dept IS NULL
-      LEFT JOIN use_case_session_judgements j ON j.session_id = s.session_id
-     WHERE (COALESCE(named.n, rest.n) > 0 OR COALESCE(j.use_case_ids, '[]') <> '[]' OR COALESCE(j.skill_matched_ids, '[]') <> '[]')
-       AND (j.last_event_at IS NULL OR j.last_event_at < s.last_at OR j.candidate_key IS DISTINCT FROM COALESCE(named.key, rest.key)
-            OR (${canRead} AND j.model IS NULL AND COALESCE(j.prompt_count, 0) > 0 AND COALESCE(named.n, rest.n) > 0))
-       ${skip.size ? sql`AND s.session_id <> ALL(${sql.param([...skip])}::text[])` : sql``}
-     ORDER BY s.last_at DESC
-     LIMIT ${JUDGE_AT_A_TIME}`);
+    SELECT w.surface, w.session_id, w.user_id, w.last_at, w.dept, w.j_ids, w.j_skill, w.backlog,
+           COALESCE(w.first_at, (SELECT MIN(m.occurred_at) FROM cowork_messages m
+             WHERE w.surface = 'chat' AND m.session_id = w.session_id AND m.surface = 'chat' AND m.message_type = 'cowork_user_message'), w.last_at) AS first_at
+      FROM ((SELECT * FROM waiting WHERE NOT backlog ORDER BY last_at DESC LIMIT ${JUDGE_AT_A_TIME})
+            UNION ALL
+            (SELECT * FROM waiting WHERE backlog ORDER BY last_at DESC LIMIT ${backlogRoom})) w
+     ORDER BY w.backlog, w.last_at DESC
+     LIMIT ${JUDGE_AT_A_TIME}`;
+  // Postgres cannot tell how many chats the first step gives, and could join them to every person in
+  // turn, for minutes. Without nested loops it reads each table once. Compiling the query (jit) takes longer than running it.
+  const rows = await client.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL enable_nestloop = off`);
+    await tx.execute(sql`SET LOCAL jit = off`);
+    return rawAll<Record<string, unknown>>(tx, query);
+  });
   return rows.map(r => ({
-    surface: r.surface === 'code' ? 'code' : 'cowork',
+    surface: r.surface as ReadySession['surface'],
     session_id: String(r.session_id),
     user_id: String(r.user_id),
     dept: r.dept == null ? null : String(r.dept),
@@ -272,6 +318,7 @@ async function loadWaitingSessions(nowS: number, sets: ReturnType<typeof candida
     last_at: Number(r.last_at),
     j_ids: r.j_ids == null ? null : String(r.j_ids),
     j_skill: r.j_skill == null ? null : String(r.j_skill),
+    backlog: r.backlog === true,
   }));
 }
 
@@ -281,7 +328,8 @@ async function sessionsStillThere(ids: string[]): Promise<Set<string>> {
   const rows = await rawAll<{ session_id: string }>(client, sql`
     SELECT session_id FROM cowork_session_stats WHERE session_id = ANY(${list})
     UNION SELECT session_id FROM code_session_stats WHERE session_id = ANY(${list})
-    UNION SELECT session_id FROM chatgpt_session_time WHERE session_id = ANY(${list})`);
+    UNION SELECT session_id FROM chatgpt_session_time WHERE session_id = ANY(${list})
+    UNION SELECT session_id FROM cowork_messages WHERE surface = 'chat' AND session_id = ANY(${list})`);
   return new Set(rows.map(r => r.session_id));
 }
 
@@ -292,7 +340,7 @@ async function loadPromptsAndTools(sessionIds: string[]): Promise<{ prompts: Map
   for (const ids of chunk(sessionIds, IN_CHUNK)) {
     const cm = schema.coworkMessages;
     const rows = await client
-      .select({ session_id: cm.session_id, content: cm.content_full, at: cm.occurred_at })
+      .select({ session_id: cm.session_id, content: sql<string | null>`LEFT(${cm.content_full}, ${PROMPT_READ_CHARS})`, at: cm.occurred_at })
       .from(cm)
       .where(and(
         inArray(cm.session_id, ids),
@@ -333,9 +381,10 @@ export async function runUseCaseJudgeJob(opts?: { nowS?: number; mayContinue?: (
   const mayContinue = opts?.mayContinue ?? (() => true);
   const result: JudgeRunResult = { considered: 0, judged: 0, matchedSessions: 0, failedBatches: 0, more: false };
   const tried = new Set<string>(); // each session once a run, whatever came of it
+  const chat: ChatBacklog = { room: await chatBacklogRoom(nowS) };
   while (!result.apiError) {
     if ((await getConfigValue('useCasesEnabled')) !== 'true') break;
-    const { taken, left } = await judgeNextSessions(nowS, mayContinue, tried, result);
+    const { taken, left } = await judgeNextSessions(nowS, mayContinue, tried, result, chat);
     if (left || !mayContinue()) { result.more = left || taken === JUDGE_AT_A_TIME; break; }
     if (taken < JUDGE_AT_A_TIME) break;
   }
@@ -345,8 +394,16 @@ export async function runUseCaseJudgeJob(opts?: { nowS?: number; mayContinue?: (
   return result;
 }
 
+const utcDay = (nowS: number) => new Date(nowS * 1000).toISOString().slice(0, 10);
+
+/** How many of today's CHAT_BACKLOG_A_DAY are left. Kept as "day:count", counted when sent, so a reply that could not be read counts too. */
+async function chatBacklogRoom(nowS: number): Promise<number> {
+  const [day, n] = ((await getConfigValue('useCaseJudgeChatRead')) ?? '').split(':');
+  return Math.max(0, CHAT_BACKLOG_A_DAY - (day === utcDay(nowS) ? Number(n) || 0 : 0));
+}
+
 /** Judges and saves the next JUDGE_AT_A_TIME waiting sessions: how many there were, and whether time ran out before all were read. */
-async function judgeNextSessions(nowS: number, mayContinue: () => boolean, tried: Set<string>, result: JudgeRunResult): Promise<{ taken: number; left: boolean }> {
+async function judgeNextSessions(nowS: number, mayContinue: () => boolean, tried: Set<string>, result: JudgeRunResult, chat: ChatBacklog): Promise<{ taken: number; left: boolean }> {
   // Read afresh each time: a use case added or reworded during a long run counts from here on.
   const cfg = await getAllConfig() as unknown as Record<string, string | undefined>;
   const contentOn = cfg.useCasesSuggestUseContent === 'true';
@@ -354,7 +411,7 @@ async function judgeNextSessions(nowS: number, mayContinue: () => boolean, tried
   const apiKey = contentOn ? await getClaudeCredential() : '';
   const sets = candidateSets(await loadLiveUseCases());
 
-  const todo = (await loadWaitingSessions(nowS, sets.rows, !!apiKey, tried)).map(s => ({
+  const todo = (await loadWaitingSessions(nowS, sets.rows, !!apiKey, tried, chat)).map(s => ({
     s, ...sets.of(s.surface, s.dept), prev: [...new Set([...parseIds(s.j_ids), ...parseIds(s.j_skill)])],
   }));
   if (todo.length === 0) return { taken: 0, left: false };
@@ -406,6 +463,12 @@ async function judgeNextSessions(nowS: number, mayContinue: () => boolean, tried
     unread = run.unsent; // a few quick refusals can stop a run that others then answered
   }
 
+  const backlogRead = batches.filter(b => !unread.includes(b)).flatMap(b => b.sessions).filter(t => t.s.backlog).length;
+  if (backlogRead > 0) {
+    chat.room -= backlogRead;
+    await setConfigValue('useCaseJudgeChatRead', `${utcDay(nowS)}:${CHAT_BACKLOG_A_DAY - chat.room}`);
+  }
+
   // Write: the judgement row first (week recounts read its prompt count), then the weekly matches.
   const touched = new Map<string, Set<number>>();
   const touch = (uc: string, wk: number) => { const s = touched.get(uc) ?? new Set<number>(); s.add(wk); touched.set(uc, s); };
@@ -448,8 +511,7 @@ async function judgeNextSessions(nowS: number, mayContinue: () => boolean, tried
       for (const w of await removeSessionMatches(uc, t.s.session_id)) touch(uc, w);
     }
     for (const uc of next) {
-      await addSessionMatch(uc, wk, t.s.user_id, t.s.session_id);
-      touch(uc, wk);
+      touch(uc, await addSessionMatch(uc, wk, t.s.user_id, t.s.session_id));
     }
     if (v.judged) result.judged++;
     if (next.length) result.matchedSessions++;

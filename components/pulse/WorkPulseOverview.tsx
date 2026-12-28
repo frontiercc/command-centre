@@ -290,12 +290,13 @@ interface Candidate { id: number; title: string; detected_at: number; department
 
 /** `confirmedRecent` is the number confirmed in the last 30 days, by the date each was confirmed (the signals panel's figure). */
 export function NewWaysOfWorking({ confirmedTotal, confirmedRecent, vendor }: { confirmedTotal: number | null; confirmedRecent: number; vendor: Vendor }) {
-  const [list, setList] = useState<Candidate[] | null>(null);
+  const [list, setList] = useState<Candidate[] | null | 'failed'>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const load = () => fetch(`/api/pulse/capabilities?vendor=${vendor}`).then(r => (r.ok ? r.json() : null)).then(d => setList(d?.candidates ?? [])).catch(() => setList([]));
+  const load = () => fetch(`/api/pulse/capabilities?vendor=${vendor}`).then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then(d => setList(Array.isArray(d?.candidates) ? d.candidates : 'failed')).catch(() => setList('failed'));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [vendor]);
   if (list === null) return null;
+  if (list === 'failed') return <Frame title="New ways of working" note={NEW_WAYS_OF_WORKING}><Muted>{LOAD_FAILED}</Muted></Frame>;
   const act = async (id: number, action: 'confirm' | 'dismiss') => {
     setBusy(id);
     await fetch('/api/pulse/capabilities', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, action }) }).catch(() => {});

@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { groupFor, groupsFrom, groupsByTeam, peopleFrom, totalSessions, type Person, type WorkData } from '@/lib/pulse/cowork/work-groups';
 import { evenings, keyPeople, outOfHours, rolloutsFrom, standardJobs, timeFreed } from '@/lib/pulse/cowork/so-what-finds';
 import {
-  backfillCard, buildSoWhat, EVERYONE, eveningsCard, followUpSentence, hireCard, measureSentence, timeFreedCard,
+  backfillCard, buildSoWhat, EVERYONE, eveningsCard, expandCard, keyPeopleCard, rarelyUsedCard, followUpSentence, hireCard, measureSentence, timeFreedCard,
   refusalFor, standardJobCard, workDecisions, DECISION_PREFIX, MAX_FOUND,
 } from '@/lib/pulse/cowork/so-what';
 import { hoursRows, jobRows, promptRows, sessionKinds, type OnePrompt } from './helpers/work-rows';
@@ -129,9 +129,32 @@ describe('the hire and replace cards', () => {
     const c = hireCard(team({ deep: 1 }), 2, undefined, NOW);
     expect(c.refusal).not.toBeNull();
   });
+  it('refuses when neither group made anything, rather than approving on 0% against 0%', () => {
+    const g = team({ deepProduced: 0, shallowProduced: 0 });
+    expect(g.verdict).toBe('no_output');
+    expect(g.gap).toBeNull();
+    for (const c of [hireCard(g, 2, undefined, NOW), backfillCard(g, undefined, NOW)]) {
+      expect(c.refusal).toBe('There is nothing to compare: no session in either group made something in the last 30 days.');
+      expect(c.headline).not.toMatch(/Approve|Replace/);
+    }
+    // One group with something made is still a comparison.
+    expect(team({ deepProduced: 0, shallowProduced: 1 }).verdict).toBe('ok');
+  });
   it('says replace them when nothing in the team makes up the difference', () => {
     expect(backfillCard(team({ deepProduced: 2, shallowProduced: 2 }), undefined, NOW).headline).toBe('Someone has left Finance. Replace them.');
     expect(backfillCard(team(), undefined, NOW).recommended).toBe('hold');
+  });
+});
+
+describe('See the work behind this', () => {
+  it('opens the team it is about, and gives no link where no page shows that work', () => {
+    expect(hireCard(team(), 1, undefined, NOW).link).toBe('/pulse/dept?dept=Finance');
+    expect(backfillCard(team(), undefined, NOW).link).toBe('/pulse/dept?dept=Finance');
+    expect(keyPeopleCard({ department: 'R&D', people: 6, holders: 1, share: 0.7, soloKinds: 0 }, undefined, NOW).link).toBe('/pulse/coaching?department=R%26D');
+    expect(expandCard([{ month: '2023-10', people: 6, reached: 4, weeksToHalf: 3 }], undefined, NOW)!.link).toBeNull();
+    expect(rarelyUsedCard({ people: 5, costAMonth: null, days: 90 }, undefined, NOW).link).toBeNull();
+    expect(timeFreedCard({ department: 'Finance', taskType: 'analysis', label: 'analysis', people: 4, beforeMinutes: 30, nowMinutes: 10, beforeFrom: NOW - 90 * DAY, sessions: 20, hoursAMonth: 6 }, undefined, NOW).link).toBeNull();
+    expect(eveningsCard({ department: 'Finance', people: 6, peopleOutOfHours: 4, share: 0.4, orgShare: 0.1, timezone: 'Europe/London' }, undefined, NOW).link).toBeNull();
   });
 });
 

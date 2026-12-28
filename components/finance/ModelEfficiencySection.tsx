@@ -32,7 +32,7 @@ import { formatModelLabel } from '@/lib/pulse/code/model-label';
 import { Panel, Tag, Pill, T, Segmented, Notice, Muted, SubHead, cx, LOAD_FAILED } from '@/components/precision/ui';
 import { compactTokens, tokensText } from '@/lib/ui/tokens';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
-import { usdWhole } from '@/lib/finance/spend-review-format';
+import { LONG_PROMPTS_COST, LONG_PROMPTS_RATE, usdWhole } from '@/lib/finance/spend-review-format';
 
 /** A surface's name in this box. With OpenAI connected, Claude's say Claude. */
 function surfaceLabel(surface: Surface, openai: boolean): string {
@@ -197,7 +197,7 @@ function ActivityTableRow({
   );
 }
 
-function OpportunityCard({ activity }: { activity: ActivityRow }) {
+export function OpportunityCard({ activity }: { activity: ActivityRow }) {
   const flag = activity.flag;
   if (!flag) return null;
   return (
@@ -209,6 +209,13 @@ function OpportunityCard({ activity }: { activity: ActivityRow }) {
       {flag.estCeilingUsd !== null && flag.targetModel ? (
         <p className="m-0 text-[13px] text-[#1F6F8B] tabular-nums">
           Up to about {usdWhole(flag.estCeilingUsd)} less on {prettyModel(flag.targetModel)} (estimate)
+          {flag.longPrompts && (
+            <span className="block text-[#8F8F8F]">
+              {flag.longPrompts === 'priced'
+                ? `Worked out at ${LONG_PROMPTS_RATE}, because much of this work re-reads long conversations.`
+                : `Its ${LONG_PROMPTS_COST}.`}
+            </span>
+          )}
         </p>
       ) : (
         <p className="m-0 text-[13px] text-[#8F8F8F]">Concentration only</p>
@@ -357,19 +364,23 @@ export function CostDrivers({ report, scope, noCacheWrite }: { report: CostDrive
   );
 }
 
-function EmptyState({ surface, period, openai }: { surface: Surface; period: string; openai: boolean }) {
+function EmptyState({ surface, month, openai }: { surface: Surface; month?: string; openai: boolean }) {
   return (
     <div className="p-4">
       <div className="border border-dashed border-[#DADADA] rounded-[14px] px-6 py-8 text-center">
         <p className="m-0 text-[14px] text-[#8F8F8F]">
-          No priced {surfaceLabel(surface, openai)} spend for {period}.
+          No priced {surfaceLabel(surface, openai)} spend {month ? `in ${month}` : 'this month'}.
         </p>
       </div>
     </div>
   );
 }
 
-export default function ModelEfficiencySection({ period }: { period: string }) {
+export default function ModelEfficiencySection({ period, month }: {
+  period: string;
+  /** The past month shown ("October 2026"); absent for this month. */
+  month?: string;
+}) {
   // Tabs follow what is connected: Claude's when Claude is (or nothing yet), ChatGPT and Codex when OpenAI is.
   const connected = useConnectedProducts();
   const openai = !!connected?.openai;
@@ -415,7 +426,7 @@ export default function ModelEfficiencySection({ period }: { period: string }) {
   }, [surface, period]);
 
   if (notEnabled) return null;
-  if (!report && !loading) return <Panel title="Model efficiency"><Muted>{failed ? LOAD_FAILED : 'Nothing to show for this month yet.'}</Muted></Panel>;
+  if (!report && !loading) return <Panel title="Model efficiency"><Muted>{failed ? LOAD_FAILED : month ? `Nothing to show for ${month}.` : 'Nothing to show for this month yet.'}</Muted></Panel>;
 
   const belowVolumeKeys = new Set((report?.belowVolume ?? []).map((b) => b.key));
   const opportunities = (report?.activities ?? []).filter((a) => a.flag && !a.flag.suppressedReason);
@@ -437,7 +448,7 @@ export default function ModelEfficiencySection({ period }: { period: string }) {
     >
       {loading && <p className="m-0 p-6 text-center text-[13px] text-[#8F8F8F]">Loading…</p>}
 
-      {!loading && report && !report.hasData && <EmptyState surface={surface} period={period} openai={openai} />}
+      {!loading && report && !report.hasData && <EmptyState surface={surface} month={month} openai={openai} />}
 
       {!loading && report && report.hasData && (
         <>

@@ -93,12 +93,8 @@ async function runSpec(): Promise<void> {
     expect(rows.find(r => r.product === 'cowork')!.meaningfulPct).toBeNull();
     expect(rows.find(r => r.product === 'excel')!.meaningfulPct).toBeNull();
 
-    // All products: people and sessions counted once; meaningful work equals the
-    // overview headline's own calculation; spend adds up.
-    const headline = await sql.get<{ pct: number }>(
-      `SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE tier >= 2) / COUNT(*)) AS pct FROM pulse_classifications WHERE classified_at >= ? AND classifier_status = 'classified'`,
-      [nowS - 30 * 86400]);
-    expect(built.total.meaningfulPct).toBe(Number(headline!.pct));
+    // All products: people and sessions counted once; meaningful work covers
+    // every judged prompt typed in the window; spend adds up.
     expect(built.total.meaningfulPct).toBe(50);
     // App users: once per product used (the Office person used three apps), so the column adds up.
     expect(built.total.people).toBe(rows.reduce((n, r) => n + r.people, 0));
@@ -140,6 +136,13 @@ async function runSpec(): Promise<void> {
     expect(judged.rows.find(r => r.product === 'cowork')!.meaningfulPct).toBe(80);
     expect(judged.rows.find(r => r.product === 'word')!.meaningfulPct).toBeNull();
     expect(judged.total.meaningfulPct).toBe(83);
+
+    // A prompt typed before the window and only judged now is not this window's work.
+    await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, source, content_full, occurred_at) VALUES ('cw-late', 'old-s', 'cw-user', 'cowork_user_message', 'cowork', 'otel', 'Old task', ?)`, [nowS - 40 * 86400]);
+    await sql.run(`INSERT INTO pulse_classifications (cowork_message_id, user_id, tier, task_type, classifier_confidence, classifier_model, classified_at) VALUES ('cw-late', 'cw-user', 1, 'basic_drafting', 0.9, 'test', ?)`, [nowS]);
+    const late = (await buildByProduct())!;
+    expect(late.rows.find(r => r.product === 'cowork')!.meaningfulPct).toBe(80);
+    expect(late.total.meaningfulPct).toBe(83);
 
     // The briefings' "where the work happened" reads the same sessions, per department.
     const { readWorkByProduct, workByProductFacts } = await import('@/lib/pulse/briefings/work-by-product');

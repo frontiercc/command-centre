@@ -3,6 +3,8 @@
 
 // The shapes of a model efficiency report: surfaces, activities, models and flags.
 
+import type { LongPrompts } from '@/lib/finance/spend-review-format';
+
 /**
  * Claude Code and Claude Cowork, plus Codex (priced per turn, judged on Claude
  * Code's kinds of work) and ChatGPT (each hour's cost shared across that
@@ -37,6 +39,8 @@ export interface OpportunityFlag {
   premiumShare: number;
   targetModel: string | null;
   estCeilingUsd: number | null;
+  /** Only with an estimate towards Claude Haiku 5.5, whose long prompts cost five times as much. */
+  longPrompts?: LongPrompts;
   shareBasedOnly?: true;
   suppressedReason?: 'high_friction' | 'low_volume';
 }

@@ -15,6 +15,7 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { wholeMonths } from '@/lib/finance/months';
 import { buildChargeback } from '@/lib/finance/chargeback';
+import { errorResponse } from '@/lib/api/errors';
 import { forgetKeptFigures } from '@/lib/kept-figures';
 
 export const dynamic = 'force-dynamic';
@@ -43,7 +44,14 @@ export async function POST(request: NextRequest) {
   }
 
   // Compute the report fresh (period is not closed → buildChargeback recomputes), then freeze it.
-  const report = await buildChargeback(period);
+  // It throws when any product cannot be read, so a part total is never frozen.
+  let report: Awaited<ReturnType<typeof buildChargeback>>;
+  try {
+    report = await buildChargeback(period);
+  } catch (err) {
+    await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'finance/chargeback', action: 'WRITE', outcome: 'failure', detail: `close ${period}` });
+    return errorResponse('api/finance/chargeback/close', err, { status: 503, message: "Some of this month's spend could not be read, so the month was not closed. Try again." });
+  }
   const now = Math.floor(Date.now() / 1000);
   const closedReport = { ...report, status: 'closed' as const, closedAt: now };
   const snapshotJson = JSON.stringify(closedReport);

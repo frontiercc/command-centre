@@ -16,6 +16,7 @@ import { detectPiiWithMatches, type PiiMatch } from '@/lib/pii/detect';
 import { needsConfirmation } from '@/lib/pii/confirm-scope';
 import { confirmPiiMatch, type PiiVerdict } from '@/lib/pii/confirm';
 import { applyPiiVerdicts } from '@/lib/pii/flag-reason';
+import { intentProductLabel } from './intent-alerts';
 import { piiAlertExplanation } from './plain-text';
 
 // ── Severity mapping: PII type → alert severity ──────────────────────────
@@ -77,8 +78,8 @@ export function cutWhole(text: string, max: number): string {
  * Create PII alerts with 24h dedup via ->> on raw_evidence.
  * Used by OTel receiver to handle at-least-once delivery semantics.
  *
- * For each match, checks if an alert with the same pii_type was created
- * in the last 24h. If yes, skips it (dedup). If no, creates a new alert
+ * For each match, checks if an alert with the same pii_type from the same
+ * tool was created in the last 24h. If yes, skips it (dedup). If no, creates a new alert
  * with verifiable evidence: the masked matched value plus surface +
  * message_id, so an alert can be traced back to the exact message rather
  * than just an arbitrary 200-char prefix of the source text.
@@ -95,7 +96,10 @@ export async function createPiiAlertsWithDedup(
   surface: string,
   /** Where the prompt came from, for the alert text: OTel unless another sync says otherwise. */
   via = 'OTel',
+  /** The tool it was typed in, by name; the Claude product of its surface when not given. */
+  product?: string | null,
 ): Promise<void> {
+  const tool = intentProductLabel(surface, product);
   const client = await getTypedClient();
   const a = schema.alerts;
   const piiTypeExpr = sql`raw_evidence ->> 'pii_type'`;
@@ -113,6 +117,11 @@ export async function createPiiAlertsWithDedup(
         eq(a.user_id, userId),
         eq(a.alert_type, 'policy'),
         sql`${piiTypeExpr} = ${piiType}`,
+        // One for each tool: a key pasted in Claude Cowork must not hide the same key pasted in
+        // Claude Code. An alert stored before alerts named the tool counts for every tool on its
+        // surface, so an update does not raise the last day's alerts again.
+        sql`(raw_evidence ->> 'product' = ${tool} OR (raw_evidence ->> 'product' IS NULL
+          AND COALESCE(raw_evidence ->> 'surface', ${surface}::text) = ${surface}::text))`,
         gte(a.generated_at, cutoff),
       ))
       .limit(1);
@@ -151,9 +160,10 @@ export async function createPiiAlertsWithDedup(
         severity,
         title,
         // Every title already ends "detected" (the fallback starts "PII detected").
-        explanation: piiAlertExplanation(title, via),
+        explanation: piiAlertExplanation(title, via, tool),
         raw_evidence: JSON.stringify({
           surface,
+          product: tool,
           message_id: messageId,
           pii_type: piiType,
           masked_value: masked,
@@ -226,6 +236,7 @@ export async function createPiiAlerts(
   messageId: string,
   sourceText?: string,
 ): Promise<void> {
+  const tool = intentProductLabel(surface);
   // If source text provided, run detection with masking for richer alerts
   if (sourceText) {
     const piiMatches = detectPiiWithMatches(sourceText);
@@ -239,8 +250,8 @@ export async function createPiiAlerts(
         alert_type: 'policy',
         severity,
         title,
-        explanation: piiAlertExplanation(title),
-        raw_evidence: JSON.stringify({ surface, message_id: messageId, pii_type: piiType, masked_value: masked }),
+        explanation: piiAlertExplanation(title, undefined, tool),
+        raw_evidence: JSON.stringify({ surface, product: tool, message_id: messageId, pii_type: piiType, masked_value: masked }),
       });
     }
     return;
@@ -262,8 +273,8 @@ export async function createPiiAlerts(
       alert_type: 'policy',
       severity,
       title,
-      explanation: piiAlertExplanation(title),
-      raw_evidence: JSON.stringify({ surface, message_id: messageId, pii_type: piiType }),
+      explanation: piiAlertExplanation(title, undefined, tool),
+      raw_evidence: JSON.stringify({ surface, product: tool, message_id: messageId, pii_type: piiType }),
     });
   }
 }

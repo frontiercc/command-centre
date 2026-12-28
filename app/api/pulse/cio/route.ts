@@ -86,13 +86,13 @@ async function buildCio(session: Awaited<ReturnType<typeof getAdminSession>>, se
   const round2 = (v: number | string | null | undefined): number | null =>
     v !== null && v !== undefined ? Math.round(Number(v) * 100) / 100 : null;
 
-  /** People with classified work between `from` and `to` (classified_at). */
+  /** People with classified work typed between `from` and `to`. */
   async function distinctPeople(v: Vendor, from: number, to?: number): Promise<number> {
     const rows = await client
       .select({ cnt: sql<number | string>`COUNT(DISTINCT ${pc.user_id})` })
       .from(pc)
       .innerJoin(cm, eq(cm.id, pc.cowork_message_id))
-      .where(and(gte(pc.classified_at, from), to !== undefined ? lt(pc.classified_at, to) : undefined,
+      .where(and(gte(pc.msg_occurred_at, from), to !== undefined ? lt(pc.msg_occurred_at, to) : undefined,
         eq(pc.classifier_status, 'classified'), messageVendor(v)));
     return Number(rows[0]?.cnt ?? 0);
   }
@@ -103,7 +103,7 @@ async function buildCio(session: Awaited<ReturnType<typeof getAdminSession>>, se
       .select({ tier: pc.tier, cnt: sql<number | string>`COUNT(*)` })
       .from(pc)
       .innerJoin(cm, eq(cm.id, pc.cowork_message_id))
-      .where(and(gte(pc.classified_at, from), to !== undefined ? lt(pc.classified_at, to) : undefined,
+      .where(and(gte(pc.msg_occurred_at, from), to !== undefined ? lt(pc.msg_occurred_at, to) : undefined,
         eq(pc.classifier_status, 'classified'), messageVendor(v)))
       .groupBy(pc.tier);
     const counts = { 1: 0, 2: 0, 3: 0 };
@@ -148,7 +148,7 @@ async function buildCio(session: Awaited<ReturnType<typeof getAdminSession>>, se
     .select({ user_id: pc.user_id, cnt: sql<number | string>`COUNT(*)` })
     .from(pc)
     .innerJoin(cm, eq(cm.id, pc.cowork_message_id))
-    .where(and(eq(pc.tier, 3), eq(pc.classifier_status, 'classified'), gte(pc.classified_at, fourteenDaysAgo), messageVendor(vendor)))
+    .where(and(eq(pc.tier, 3), eq(pc.classifier_status, 'classified'), gte(pc.msg_occurred_at, fourteenDaysAgo), messageVendor(vendor)))
     .groupBy(pc.user_id)
     .orderBy(desc(sql`COUNT(*)`));
 
