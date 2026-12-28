@@ -280,25 +280,25 @@ export default function AdminRiskPage() {
       <PageBody className="max-w-[1000px]">
 
         {/* Section 1: Detection Sensitivity */}
-        <Panel title="Detection sensitivity" subtitle="Controls the overall sensitivity of anomaly detection. This adjusts your numeric thresholds at runtime.">
+        <Panel title="Detection sensitivity" subtitle="How readily the daily AI check raises an alert.">
           <Field
             label="Sensitivity preset"
-            hint="Conservative multiplies your thresholds by 1.5× (higher bar, fewer alerts). Aggressive multiplies by 0.6× (lower bar, more alerts). Your saved threshold values remain unchanged."
+            hint="It also moves the Codex token multiplier below: 1.5× on Conservative, 0.6× on Aggressive. The spend, friction and finance limits are not affected."
           >
             <select
               value={sensitivity}
               onChange={e => setSensitivity(e.target.value)}
               className={cx(B.select, 'text-[14px] w-full sm:w-80')}
             >
-              <option value="conservative">Conservative: fewer alerts (1.5× thresholds)</option>
+              <option value="conservative">Conservative: fewer alerts</option>
               <option value="balanced">Balanced: default sensitivity</option>
-              <option value="aggressive">Aggressive: more alerts (0.6× thresholds)</option>
+              <option value="aggressive">Aggressive: more alerts</option>
             </select>
           </Field>
         </Panel>
 
         {/* Section 2: Threshold Configuration */}
-        <Panel title="Threshold configuration" subtitle="The base threshold for anomaly detection. The sensitivity preset above adjusts it at runtime.">
+        <Panel title="Threshold configuration" subtitle="The sensitivity preset above adjusts it.">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <Field
               label="Token consumption multiplier"
@@ -317,6 +317,11 @@ export default function AdminRiskPage() {
 
         {/* Section 3: Alert Type Toggles */}
         <Panel title="Alert types" subtitle="Enable or disable specific categories of alerts." flush>
+          <div className="px-4 pt-3 text-[13px] text-[#666666] leading-5">
+            <p className="m-0">The first four come from one AI check, once a day. It does not read prompts or replies.</p>
+            <p className="m-0">It reads what arrived since its last check, newest 100 of each: event counts by product, who was flagged and why, tool names and file paths, and Anthropic&apos;s activity feed. For Claude Chat it is the newest 50.</p>
+            <p className="m-0">It also reads each day&apos;s totals from Anthropic and the people whose use changed most{openaiConnected ? ', and Codex tokens and ChatGPT reply counts for the busiest 100 people' : ''}.</p>
+          </div>
           {allDisabled && (
             <div className="px-4 pt-3">
               <Notice tone="warn">
@@ -328,10 +333,10 @@ export default function AdminRiskPage() {
           <div className={allDisabled ? 'mt-1' : undefined}>
             {[
               { label: 'Anomaly detection', desc: 'Unusual usage patterns, token spikes, file access anomalies', value: anomalyEnabled, setter: setAnomalyEnabled },
-              { label: 'Policy violations', desc: 'Acceptable use policy breaches found by the daily AI check. Sensitive-data alerts are separate and always on.', value: policyEnabled, setter: setPolicyEnabled },
-              { label: 'Adoption concerns', desc: 'Shallow engagement, declining usage', value: adoptionEnabled, setter: setAdoptionEnabled },
-              { label: 'Risk alerts', desc: 'Possible security risks found by the daily AI check. Intent alerts are separate, and set under Intent Detection.', value: riskEnabled, setter: setRiskEnabled },
-              { label: 'Pulse capability confirmations', desc: 'Alert when a Work Pulse capability creation event is confirmed. Off by default, as these are already visible in the Pulse Capability Log.', value: pulseCapabilityEnabled, setter: setPulseCapabilityEnabled },
+              { label: 'Policy violations', desc: 'Activity the daily AI check thinks goes against your acceptable use policy. It does not read prompts, so it cannot find a breach in what somebody typed. Sensitive-data alerts are separate and always on.', value: policyEnabled, setter: setPolicyEnabled },
+              { label: 'Adoption concerns', desc: 'Lets the daily AI check raise an alert about adoption, though it is not told to look for anything in particular', value: adoptionEnabled, setter: setAdoptionEnabled },
+              { label: 'Risk alerts', desc: 'Possible security risks the daily AI check sees in that activity, not in prompts. Intent alerts are separate, and set under Intent Detection.', value: riskEnabled, setter: setRiskEnabled },
+              { label: 'New ways of working confirmed', desc: 'Alert when a new way of working is confirmed. Off by default, as they are listed on the Work Pulse Overview under All confirmed new ways of working.', value: pulseCapabilityEnabled, setter: setPulseCapabilityEnabled },
               { label: 'Finance reconciliation drift', desc: 'Command Centre\'s own spend estimate diverges from Anthropic\'s reported cost by more than the configured threshold (FinOps). Deterministic, no AI judgement.', value: financeDriftEnabled, setter: setFinanceDriftEnabled },
               { label: 'Use case at-risk', desc: 'A tracked use case that was piloting or adopted has gone quiet for several weeks (Use Cases lifecycle tracker). Deterministic, no AI judgement.', value: useCaseAlertEnabled, setter: setUseCaseAlertEnabled },
               { label: 'Developer Pulse: daily spend limit', desc: 'A user\'s Claude Code spend in the last 24 hours is over the daily limit below. Over twice the limit is high and goes to Slack or Teams if those alerts are on. Deterministic, no AI judgement.', value: codeCostSpikeEnabled, setter: setCodeCostSpikeEnabled },

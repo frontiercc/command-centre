@@ -11,7 +11,7 @@ import { schema } from '@/lib/db/schema';
 
 const DAY = 86400;
 /** People listed at most, busiest Codex output first: keeps the prompt bounded. */
-export const OPENAI_ACTIVITY_MAX_PEOPLE = 200;
+export const OPENAI_ACTIVITY_MAX_PEOPLE = 100;
 
 export interface OpenAiPersonActivity {
   user_id: string;

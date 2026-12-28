@@ -8,11 +8,11 @@
  * lib/pulse/coaching-core.ts, so both surfaces judge an action the same way.
  *
  *  - Where the team is: how much of its work is meaningful, how that compares with the organisation
- *    and with the floor an admin set, and how many people have hardly used it.
+ *    and with the floor an admin set, and how many of its people used it.
  *  - What to work on: what the sessions produced, the work it repeats with nothing shared behind
  *    it, and the kinds of work only one person does.
  *  - Who to learn from: the people getting the most out of it, named.
- *  - What to try: the actions those suggest, each tied to the figure it should move.
+ *  - What to try: the actions those suggest, with the figure each should move where there is one.
  */
 import type { CoworkCoachingFigures, CoworkTeamFigures } from '@/lib/pulse/cowork/coaching-figures';
 import { BEHIND_ORG, PRODUCED_NOTHING_SHARE } from '@/lib/pulse/cowork/coaching-figures';
@@ -21,10 +21,11 @@ import {
   planAction as corePlanAction, pastActions as corePastActions,
   type DoneRecord, type PlanAction, type Suggested, type MetricRules,
 } from '@/lib/pulse/coaching-core';
+import { USED_ONCE_LABEL } from '@/lib/pulse/targets-core';
 import type { TierNames } from '@/lib/pulse/tier-names';
 
 /** The figure an action is meant to move. */
-export type CoworkMetric = 'deep_share' | 'hardly_used_share' | 'produced_nothing_share';
+export type CoworkMetric = 'deep_share' | 'used_once_share' | 'produced_nothing_share';
 
 export interface CoworkCoachingPlan {
   department: string;
@@ -38,7 +39,7 @@ export interface CoworkCoachingPlan {
   workOn: string[];
   learnFrom: Array<{ name: string; prompts: number; deepShare: number }>;
   actions: PlanAction<CoworkMetric>[];
-  /** Done actions the plan no longer suggests: the figure that raised them has moved. */
+  /** Done actions the plan no longer suggests: what raised them has changed. */
   pastActions: PlanAction<CoworkMetric>[];
 }
 
@@ -49,6 +50,8 @@ const list = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1
 /** The figure in words, for the "did it work" line. */
 export function metricWords(metric: string | null): string | null {
   if (metric === 'deep_share') return `Work Claude judged ${MEANINGFUL_WORK} or better`;
+  if (metric === 'used_once_share') return USED_ONCE_LABEL;
+  // Actions saved before 1.10.7, which counted it over the people with judged work.
   if (metric === 'hardly_used_share') return 'People who have hardly used it';
   if (metric === 'produced_nothing_share') return 'Sessions that produced nothing';
   return null;
@@ -64,6 +67,7 @@ export function coworkRules(): MetricRules {
     higherIsBetter: (metric: string) => metric === 'deep_share',
     targetFor: () => null,
     words: metricWords,
+    countedDifferently: (metric: string) => metric === 'hardly_used_share',
   };
 }
 
@@ -71,7 +75,7 @@ export function coworkRules(): MetricRules {
 export function teamMetrics(t: CoworkTeamFigures): Record<string, number | null> {
   return {
     deep_share: t.deepShare,
-    hardly_used_share: t.hardlyUsedShare,
+    used_once_share: t.hardlyUsedShare,
     produced_nothing_share: t.producedNothing?.share ?? null,
   };
 }
@@ -80,7 +84,7 @@ export function teamMetrics(t: CoworkTeamFigures): Record<string, number | null>
 export function orgMetrics(o: CoworkCoachingFigures['org']): Record<string, number | null> {
   return {
     deep_share: o.deepShare,
-    hardly_used_share: o.hardlyUsedShare,
+    used_once_share: o.hardlyUsedShare,
     // No organisation-wide output figure is kept, so this one is read on its own movement.
     produced_nothing_share: null,
   };
@@ -123,25 +127,24 @@ export function teamParts(t: CoworkTeamFigures, f: CoworkCoachingFigures): { whe
     where.push(`${plural(t.prompts, 'prompt', 'prompts')} from ${plural(t.people, 'person', 'people')} in the last 30 days: too few to read a share from.`);
   }
 
-  const regular = t.people - t.hardlyUsed;
-  let people = t.hardlyUsed === 0 && t.people > 0
-    ? (t.people === 1 ? 'The one person uses it regularly' : `All ${t.people} people use it regularly`)
-    : `Of ${plural(t.people, 'person', 'people')}, ${regular === 0 ? 'none' : regular} ${regular === 1 ? 'uses' : 'use'} it regularly`;
-  if (t.hardlyUsed > 0) people += ` and ${plural(t.hardlyUsed, 'has', 'have')} hardly used it`;
-  where.push(`${people}.`);
+  // The whole team is the base, so the people who have not used it are never left unsaid.
+  const often = t.hardlyUsed === 0 ? (t.used === 1 ? 'at least twice' : 'all at least twice')
+    : t.hardlyUsed === t.used ? (t.used === 1 ? 'only once' : 'all only once')
+      : `${t.hardlyUsed.toLocaleString('en-GB')} of them only once`;
+  where.push(`${t.used.toLocaleString('en-GB')} of ${plural(t.teamSize, 'person', 'people')} used it in the last 30 days, ${often}.`);
   if (t.hardlyUsedShare !== null && t.hardlyUsedShare > 0.5) {
     actions.push({
       key: 'hardly_used',
       text: 'Ask the people who have hardly used it what stopped them, before anything else.',
-      because: `${pct(t.hardlyUsedShare)} of the team have hardly used it.`,
-      metric: 'hardly_used_share',
+      because: `${t.hardlyUsed.toLocaleString('en-GB')} of the ${t.used.toLocaleString('en-GB')} people who used it in the last 30 days did so only once.`,
+      metric: 'used_once_share',
     });
   }
 
-  // People who are in it every week and still only get single answers back.
+  // People who have given it a fair try and still mostly get single answers back.
   if (t.stuck.length > 0) {
     const names = list(t.stuck.map(s => s.name));
-    where.push(`${names} ${t.stuck.length === 1 ? 'uses' : 'use'} it a lot but ${t.stuck.length === 1 ? 'is' : 'are'} still getting single answers rather than ${MEANINGFUL_WORK}.`);
+    where.push(`${list(t.stuck.map(s => `${s.name} (${plural(s.prompts, 'prompt', 'prompts')} in 30 days)`))} mostly ${t.stuck.length === 1 ? 'gets' : 'get'} single answers rather than ${MEANINGFUL_WORK}.`);
     actions.push({
       key: 'stuck',
       text: `Sit with ${names} once and hand over one whole piece of work together, start to finish.`,
@@ -153,7 +156,7 @@ export function teamParts(t: CoworkTeamFigures, f: CoworkCoachingFigures): { whe
   // Someone new, before habits set.
   if (t.newStarters.length > 0) {
     const s = t.newStarters[0];
-    where.push(`${t.newStarters.length === 1 ? `${s.name} started` : `${t.newStarters.length} people started`} in the last six weeks${t.newStarters.length === 1 ? `, and ${pct(s.deepShare)} of their work so far was ${MEANINGFUL_WORK} or better` : ''}.`);
+    where.push(`${t.newStarterCount === 1 ? `${s.name} started` : `${t.newStarterCount.toLocaleString('en-GB')} people started`} in the last six weeks${t.newStarterCount === 1 ? `, and ${pct(s.deepShare)} of their work so far was ${MEANINGFUL_WORK} or better` : ''}.`);
     // Pairing is for those still finding their feet: not someone the team learns from, not
     // someone the stuck action already names, and not someone at or above the team's own share.
     const named = new Set([...t.champions, ...t.stuck].map(x => x.userId));
@@ -234,7 +237,7 @@ export function buildCoworkCoachingPlan(department: string, f: CoworkCoachingFig
   const base = checkOn ?? f;
   const bt = base.teams.find(x => x.department === department);
   const ctx = {
-    metrics: bt ? teamMetrics(bt) : { deep_share: null, hardly_used_share: null, produced_nothing_share: null },
+    metrics: bt ? teamMetrics(bt) : { deep_share: null, used_once_share: null, produced_nothing_share: null },
     org: orgMetrics(base.org), people: bt?.people ?? 0,
     nowS, done, rules: coworkRules(),
   };

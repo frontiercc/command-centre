@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Stage 2 and the hourly run: figures per scope and window, per-product figures, then the alerts.
-import { and, eq, gte, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue, setConfigValue } from '@/lib/config';
@@ -23,6 +23,7 @@ import {
 } from '@/lib/pulse/code/aggregator/shared';
 import { adjusted, storedMetric } from '@/lib/pulse/code/aggregator/kept-row';
 import { writeCodeMetrics, type CodeMetric } from '@/lib/pulse/code/aggregator/write-metric';
+import { readDepartmentMembers } from '@/lib/pulse/department-members';
 import { pruneOldPersonMetrics } from '@/lib/pulse/code/aggregator/prune';
 
 export async function runCodeHourlyAggregation(): Promise<void> {
@@ -151,33 +152,9 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
       await write('team', team_id, teamSessions, memberIds, false);
     }
 
-    // Department scope — members come from BOTH resolution paths the Cowork
-    // aggregators use: users.department (daily aggregation) and the
-    // admin_users.department → linked_cowork_user_id chain (hourly).
-    const deptMembers = new Map<string, Set<string>>();
-    const addMember = (dept: string, userId: string) => {
-      if (!deptMembers.has(dept)) deptMembers.set(dept, new Set());
-      deptMembers.get(dept)!.add(userId);
-    };
-    const usersDeptRows = await client
-      .select({ id: schema.users.id, department: schema.users.department })
-      .from(schema.users)
-      .where(and(isNotNull(schema.users.department), ne(schema.users.department, '')));
-    for (const row of usersDeptRows) {
-      if (row.department) addMember(row.department, row.id);
-    }
-    const adminDeptRows = await client
-      .select({ id: schema.adminUsers.linked_cowork_user_id, department: schema.adminUsers.department })
-      .from(schema.adminUsers)
-      .where(and(
-        isNotNull(schema.adminUsers.department),
-        ne(schema.adminUsers.department, ''),
-        isNotNull(schema.adminUsers.linked_cowork_user_id),
-      ));
-    for (const row of adminDeptRows) {
-      if (row.department && row.id) addMember(row.department, row.id);
-    }
-    for (const [department, memberSet] of pastWeek?.members ?? deptMembers) {
+    // Department scope: everyone in one department at most (lib/pulse/department-members.ts).
+    for (const [department, members] of pastWeek?.members ?? await readDepartmentMembers(client)) {
+      const memberSet = members instanceof Set ? members : new Set(members);
       if (pastWeek?.keep.has(department)) continue;
       const deptSessions = sessions.filter(s => s.user_id && memberSet.has(s.user_id));
       if (deptSessions.length === 0) continue;
@@ -302,7 +279,7 @@ async function runCodeHourlyAggregationInner(client: TypedClient): Promise<void>
           SELECT occurred_at FROM cowork_messages
           WHERE surface = 'code' AND message_type = 'code_user_message' AND ingested_at >= ${arrivedSince}) late
     WHERE at >= ${storedFrom} AND at < ${weeklyPeriodStart}`);
-  const past = await readPastDepartments(client, 'both');
+  const past = await readPastDepartments(client);
   type WeekView = { sessions: SessionRow[]; vendor?: CodeVendor; figuresFor?: ScopeFigures };
   /**
    * Counts a past week again, every view of it saved together with its people,

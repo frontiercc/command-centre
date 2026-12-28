@@ -36,8 +36,8 @@ export default function DeptTable({ depts }: DeptTableProps) {
             <tr className={T.headRow}>
               <th scope="col" className={T.th}>Department</th>
               <th scope="col" className={T.thRight}>Members</th>
-              <th scope="col" className={T.thRight}>Tasks judged</th>
-              <th scope="col" className={T.thRight} title="The share of the department's judged tasks that were meaningful or frontier">Meaningful or frontier</th>
+              <th scope="col" className={T.thRight}>Tasks judged, last 7 days</th>
+              <th scope="col" className={T.thRight} title="The share of the department's judged tasks that were meaningful or frontier, last 7 days">Meaningful or frontier</th>
               <th scope="col" className={T.th}><span className="sr-only">Open</span></th>
             </tr>
           </thead>
@@ -47,7 +47,7 @@ export default function DeptTable({ depts }: DeptTableProps) {
                 <td className={`${T.td} font-medium text-[#0A0A0A]`}>{d.department}</td>
                 <td className={`${T.tdRight} text-[#666666]`}>{d.member_count}</td>
                 <td className={`${T.tdRight} text-[#666666] tabular-nums`}>{d.tasks.toLocaleString('en-GB')}</td>
-                <td className={`${T.tdRight} tabular-nums`}>{d.deep_share === null ? 'Not judged' : `${Math.round(d.deep_share * 100)}%`}</td>
+                <td className={`${T.tdRight} tabular-nums`}>{d.deep_share === null ? 'None judged' : `${Math.round(d.deep_share * 100)}%`}</td>
                 <td className={`${T.td} text-right`}>
                   <Link
                     href={`/pulse/dept?dept=${encodeURIComponent(d.department)}`}

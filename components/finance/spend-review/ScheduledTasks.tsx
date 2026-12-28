@@ -28,7 +28,7 @@ export function ScheduledTasks({ tasks, isCurrentMonth }: { tasks: ScheduledTask
           </p>
           {t.cheaperFamilies.length > 0 && t.costlyModel && (
             <div className="rounded-[6px] bg-[#FAFAFA] border border-[#EAEAEA] px-3.5 py-2.5 text-[14px] leading-5 text-[#0A0A0A]">
-              <span className="font-semibold">Try a cheaper model.</span> This task runs unattended, and {t.costlyShare >= 0.995 && t.mainModel === t.costlyModel ? `all of its cost ${when} ran on ${prettyModel(t.costlyModel)}` : `${pct(t.costlyShare)} of its cost ${when} ran on pricier models, mainly ${prettyModel(t.costlyModel)}`}. Routine work like this usually runs fine on {t.cheaperFamilies.join(' or ')}.{t.cheaperFamilies.includes('Haiku') && ` On Claude Haiku 5.5, ${LONG_PROMPTS_COST}.`}
+              <span className="font-semibold">Try a cheaper model.</span> This task runs unattended, and {t.costlyShare >= 0.995 && t.mainModel === t.costlyModel ? `all of its cost ${when} ran on ${prettyModel(t.costlyModel)}` : `${pct(t.costlyShare)} of its cost ${when} ran on pricier models, mainly ${prettyModel(t.costlyModel)}`}. Worth a trial on {t.cheaperFamilies.join(' or ')}: check the results, which are not checked here.{t.cheaperFamilies.includes('Haiku') && ` On Claude Haiku 5.5, ${LONG_PROMPTS_COST}.`}
             </div>
           )}
         </div>

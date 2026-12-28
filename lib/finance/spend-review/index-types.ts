@@ -43,7 +43,7 @@ export interface SpendReviewPerson {
  */
 export type SpendReviewTopRoute = (
   | { kind: 'tool'; toolType: 'skill' | 'connector'; name: string }
-  | { kind: 'model'; direction: 'save' | 'step_up' | 'trial'; fromModel: string; toModel: string; longPrompts?: LongPrompts }
+  | { kind: 'model'; direction: 'save' | 'step_up' | 'trial'; fromModel: string; toModel: string; /** toModel's price per token over fromModel's. */ priceRatio?: number; longPrompts?: LongPrompts }
   | { kind: 'context' }
   /** A scheduled task running on a costly model; cheaperFamilies as on the person's page (e.g. ["Sonnet", "Haiku"]). */
   | { kind: 'scheduled'; name: string; fromModel: string | null; cheaperFamilies: string[] }

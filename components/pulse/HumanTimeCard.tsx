@@ -67,7 +67,8 @@ export default function HumanTimeCard({ summary, surface, scope, className = '',
     </Panel>
   );
   // Cowork's active time includes the person working alongside the assistant.
-  const claudeLabel = surface === 'cowork' ? `hours with ${name}` : `hours of ${name} time`;
+  // The figure above it already says hours.
+  const claudeLabel = surface === 'cowork' ? `with ${name}` : `of session time, people and ${name === 'AI' ? 'the AI' : name} together`;
   const subtitle = surface === 'cowork'
     ? `${name === 'AI' ? 'Claude Cowork and ChatGPT' : name === 'ChatGPT' ? 'ChatGPT' : 'Claude Cowork'} · ${scope}`
     : scope;
@@ -112,11 +113,13 @@ export default function HumanTimeCard({ summary, surface, scope, className = '',
             <Bar pct={Math.max(1, Math.round((summary.claudeMinutes / Math.max(1, likely)) * 100))} tone="measured" height={6} />
           </div>
           {summary.ratio !== null && (
-            <p className="m-0 text-[14px] text-[#333333]">About {summary.ratio < 10 ? summary.ratio.toFixed(1) : Math.round(summary.ratio)}× faster</p>
+            <p className="m-0 text-[14px] text-[#333333]">{summary.ratio < 0.95 ? 'Less time by hand than with ' + name : summary.ratio < 1.05 ? 'About the same time either way' : `About ${summary.ratio < 10 ? summary.ratio.toFixed(1) : Math.round(summary.ratio)}× faster`}</p>
           )}
           <p className="m-0 text-[13px] text-[#8F8F8F] leading-5">
             {summary.sessions.toLocaleString('en-GB')} sessions in the top two tiers over the last {summary.windowDays} days. The by-hand time is an AI estimate for each session,
-            added up: between {hours(low)} and {hours(high)} hours in all. {name} time is measured active time{surface === 'cowork' && name !== 'Claude' ? ', for ChatGPT from the times of its prompts and replies' : ''}.{' '}
+            added up: between {hours(low)} and {hours(high)} hours in all. {surface === 'code'
+              ? <>Session time is measured: every gap of up to 30 minutes between events, reading and typing included{name === 'Codex' ? '' : ', so it is longer than Claude Code\'s engaged time'}</>
+              : <>{name} time is measured active time</>}{surface === 'cowork' && name !== 'Claude' ? ', for ChatGPT from the times of its prompts and replies' : ''}.{' '}
             {summary.check
               ? <>Spot-check: {summary.check.aboutRight.toLocaleString('en-GB')} of {summary.check.reviewed.toLocaleString('en-GB')} estimates judged about right in {monthName(summary.check.period)}.</>
               : <>The estimates have not yet been spot-checked.</>}

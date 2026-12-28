@@ -19,8 +19,9 @@ import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
+import { splitJudgedPeople } from '@/lib/pulse/admin-only-people';
 import { departmentMembersSql } from '@/lib/pulse/department-members';
-import { vendorClause, workPulseToolClause, personPerProduct } from '@/lib/dashboard/product-sql';
+import { vendorClause, workPulseToolClause } from '@/lib/dashboard/product-sql';
 import { isBuiltInTool } from '@/lib/finance/spend-review-builtins';
 import { categorizeFilePath } from '@/lib/pulse/cowork/file-categories';
 import type { Vendor } from '@/lib/dashboard/vendor';
@@ -121,16 +122,11 @@ export async function buildMyPeriod(opts: {
     return byWeek.get(ws) ?? { weekStart: ws, t1: 0, t2: 0, t3: 0 };
   });
 
-  // A department also says how many of its people did any of this work.
-  let people: { deep: number; active: number } | null = null;
+  // A department also says how many of its people did any of this work, each counted once
+  // whatever products they used, so the count is never more than the people in it.
+  let people: MyPeriod['people'] = null;
   if (group) {
-    const pr = await rows<{ deep: number | string; active: number | string }>(sql`
-      SELECT COUNT(DISTINCT CASE WHEN pc.tier >= 2 THEN ${sql.raw(personPerProduct('cm.'))} END) AS deep,
-             COUNT(DISTINCT ${sql.raw(personPerProduct('cm.'))}) AS active
-      FROM pulse_classifications pc ${PC_MESSAGE}
-      WHERE ${whoIn('pc.user_id')} AND pc.classifier_status = 'classified'
-        AND cm.occurred_at >= ${start} AND cm.occurred_at < ${end} AND ${msgVendor}`);
-    people = { deep: n(pr[0]?.deep), active: n(pr[0]?.active) };
+    people = await splitJudgedPeople({ start, end, vendor, userIds: [...ownIds] });
   }
 
   // What to compare with: a person against their department, a department against the organisation.
@@ -212,19 +208,18 @@ export async function buildMyPeriod(opts: {
 
   // ── Skills and connectors: the person's own, and what colleagues use that they don't ──
   const toolV = sql.raw(workPulseToolClause(vendor));
-  // `who` is the person per product (personPerProduct), so a colleague on both Claude and ChatGPT
-  // counts once in each, as every All-view people figure does.
-  const toolRows = await rows<{ type: 'skill' | 'connector'; name: string; user_id: string; who: string; c: number | string }>(sql`
-    SELECT 'skill' AS type, skill_name AS name, user_id, ${sql.raw(personPerProduct())} AS who, COUNT(*) AS c FROM cowork_skill_invocations
+  // A colleague counts once for a tool, whichever products they used it in.
+  const toolRows = await rows<{ type: 'skill' | 'connector'; name: string; user_id: string; c: number | string }>(sql`
+    SELECT 'skill' AS type, skill_name AS name, user_id, COUNT(*) AS c FROM cowork_skill_invocations
       WHERE occurred_at >= ${start} AND occurred_at < ${end} AND ${toolV}
         ${group ? sql`` : department ? sql`AND (${whoIn('user_id')} OR user_id IN (${departmentMembersSql(department)}))` : sql``}
-      GROUP BY skill_name, user_id, 4
+      GROUP BY skill_name, user_id
     UNION ALL
-    SELECT 'connector' AS type, mcp_server AS name, user_id, ${sql.raw(personPerProduct())} AS who, COUNT(*) AS c FROM cowork_mcp_invocations
+    SELECT 'connector' AS type, mcp_server AS name, user_id, COUNT(*) AS c FROM cowork_mcp_invocations
       WHERE occurred_at >= ${start} AND occurred_at < ${end} AND ${toolV}
         AND mcp_server NOT IN ('workspace', 'cowork', 'Claude_in_Chrome')
         ${group ? sql`` : department ? sql`AND (${whoIn('user_id')} OR user_id IN (${departmentMembersSql(department)}))` : sql``}
-      GROUP BY mcp_server, user_id, 4`);
+      GROUP BY mcp_server, user_id`);
   const own = new Map<string, number>();
   const others = new Map<string, { type: 'skill' | 'connector'; name: string; people: Set<string> }>();
   for (const r of toolRows) {
@@ -232,7 +227,7 @@ export async function buildMyPeriod(opts: {
     const key = `${r.type}:${r.name}`;
     if (ownIds.has(r.user_id)) { own.set(key, (own.get(key) ?? 0) + n(r.c)); continue; }
     const e = others.get(key) ?? { type: r.type, name: r.name, people: new Set<string>() };
-    e.people.add(r.who);
+    e.people.add(r.user_id);
     others.set(key, e);
   }
   const allUntried = [...others.entries()].filter(([k, e]) => !own.has(k) && e.people.size >= 2)

@@ -219,7 +219,7 @@ const LOOKUPS: Lookup[] = [
   {
     tool: {
       name: 'people_list',
-      description: "The people behind two Work Pulse figures: admin_only = people whose tasks were all routine (no deep work); frontier_half = the people who do half of each product's frontier work. One row per person per product.",
+      description: "The people behind two Work Pulse figures: admin_only = people with at least five judged tasks in the window and no deep work in any product, one row per person (tooLittle = how many more have too little judged work to say); frontier_half = the people who do half of each product's frontier work, one row per person per product.",
       input_schema: { type: 'object', properties: { list: { type: 'string', enum: ['admin_only', 'frontier_half'] }, window: { type: 'string', enum: ['month', 'quarter'] }, vendor: VENDOR_PROP }, required: ['list'], additionalProperties: false },
     },
     run: async (input, ctx) => {
@@ -228,7 +228,7 @@ const LOOKUPS: Lookup[] = [
       const { GET } = await import('@/app/api/pulse/people/route');
       const r = await callRoute(ctx, '/api/pulse/people', { list, window, vendor: vendorOf(input) }, GET as Handler);
       if (!r.ok) return unavailable(r.status, 'That list');
-      return { data: pickCompact(r.body, ['list', 'window', 'start', 'end', 'people', 'tierNames'], { maxItems: 200 }), page: { label: 'People behind the figures', href: `/pulse/people?list=${list}&window=${window}` } };
+      return { data: pickCompact(r.body, ['list', 'window', 'start', 'end', 'people', 'tooLittle', 'tierNames'], { maxItems: 200 }), page: { label: 'People behind the figures', href: `/pulse/people?list=${list}&window=${window}` } };
     },
   },
   {

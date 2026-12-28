@@ -202,6 +202,7 @@ export default function ReportsPage() {
                       <option key={d} value={d}>{d}</option>
                     ))}
                   </select>
+                  <span className="text-[13px] text-[#8F8F8F]">Only the alerts are limited to the department. Every other section covers the whole organisation.</span>
                 </label>
               )}
             </div>

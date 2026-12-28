@@ -22,12 +22,29 @@ export interface ModelMixItem {
   turns: number;
 }
 
+/** One row per model: a dated id and its undated one name the same model. */
+function byModel(items: ModelMixItem[]): ModelMixItem[] {
+  const out = new Map<string, ModelMixItem>();
+  for (const i of items) {
+    const { label, provider } = formatModelLabel(i.model);
+    const key = `${label}|${provider ?? ''}`;
+    const e = out.get(key);
+    if (!e) { out.set(key, { ...i }); continue; }
+    for (const k of ['input_tokens', 'output_tokens', 'cache_creation_tokens', 'cache_read_tokens'] as const) {
+      if (i[k] !== undefined) e[k] = (e[k] ?? 0) + i[k]!;
+    }
+    e.turns += i.turns;
+  }
+  return [...out.values()].sort((a, b) => b.input_tokens + b.output_tokens - a.input_tokens - a.output_tokens);
+}
+
 const PROVIDER_TAG_LABEL: Record<'bedrock' | 'vertex', string> = {
   bedrock: 'Bedrock',
   vertex: 'Vertex',
 };
 
-export default function ModelMixBar({ items, title = 'Model mix' }: { items: ModelMixItem[]; title?: string }) {
+export default function ModelMixBar({ items: rows, title = 'Model mix' }: { items: ModelMixItem[]; title?: string }) {
+  const items = byModel(rows);
   // Bars/percentages below are deliberately input+output only ("conversational"
   // volume) — cache tokens are shown as a separate total, never blended into
   // the mix, since cache reads can outweigh real input/output by 100x+ on a
@@ -42,7 +59,7 @@ export default function ModelMixBar({ items, title = 'Model mix' }: { items: Mod
   return (
     <Panel title={title} subtitle="30 days, input and output tokens" flush>
       {grand === 0 ? (
-        <div className="p-4"><Muted>No Claude Code activity captured yet.</Muted></div>
+        <div className="p-4"><Muted>No activity in the last 30 days yet.</Muted></div>
       ) : (
         <>
           <div className="px-4 pt-3.5 pb-2">
@@ -109,7 +126,7 @@ export default function ModelMixBar({ items, title = 'Model mix' }: { items: Mod
           </div>
           {totalCache > 0 && (
             <PanelFoot>
-              Plus {formatTokens(totalCache)} cached tokens: earlier conversation Claude stored ({formatTokens(cacheCreation)}) and read back ({formatTokens(cacheRead)}).
+              Plus {formatTokens(totalCache)} cached tokens: earlier conversation stored ({formatTokens(cacheCreation)}) and read back ({formatTokens(cacheRead)}).
               Reading back costs less than fresh input; for Claude, storing costs 25% more. Both are left out of the mix above.
             </PanelFoot>
           )}

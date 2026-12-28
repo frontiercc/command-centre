@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Alerts: list, count, change status, insert and delete.
-import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { getTypedClient } from '../client';
 import { schema } from '../schema';
 import { jsonToText, textToJsonValue } from '../json';
 import { rowsAffected } from './shared';
+import { departmentMembersSql } from '@/lib/pulse/department-members';
 
 export interface Alert {
   id: string;
@@ -31,6 +32,9 @@ export interface AlertFilters {
   department?: string;
   /** Restrict to these alert_type values (e.g. from typesForCategory()); empty/undefined = no filter. */
   types?: string[];
+  /** Raised at or after `from` and before `until` (epoch seconds). */
+  from?: number;
+  until?: number;
 }
 
 export async function getAlerts(statusOrFilters?: string | AlertFilters): Promise<Alert[]> {
@@ -45,8 +49,10 @@ export async function getAlerts(statusOrFilters?: string | AlertFilters): Promis
 
   const conditions = [];
   if (filters.status) conditions.push(eq(a.status, filters.status));
-  if (filters.department) conditions.push(eq(u.department, filters.department));
+  if (filters.department) conditions.push(sql`${a.user_id} IN (${departmentMembersSql(filters.department)})`);
   if (filters.types && filters.types.length > 0) conditions.push(inArray(a.alert_type, filters.types));
+  if (filters.from !== undefined) conditions.push(gte(a.generated_at, filters.from));
+  if (filters.until !== undefined) conditions.push(lt(a.generated_at, filters.until));
   const where = conditions.length > 0 ? and(...conditions) : undefined;
 
   // Resolve alerts.user_id (a UUID) to a display name the same way the audit

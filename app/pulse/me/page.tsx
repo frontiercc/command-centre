@@ -64,7 +64,7 @@ interface PersonalPulseData {
 }
 
 const TITLE = 'My Pulse';
-const SUBTITLE = 'How your work with Claude is going, and what to try next';
+const SUBTITLE = 'How your work with AI is going, and what to try next';
 
 export default function PersonalPulsePage() {
   const searchParams = useSearchParams();

@@ -144,6 +144,7 @@ export default function OverviewTab({
       {/* Module settings */}
       {!configLoaded ? <LoadFailed onRetry={onRetry} retrying={retrying} /> : (
       <Panel title="Module settings" flush>
+        <fieldset disabled={!isAdmin} className="contents">
         <ToggleRow
           first
           label="Pulse enabled"
@@ -151,9 +152,11 @@ export default function OverviewTab({
           checked={config.pulseEnabled === 'true'}
           onChange={on => onConfigChange({ pulseEnabled: on ? 'true' : 'false' })}
         />
+        {/* A manager is not sent these settings, so showing a switch would show a state nobody read. */}
+        {isAdmin && (<>
         <ToggleRow
           label="Session descriptions"
-          hint={<>One AI-written sentence on the frontier boxes saying what a piece of work was, written by the Core AI model from the session&apos;s scrubbed prompts. Admins and managers see everyone&apos;s; each person sees their own. Off stops new descriptions and hides existing ones.</>}
+          hint={<>One AI-written sentence saying what a piece of work was, in Best work this week and New ways of working, written by the Core AI model from the session&apos;s scrubbed prompts. Admins and managers see everyone&apos;s; each person sees their own. Off stops new descriptions and hides existing ones.</>}
           checked={config.pulseSessionDescriptionsEnabled !== 'false'}
           onChange={on => onConfigChange({ pulseSessionDescriptionsEnabled: on ? 'true' : 'false' })}
         />
@@ -171,7 +174,7 @@ export default function OverviewTab({
         />
         <ToggleRow
           label="Show Claude in Office and Google"
-          hint={<>The By product panel on the Work Pulse overview and the Claude in Office and Google (estimate) panel on FinOps, comparing Cowork with Claude in Excel, Word, PowerPoint, Outlook and Google Sheets, Docs and Slides. Turn off if your organisation uses neither. Off only hides the panels: any activity that arrives is still stored and counted.</>}
+          hint={<>The Office and Google rows in Which products are people using? on the Work Pulse overview, and the Claude in Office and Google (estimate) panel on FinOps, comparing Cowork with Claude in Excel, Word, PowerPoint, Outlook and Google Sheets, Docs and Slides. Turn off if your organisation uses neither. Off only hides them: any activity that arrives is still stored and counted.</>}
           checked={config.claudeInOfficeShown !== 'false'}
           onChange={on => onConfigChange({ claudeInOfficeShown: on ? 'true' : 'false' })}
         />
@@ -181,6 +184,7 @@ export default function OverviewTab({
           checked={config.humanTimeEnabled === 'true'}
           onChange={on => onConfigChange({ humanTimeEnabled: on ? 'true' : 'false' })}
         />
+        </>)}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 px-4 py-3.5 border-t border-[#F2F2F2]">
           <Field label="Classifier model" hint="Used for batch classification every 5 minutes.">
             <ModelSelect
@@ -214,11 +218,16 @@ export default function OverviewTab({
             />
           </Field>
         </div>
+        </fieldset>
         <div className="flex items-center gap-3 px-4 py-3 border-t border-[#F2F2F2]">
-          <button type="button" onClick={onSave} disabled={saving} className={B.primary}>
-            {saving ? 'Saving...' : 'Save'}
-          </button>
-          <SaveMsg msg={saveMsg} />
+          {isAdmin ? (
+            <>
+              <button type="button" onClick={onSave} disabled={saving} className={B.primary}>
+                {saving ? 'Saving...' : 'Save'}
+              </button>
+              <SaveMsg msg={saveMsg} />
+            </>
+          ) : <Muted>Only an admin can change these settings.</Muted>}
         </div>
       </Panel>
       )}
@@ -258,8 +267,8 @@ export default function OverviewTab({
         </div>
       </Panel>
 
-      {/* Capability queue */}
-      <CapabilityQueue onCountChange={onPendingCountChange} />
+      {/* New ways of working to review */}
+      <CapabilityQueue onCountChange={onPendingCountChange} isAdmin={isAdmin} />
 
       {/* PSR baselines */}
       <PsrBaselines isAdmin={isAdmin} />

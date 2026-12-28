@@ -22,6 +22,7 @@ import { getTypedClient } from '@/lib/db/client';
 import { kindExpr, promptClause, vendorClause, vendorExpr, codeSessionVendorClause, productExpr } from './product-sql';
 import { zeroCounts, sumShown, type Product, type ProductCounts, type ProductId, type Vendor, type VendorSplit, type WorkKind } from './vendor';
 import { rawAll as rawAllOn } from '@/lib/db/raw';
+import { removedByAdminSql } from '@/lib/pulse/removed-people';
 
 async function rawAll<T>(query: unknown): Promise<T[]> {
   return rawAllOn<T>(await getTypedClient(), query);
@@ -266,7 +267,7 @@ export interface DepartmentRow {
  * People per department who used each product in the last 30 days
  * (DASHBOARD_PANEL_DAYS). In the Claude or OpenAI view, active people are
  * those who used that vendor's products in those 30 days, so Users and
- * Adoption follow the switch like the cells.
+ * Adoption follow the switch like the cells. People an admin deactivated are left out of both sides.
  */
 export async function getDepartmentBreakdownByProduct(vendor: Vendor = 'all', endS = nowS()): Promise<DepartmentRow[]> {
   const since = endS - DASHBOARD_PANEL_DAYS * DAY;
@@ -274,7 +275,7 @@ export async function getDepartmentBreakdownByProduct(vendor: Vendor = 'all', en
     rawAll<{ department: string; user_count: number | string; active_users: number | string }>(sql`
       SELECT u.department, COUNT(*) AS user_count,
              COUNT(CASE WHEN u.last_seen_at >= ${since} THEN 1 END) AS active_users
-      FROM users u WHERE u.department IS NOT NULL
+      FROM users u WHERE u.department IS NOT NULL AND NOT ${removedByAdminSql()}
       GROUP BY u.department
     `),
     // Each person once per product (and whether it is the chosen vendor's), then
@@ -291,7 +292,7 @@ export async function getDepartmentBreakdownByProduct(vendor: Vendor = 'all', en
       SELECT u.department, pp.product, COUNT(*) AS n,
              COUNT(DISTINCT pp.user_id) FILTER (WHERE pp.in_vendor) AS vendor_people
       FROM person_products pp JOIN users u ON u.id = pp.user_id
-      WHERE u.department IS NOT NULL
+      WHERE u.department IS NOT NULL AND NOT ${removedByAdminSql()}
       GROUP BY GROUPING SETS ((u.department, pp.product), (u.department))
     `),
   ]);

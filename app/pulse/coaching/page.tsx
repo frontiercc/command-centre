@@ -297,10 +297,10 @@ function TeamCoaching() {
 
             <Frame
               title="What to try"
-              period={`Checked again ${plan.actions.some(a => a.done) ? 'from' : 'after'} ${data?.checkAfterDays ?? 30} days`}
+              period={plan.actions.some(a => a.metric) ? `Figures checked again ${data?.checkAfterDays ?? 30} days after an action is done` : undefined}
               answer={plan.actions.length === 0
                 ? <>Nothing to suggest: this team is within reach of everything the figures look at.</>
-                : <><b>{plan.actions.length.toLocaleString('en-GB')} {plan.actions.length === 1 ? 'thing' : 'things'}</b> worth trying, each tied to the figure it should move.</>}
+                : <><b>{plan.actions.length.toLocaleString('en-GB')} {plan.actions.length === 1 ? 'thing' : 'things'}</b> worth trying.</>}
             >
               {plan.actions.map(a => (
                 <div key={a.key} className="py-2 border-b border-[#F2F2F2] last:border-b-0">
@@ -341,7 +341,7 @@ function TeamCoaching() {
               <Frame
                 title="Done before"
                 period={`${plan.pastActions.length} ${plan.pastActions.length === 1 ? 'action' : 'actions'}`}
-                answer={<>These are no longer suggested: the figure that raised them has moved.</>}
+                answer={<>These are no longer suggested: what raised them has changed.</>}
               >
                 {plan.pastActions.map(a => (
                   <div key={a.key} className="py-2 border-b border-[#F2F2F2] last:border-b-0">
@@ -350,7 +350,7 @@ function TeamCoaching() {
                   </div>
                 ))}
               </Frame>
-            ) : <Frame title="Done before"><Muted>Nothing done before yet. Actions you mark done move here once their figure has moved.</Muted></Frame>}
+            ) : <Frame title="Done before"><Muted>Nothing done before yet. Actions you mark done move here once they are no longer suggested.</Muted></Frame>}
           </>
         )}
       </PageBody>

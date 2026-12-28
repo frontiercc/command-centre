@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
-import { gapPct, LONG_PROMPTS_COST, LONG_PROMPTS_RATE, monthChange, routeRank, usdWhole } from '@/lib/finance/spend-review-format';
+import { couldCostLess, gapPct, isStepUp, peopleWhoCouldSave, LONG_PROMPTS_COST, LONG_PROMPTS_RATE, monthChange, routeRank, usdWhole } from '@/lib/finance/spend-review-format';
 import { MonthPicker, money, pct, ukDate, LimitsNotice, LimitBar, UpdatedLine, type LimitsStatus } from '@/components/spend-review/shared';
 import { PageBody, Toolbar, Panel, PanelFoot, Strip, Figure, T, B, Tag, Chip, Notice, Muted, Segmented, cx } from '@/components/precision/ui';
 import { SURFACE_COLOR, PRODUCT_COLOR } from '@/lib/ui/chart-colours';
@@ -302,7 +302,8 @@ function routeWords(r: SpendReviewTopRoute): { text: string; from: string | null
           : r.direction === 'trial' ? `Worth a trial: ${prettyModel(r.toModel)}`
           : `Worth trying ${prettyModel(r.toModel)}`,
         from: r.fromModel,
-        note: r.longPrompts === 'priced' ? `Saving at ${LONG_PROMPTS_RATE}` : r.longPrompts ? `Its ${LONG_PROMPTS_COST}` : undefined,
+        note: r.direction === 'step_up' ? `Costs ${r.priceRatio ? `${r.priceRatio.toFixed(1)} times as much` : 'more'} per token`
+          : r.longPrompts === 'priced' ? `Saving at ${LONG_PROMPTS_RATE}` : r.longPrompts ? `Its ${LONG_PROMPTS_COST}` : undefined,
       };
   }
 }
@@ -310,17 +311,34 @@ function routeWords(r: SpendReviewTopRoute): { text: string; from: string | null
 /** Rows shown before "Show all". */
 const ROUTES_SHOWN = 10;
 
-/** One row per person with a better route: proven saves first, then untested trials, each largest saving first; routes with no saving after. */
-function BetterRoutes({ people, period, isCurrentMonth, openai }: { people: Person[]; period: string; isCurrentMonth: boolean; openai: boolean }) {
+type Routed = Person & { topRoute: SpendReviewTopRoute };
+
+/**
+ * One row per person with a better route: proven saves first, then untested trials, each largest
+ * saving first; routes with no saving after. People whose only route is a dearer model are listed
+ * apart, never among the savings.
+ */
+function BetterRoutes({ people, ...rest }: { people: Person[]; period: string; isCurrentMonth: boolean; openai: boolean }) {
+  const routed = people.filter((p): p is Routed => !!p.topRoute);
+  const dearer = routed.filter(p => isStepUp(p.topRoute));
+  return (
+    <>
+      <RouteTable people={routed.filter(p => !isStepUp(p.topRoute))} {...rest} />
+      {dearer.length > 0 && <RouteTable people={dearer} dearer {...rest} />}
+    </>
+  );
+}
+
+function RouteTable({ people, dearer = false, period, isCurrentMonth, openai }: { people: Routed[]; dearer?: boolean; period: string; isCurrentMonth: boolean; openai: boolean }) {
   const [all, setAll] = useState(false);
-  const rows = people
-    .filter((p): p is Person & { topRoute: SpendReviewTopRoute } => !!p.topRoute)
+  const rows = [...people]
     .sort((a, b) => routeRank(a.topRoute) - routeRank(b.topRoute) || (b.topRoute.estSavingUsd ?? -1) - (a.topRoute.estSavingUsd ?? -1) || b.totalUsd - a.totalUsd);
   const shown = all ? rows : rows.slice(0, ROUTES_SHOWN);
   return (
     <Panel
-      title="Better routes, proven savings first"
-      badge={<Tag tone="judged">Estimate</Tag>}
+      title={dearer ? 'Dearer models worth trying' : 'Better routes, proven savings first'}
+      subtitle={dearer ? "Colleagues' sessions on them get further with the same work. They cost more, not less" : undefined}
+      badge={dearer ? undefined : <Tag tone="judged">Estimate</Tag>}
       right={rows.length > 0 && <span className="text-[13px] text-[#8F8F8F] tabular-nums">{rows.length} {rows.length === 1 ? 'person' : 'people'}</span>}
       flush
     >
@@ -334,7 +352,7 @@ function BetterRoutes({ people, period, isCurrentMonth, openai }: { people: Pers
                 <th scope="col" className={T.th}>Person</th>
                 <th scope="col" className={T.th}>Work</th>
                 <th scope="col" className={T.th}>Route</th>
-                <th scope="col" className={T.thRight}>Saving</th>
+                {!dearer && <th scope="col" className={T.thRight}>Saving</th>}
               </tr>
             </thead>
             <tbody>
@@ -359,11 +377,11 @@ function BetterRoutes({ people, period, isCurrentMonth, openai }: { people: Pers
                       {words.from && <span className="block text-[12px] text-[#8F8F8F]">instead of {prettyModel(words.from)}</span>}
                       {words.note && <span className="block text-[12px] text-[#8F8F8F]">{words.note}</span>}
                     </td>
-                    <td className={T.tdRight}>
+                    {!dearer && <td className={T.tdRight}>
                       {r.estSavingUsd !== null
                         ? <span className="text-[#0A0A0A]">≈ {usdWhole(r.estSavingUsd)}</span>
                         : <span className="text-[12px] text-[#8F8F8F]">No saving estimate</span>}
-                    </td>
+                    </td>}
                   </tr>
                 );
               })}
@@ -378,9 +396,9 @@ function BetterRoutes({ people, period, isCurrentMonth, openai }: { people: Pers
           </button>
         </div>
       )}
-      <PanelFoot>
+      {!dearer && <PanelFoot>
         Savings are estimates: {isCurrentMonth ? 'this month' : monthLabel(period)}&apos;s sessions repriced at list price.
-      </PanelFoot>
+      </PanelFoot>}
     </Panel>
   );
 }
@@ -443,7 +461,7 @@ function SpendReviewIndex() {
   const people = useMemo(() => {
     if (!data) return [];
     let rows = [...data.people];
-    if (onlyRoutes) rows = rows.filter(p => p.routeCount > 0);
+    if (onlyRoutes) rows = rows.filter(couldCostLess);
     if (onlyNear) rows = rows.filter(p => (p.anthropic?.shareUsed ?? 0) >= nearShare || p.pendingRequestAt);
     if (dept) rows = rows.filter(p => p.department === dept);
     const s = sort ?? defaultSort;
@@ -477,6 +495,8 @@ function SpendReviewIndex() {
   const over = limitsOn ? (data?.people ?? []).filter(p => (p.anthropic?.shareUsed ?? 0) >= 1).length : 0;
   const s = data?.summary;
   const unmatched = s?.unmatchedUsd ?? 0;
+  // The same people as FinOps's Where to save and the list under the figures.
+  const couldSave = peopleWhoCouldSave(data?.people ?? []);
   const nobodyYet = data?.isCurrentMonth === false ? `No one has spend in ${monthLabel(period)}.` : 'No one has spend this month yet.';
   // Claude's board unless only OpenAI is connected; OpenAI's when it is connected and shown.
   // An empty board is always this month's (the route only swaps in last month's when it has people), so this month's reach explains it.
@@ -500,7 +520,7 @@ function SpendReviewIndex() {
                       Asked on {ukDate(p.pendingRequestAt)}
                       {p.anthropic && <> · {money(p.anthropic.spend, p.anthropic.currency)} of {p.anthropic.limit === null ? 'no limit' : money(p.anthropic.limit, p.anthropic.currency)} used</>}
                       {p.mainWork && <> · mostly {p.mainWork.label.toLowerCase()}</>}
-                      {p.routeCount > 0 && <> · {p.routeCount} better route{p.routeCount === 1 ? '' : 's'}</>}
+                      {p.routeCount > 0 && <> · {p.routeCount} suggestion{p.routeCount === 1 ? '' : 's'}</>}
                     </p>
                   </div>
                   {href
@@ -561,7 +581,7 @@ function SpendReviewIndex() {
                 <SortHeader label="Main kind of work" k="work" sort={sort ?? defaultSort} onSort={onSort} />
                 <SortHeader label="Measured spend" k="spend" sort={sort ?? defaultSort} onSort={onSort} align="right" />
                 <SortHeader label="vs last month" k="change" sort={sort ?? defaultSort} onSort={onSort} align="right" />
-                <SortHeader label="Better routes" k="routes" sort={sort ?? defaultSort} onSort={onSort} />
+                <SortHeader label="Suggestions" k="routes" sort={sort ?? defaultSort} onSort={onSort} />
                 {limitsOn && <SortHeader label="Anthropic limit" k="limit" sort={sort ?? defaultSort} onSort={onSort} />}
                 <th scope="col" className={T.th}><span className="sr-only">Action</span></th>
               </tr>
@@ -593,7 +613,7 @@ function SpendReviewIndex() {
                     <td className={T.tdRight}>{s?.priorCouldNotBeRead ? <span className="text-[13px] text-[#B3B3B3]">Could not be read</span> : s?.priorKept === false ? <span className="text-[13px] text-[#B3B3B3]">Not measured</span> : <Change now={p.totalUsd} prior={p.priorTotalUsd} pace={pace} />}</td>
                     <td className={T.td}>
                       {p.routeCount > 0
-                        ? <Tag tone="measured">{p.routeCount} route{p.routeCount === 1 ? '' : 's'}</Tag>
+                        ? <Tag tone="measured">{p.routeCount} suggestion{p.routeCount === 1 ? '' : 's'}</Tag>
                         : <span className="text-[13px] text-[#B3B3B3]">None</span>}
                     </td>
                     {limitsOn && (
@@ -693,8 +713,8 @@ function SpendReviewIndex() {
                 />
                 <Figure
                   label="Better routes waiting"
-                  value={<>{s.peopleWithRoutes}<span className="text-[14px] font-normal text-[#4D4D4D] tracking-normal"> {s.peopleWithRoutes === 1 ? 'person' : 'people'}</span></>}
-                  sub={s.peopleWithRoutes > 0 ? 'See the list below' : 'No route colleagues’ work points to yet'}
+                  value={<>{couldSave}<span className="text-[14px] font-normal text-[#4D4D4D] tracking-normal"> {couldSave === 1 ? 'person' : 'people'}</span></>}
+                  sub={couldSave > 0 ? 'See the list below' : 'No route colleagues’ work points to yet'}
                 />
                 {limitsOn && (
                   <Figure

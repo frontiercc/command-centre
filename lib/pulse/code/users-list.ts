@@ -16,6 +16,7 @@ import { getTypedClient } from '@/lib/db/client';
 import type { Vendor } from '@/lib/dashboard/vendor';
 import { hasCodexData, pickCodeMetricsSource, latestRunStart } from '@/lib/pulse/code/vendor-view';
 import { rawAll } from '@/lib/db/raw';
+import { personDepartmentsSql } from '@/lib/pulse/department-members';
 
 interface RawUserRow {
   user_id: string;
@@ -45,7 +46,7 @@ export async function buildCodeUsersList(dept: string | null, vendor: Vendor) {
   const { table, only } = await pickCodeMetricsSource(vendor, codexPresent);
   const rawRows = await rawAll<RawUserRow>(client, sql`
      SELECT cm.scope_id AS user_id,
-            u.display_name, u.email, u.department,
+            u.display_name, u.email, pd.department,
             cm.spend_usd, cm.autonomy_ratio, cm.cache_hit_ratio,
             cm.session_count, cm.repo_count, cm.commit_count, cm.skill_leverage,
             cm.input_tokens, cm.output_tokens, cm.computed_at
@@ -57,8 +58,9 @@ export async function buildCodeUsersList(dept: string | null, vendor: Vendor) {
        GROUP BY scope_id
      ) latest ON latest.max_id = cm.id
      LEFT JOIN users u ON u.id = cm.scope_id
+     LEFT JOIN (${personDepartmentsSql()}) pd ON pd.id = cm.scope_id
      WHERE cm.scope_type = 'user' AND cm.granularity = 'rolling'
-       ${dept ? sql`AND u.department = ${dept}` : sql``}
+       ${dept ? sql`AND pd.department = ${dept}` : sql``}
      ORDER BY cm.spend_usd DESC NULLS LAST
   `);
 

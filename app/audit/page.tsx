@@ -85,7 +85,9 @@ export default function AuditPage() {
 
   // Filters — department
   const [departmentFilter, setDepartmentFilter] = useState('');
-  const [, setSessionDepartment] = useState<string | null>(null);
+  const [sessionDepartment, setSessionDepartment] = useState<string | null>(null);
+  // A manager only ever sees their own department, whatever is picked, so only it and its people are offered.
+  const ownDepartment = role !== null && role !== 'admin' ? sessionDepartment : null;
   // A role with prompt text switched off searches by message ID only (the API ignores other text).
   const [promptsHidden, setPromptsHidden] = useState(false);
 
@@ -116,9 +118,9 @@ export default function AuditPage() {
   // than by whatever order the API returned. localeCompare so accented names
   // sort where a reader expects, and case never splits the list in two.
   const sortedUsers = useMemo(
-    () => [...users].sort((a, b) =>
+    () => users.filter(u => !ownDepartment || u.department === ownDepartment).sort((a, b) =>
       compareLabels(a.display_name || a.email, b.display_name || b.email)),
-    [users],
+    [users, ownDepartment],
   );
 
   // Only the newest request may answer: a filter changed quickly must not show the last one's events.
@@ -300,6 +302,7 @@ export default function AuditPage() {
           openaiConnected={openaiConnected}
           sortedUsers={sortedUsers}
           departments={departments}
+          ownDepartment={ownDepartment}
           onRefresh={() => fetchEvents()}
         />
 
@@ -315,10 +318,10 @@ export default function AuditPage() {
             </Empty>
           ) : (
             <Empty
-              title="No events found"
-              action={<Link href="/settings" className="text-[13px] font-medium text-[#1F6F8B] hover:underline">Go to Settings</Link>}
+              title="No events yet"
+              action={role === 'admin' ? <Link href="/admin/ingestion" className="text-[13px] font-medium text-[#1F6F8B] hover:underline">Open Admin → Ingestion</Link> : undefined}
             >
-              No events ingested yet. Check your API key configuration in Settings.
+              Events appear here once people&apos;s activity starts to arrive.{role === 'admin' ? ' Admin → Ingestion shows what is connected.' : ''}
             </Empty>
           )
         ) : (

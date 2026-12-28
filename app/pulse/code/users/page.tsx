@@ -130,7 +130,8 @@ function CodeUsersContent() {
 
   // Load the user list for the dropdown
   useEffect(() => {
-    if (!vendorReady) return; // the saved view is read after the page loads
+    // Nor for a role without this page: picking a person here would undo the move to their own.
+    if (!vendorReady || role === '' || refused) return; // the saved view is read after the page loads
     let current = true; // false once another view is chosen: its answer is not this one's
     fetch(`/api/pulse/code/users?vendor=${vendor}`)
       .then(r => r.json())
@@ -153,7 +154,7 @@ function CodeUsersContent() {
       .catch(() => {})
       .finally(() => { if (current) setUsersLoading(false); });
     return () => { current = false; };
-  }, [vendor, vendorReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [vendor, vendorReady, role, refused]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadUser = useCallback((userId: string) => {
     if (!vendorReady) return; // the saved view is read after the page loads
@@ -169,8 +170,8 @@ function CodeUsersContent() {
   }, [vendor, vendorReady, period, begin]);
 
   useEffect(() => {
-    if (selectedUserId) loadUser(selectedUserId);
-  }, [selectedUserId, loadUser]);
+    if (selectedUserId && role !== '' && !refused) loadUser(selectedUserId);
+  }, [selectedUserId, loadUser, role, refused]);
 
   const handleSelect = (userId: string) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -182,6 +183,7 @@ function CodeUsersContent() {
   const displayName = selectedUser?.display_name ?? selectedUser?.email ?? '';
 
   const who: Who = { you: false, name: data?.displayName ?? 'This person' };
+  if (refused) return <LoadingSpinner />;
 
   if (noDepartment) return (
     <>
@@ -286,7 +288,9 @@ function CodeUsersContent() {
               <CodeStatStrip metrics={data.metrics} githubRepos={data.githubRepos} view={codexView ? vendor : 'claude'} split={data.metricsSplit} spendHidden={data.spendHidden === true} />
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <ModelMixBar items={data.modelMix} title="Model mix" />
+                {data.spendHidden
+                  ? <Panel title="Model mix" subtitle="30 days"><Muted>Shown only to the person, admins and managers.</Muted></Panel>
+                  : <ModelMixBar items={data.modelMix} title="Model mix" />}
                 <Panel title="Recent sessions" flush>
                   {data.sessions.length === 0 ? (
                     <div className="p-4"><Muted>No sessions rolled up yet. Check back after the next hourly cycle.</Muted></div>
@@ -309,7 +313,7 @@ function CodeUsersContent() {
                             <span className="text-[14px] font-medium text-[#0A0A0A] tabular-nums">
                               {data.spendHidden ? 'hidden' : s.spend_usd === null ? (s.input_tokens + s.output_tokens === 0 ? 'not measured' : 'not priced') : formatCurrency(s.spend_usd)}
                             </span>
-                            <span className="text-[13px] text-[#8F8F8F] tabular-nums">{formatTokens(s.input_tokens + s.output_tokens)} tokens</span>
+                            <span className="text-[13px] text-[#8F8F8F] tabular-nums">{data.spendHidden ? '' : `${formatTokens(s.input_tokens + s.output_tokens)} tokens`}</span>
                             {s.source === 'codex' && <Tag>Codex</Tag>}
                           </div>
                         </li>

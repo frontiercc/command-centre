@@ -193,7 +193,7 @@ describe('Spend Review report section', () => {
   it('adds a scheduled task running on a costly model to the better routes', () => {
     const task = { name: 'nightly-digest', surface: 'code', runs: 32, days: 25, spendUsd: 50.33, mainModel: 'claude-haiku-4-5', costlyShare: 0.58, costlyModel: 'claude-opus-5-5', cheaperFamilies: ['Sonnet', 'Haiku'] };
     const md = renderSpendReviewSection(input({ reviews: [{ ...reviews[0], scheduledTasks: [task] }] }));
-    expect(md).toContain('Scheduled task nightly-digest (32 runs, $50.33): runs unattended with 58% of its cost on pricier models, mainly Claude Opus 5.5; routine work like this usually runs fine on Sonnet or Haiku.');
+    expect(md).toContain('Scheduled task nightly-digest (32 runs, $50.33): runs unattended with 58% of its cost on pricier models, mainly Claude Opus 5.5; worth a trial on Sonnet or Haiku: check the results, which are not checked here.');
     const all = renderSpendReviewSection(input({ reviews: [{ ...reviews[0], scheduledTasks: [{ ...task, mainModel: 'claude-opus-5-5', costlyShare: 1 }] }] }));
     expect(all).toContain('runs unattended with all of its cost on Claude Opus 5.5;');
   });

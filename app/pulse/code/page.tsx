@@ -148,7 +148,8 @@ function buildVerdicts(d: OrgSummary, vendor: Vendor): Verdict[] {
 
   const autonomy = m?.autonomy_ratio ?? null;
   const subagentPct = d.subagentShare != null ? Math.round(d.subagentShare * 100) : null;
-  const subagentNote = subagentPct ? ` ${subagentPct}% of its steps were handed to helper agents.` : '';
+  // Claude Code's calls alone: Codex records no subagent.
+  const subagentNote = subagentPct ? ` ${subagentPct}% of Claude Code's model calls were made by helper agents.` : '';
   const commits = m?.commit_count ?? 0;
   const fmtN = (v: number) => v.toLocaleString('en-GB');
   const autonomyChange = priorPeriodChange(autonomy, p?.autonomy_ratio);
@@ -348,7 +349,7 @@ function EfficiencyCard({ metrics, claude, codexView = false }: { metrics: CodeM
   );
 }
 
-function SpendConcentrationCard({ data }: { data: OrgSummary['spendConcentration'] }) {
+function SpendConcentrationCard({ data, tools }: { data: OrgSummary['spendConcentration']; /** The tools in view. */ tools: string }) {
   if (!data) return (
     <Panel title="Spend concentration" subtitle="30 days">
       <Muted>Needs at least {MIN_SPENDERS_FOR_CONCENTRATION} people with spend in the last 30 days to say.</Muted>
@@ -358,7 +359,7 @@ function SpendConcentrationCard({ data }: { data: OrgSummary['spendConcentration
     <Panel title="Spend concentration" subtitle="30 days" flush>
       <div className="px-4 pt-3">
         <Muted>
-          Share of Claude Code spend from the people who spend most, out of {data.spenderCount.toLocaleString('en-GB')} people who used it.
+          Share of {tools} spend from the people who spend most, out of {data.spenderCount.toLocaleString('en-GB')} people with spend.
         </Muted>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4">
@@ -433,7 +434,7 @@ export default function CodePulseOverviewPage() {
 
   return (
     <>
-      <TopBar title="Developer Pulse" subtitle="Engineering signals in plain language, measured rather than judged" />
+      <TopBar title="Developer Pulse" subtitle="Engineering signals in plain language" />
       <PageBody>
         {!data ? (
           <Notice tone="error">{error}</Notice>
@@ -613,7 +614,7 @@ export default function CodePulseOverviewPage() {
 
             <EfficiencyCard metrics={data!.metrics} claude={claudeRow} codexView={view === 'openai'} />
 
-            <SpendConcentrationCard data={data?.spendConcentration ?? null} />
+            <SpendConcentrationCard data={data?.spendConcentration ?? null} tools={view === 'openai' ? 'Codex' : view === 'all' ? 'Claude Code and Codex' : 'Claude Code'} />
 
             {data && data.metrics ? <Muted>Last 30 days · {formatTokens(data.metrics.input_tokens + data.metrics.output_tokens)} tokens processed.</Muted> : null}
             </>)}

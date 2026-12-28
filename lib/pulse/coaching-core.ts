@@ -62,6 +62,8 @@ export interface PlanAction<M extends string = string> {
     orgNow: number | null;
     result: CoachingResult | null;
     sharedWith: string[];
+    /** Saved while the figure was counted another way: shown as saved, never set against today's. */
+    notComparable: boolean;
   };
 }
 
@@ -76,6 +78,8 @@ export interface MetricRules {
   targetFor(metric: string): number | null;
   /** The figure in words, for the "did it work" line. */
   words(metric: string | null): string | null;
+  /** A figure still in old records that is now counted another way, under a new name. */
+  countedDifferently?(metric: string): boolean;
 }
 
 /** Whether the figure moved the way the action meant it to. */
@@ -124,15 +128,16 @@ export interface PlanContext {
 export function planAction<M extends string>(a: Suggested<M>, done: DoneRecord | undefined, ctx: PlanContext): PlanAction<M> {
   if (!done) return { key: a.key, text: a.text, because: a.because, metric: a.metric, done: null };
   const checkFrom = done.doneAt + CHECK_AFTER_DAYS * DAY_S;
-  const now = done.metric ? (ctx.metrics[done.metric] ?? null) : null;
-  const orgNow = done.metric ? (ctx.org[done.metric] ?? null) : null;
+  const notComparable = done.metric !== null && (ctx.rules.countedDifferently?.(done.metric) ?? false);
+  const now = done.metric && !notComparable ? (ctx.metrics[done.metric] ?? null) : null;
+  const orgNow = done.metric && !notComparable ? (ctx.org[done.metric] ?? null) : null;
   let result: CoachingResult | null = null;
   if (ctx.nowS >= checkFrom && done.metric && done.baseline !== null && now !== null) {
     result = ctx.people < COACHING_MIN_PEOPLE
       ? 'too_few'
       : coachingResult(done.metric, { before: done.baseline, now }, { before: done.orgBaseline, now: orgNow }, ctx.rules);
   }
-  const sharedWith = done.metric
+  const sharedWith = done.metric && !notComparable
     ? ctx.done
         .filter(d => d.actionKey !== done.actionKey && d.metric === done.metric && Math.abs(d.doneAt - done.doneAt) < CHECK_AFTER_DAYS * DAY_S)
         .map(d => d.actionText)
@@ -145,7 +150,7 @@ export function planAction<M extends string>(a: Suggested<M>, done: DoneRecord |
     done: {
       at: done.doneAt, by: done.doneBy, note: done.note, checkFrom,
       measure: ctx.rules.words(done.metric),
-      before: done.baseline, now, orgBefore: done.orgBaseline, orgNow, result, sharedWith,
+      before: done.baseline, now, orgBefore: done.orgBaseline, orgNow, result, sharedWith, notComparable,
     },
   };
 }

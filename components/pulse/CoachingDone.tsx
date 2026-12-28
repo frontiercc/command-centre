@@ -34,7 +34,7 @@ export default function CoachingDone({ a }: { a: PlanAction }) {
       {d.measure && (
         <p className="m-0 mt-0.5">
           {d.measure}: {pct(d.before)} then
-          {waiting
+          {d.notComparable ? <>. This is now counted differently, so it can&apos;t be compared.</> : waiting
             ? <>, checked again from {day(d.checkFrom)}</>
             : <>, {pct(d.now)} now{d.orgBefore !== null && d.orgNow !== null ? <> (organisation {pct(d.orgBefore)} to {pct(d.orgNow)})</> : null}</>}
         </p>

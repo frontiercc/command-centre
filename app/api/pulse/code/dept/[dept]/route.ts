@@ -8,13 +8,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { rollingSpendHidden, withoutSmallTeamSpend } from '@/lib/pulse/team-spend';
 import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { visibleVendor, visibleOpenAi } from '@/lib/sources/openai-visibility';
-import { and, desc, eq, gte, inArray, ne } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
+import { departmentMembersSql, unnamedToColleagues } from '@/lib/pulse/department-members';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import { getAdminSession, isDeptScoped, canAccessCodePulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { withoutTokens } from '@/lib/pulse/code/without-tokens';
 import { getCodeDeptMembers } from '@/lib/pulse/code/dept';
 import { hasCodexData, readCodeMetrics, pickCodeMetricsSource, codeSessionVendor } from '@/lib/pulse/code/vendor-view';
 import { readHumanTime } from '@/lib/pulse/human-time-summary';
@@ -139,12 +141,13 @@ export async function GET(
 
   // Delegation journey for the department — same convention as the per-user grid
   // (Wk 1 = most recent week, Wk 6 = oldest), aggregated over department members.
+  const inDept = sql`(${departmentMembersSql(dept)})`;
   const tierRows = await client
     .select({ tier: csc.tier, provisional: csc.provisional, last_at: css.last_at })
     .from(csc)
     .innerJoin(css, eq(css.session_id, csc.session_id))
     .innerJoin(u, eq(u.id, csc.user_id))
-    .where(and(eq(u.department, dept), eq(csc.status, 'classified'), ne(csc.work_type, AUTOMATED_WORK_TYPE), gte(css.last_at, sixWeeksAgo), codeSessionVendor(css.session_id, vendor)));
+    .where(and(inArray(u.id, inDept), eq(csc.status, 'classified'), ne(csc.work_type, AUTOMATED_WORK_TYPE), gte(css.last_at, sixWeeksAgo), codeSessionVendor(css.session_id, vendor)));
 
   const counts = new Map<string, number>();
   const provisionalCounts = new Map<string, number>();
@@ -166,7 +169,7 @@ export async function GET(
     .from(csc)
     .innerJoin(css, eq(css.session_id, csc.session_id))
     .innerJoin(u, eq(u.id, csc.user_id))
-    .where(and(eq(u.department, dept), eq(csc.status, 'classified'), ne(csc.work_type, AUTOMATED_WORK_TYPE), gte(css.last_at, yearAgo), codeSessionVendor(css.session_id, vendor)));
+    .where(and(inArray(u.id, inDept), eq(csc.status, 'classified'), ne(csc.work_type, AUTOMATED_WORK_TYPE), gte(css.last_at, yearAgo), codeSessionVendor(css.session_id, vendor)));
   const { weeks: tierWeeks, grid: tierGrid } = weeklyTiers(yearTierRows, now);
   const tierNames = await getCodeTierNames();
 
@@ -203,17 +206,20 @@ export async function GET(
   let membersOut: Array<(typeof members)[number] & { spend_hidden?: boolean }> = members;
   if (!canAccessPulseAdmin(session.role)) {
     const me = await ownUserId(session);
+    // Someone whose own page refuses a contributor is not shown to them by name either.
+    const unnamed = isDeptScoped(session.role) ? await unnamedToColleagues(client, dept, me) : new Set<string>();
     membersOut = members
-      .map(m => (m.user_id === me ? m : { ...m, spend_usd: null, spend_hidden: true }))
+      .filter(m => !unnamed.has(m.user_id))
+      .map(m => (m.user_id === me ? m : withoutTokens({ ...m, spend_usd: null, spend_hidden: true })))
       .sort((a, b) => (a.display_name ?? a.email ?? '').localeCompare(b.display_name ?? b.email ?? ''));
     // The department's own total, when one or two people spent it, is near enough one person's.
     const hidden = await rollingSpendHidden(dept, vendor, codexPresent, async v =>
       Number((await readCodeMetrics(v, codexPresent, latestDeptRow))[0]?.spend_usd ?? 0));
     spendHidden = hidden.total;
-    if (metrics && hidden.total) metrics.spend_usd = null;
+    if (metrics && hidden.total) withoutTokens(metrics).spend_usd = null;
     if (metricsSplit && hidden.split) {
-      if (metricsSplit.claude) metricsSplit.claude.spend_usd = null;
-      if (metricsSplit.openai) metricsSplit.openai.spend_usd = null;
+      if (metricsSplit.claude) withoutTokens(metricsSplit.claude).spend_usd = null;
+      if (metricsSplit.openai) withoutTokens(metricsSplit.openai).spend_usd = null;
     }
     if (periodWork) periodWorkOut = await withoutSmallTeamSpend(periodWork, dept, vendor, codexPresent);
   }

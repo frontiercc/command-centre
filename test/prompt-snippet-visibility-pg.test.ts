@@ -61,15 +61,15 @@ beforeAll(async () => {
   ]);
   await client.insert(schema.coworkMessages).values([
     { id: 'cmF', session_id: 'sF', user_id: 'fin1', message_type: 'cowork_user_message', surface: 'cowork', occurred_at: NOW - 2 * DAY, content_preview: 'FIN PREVIEW' },
-    { id: 'cmS', session_id: 'sS', user_id: 'sal1', message_type: 'cowork_user_message', surface: 'cowork', occurred_at: NOW - 2 * DAY, content_preview: 'SALES PREVIEW' },
+    { id: 'cmS', session_id: 'sS', user_id: 'sal1', message_type: 'cowork_user_message', surface: 'cowork', occurred_at: NOW - 2 * DAY, content_preview: '<uploaded_files>x</uploaded_files> SALES PREVIEW' },
   ]);
   await client.insert(schema.pulseClassifications).values([
     { cowork_message_id: 'cmF', user_id: 'fin1', tier: 3, task_type: 'analysis', classifier_confidence: 0.9, classifier_model: 'haiku', classifier_status: 'classified', classified_at: NOW - 2 * DAY },
   ]);
   await client.insert(schema.pulseEvents).values([
     { user_id: 'fin1', event_type: 'capability_creation', status: 'confirmed', title: 'Fin capability', body: 'Prompt: "FIN BODY"', tier: 3, detected_at: NOW - 2 * DAY, confirmed_at: NOW - DAY, cowork_message_id: 'cmF' },
-    { user_id: 'sal1', event_type: 'capability_creation', status: 'confirmed', title: 'Sales capability', body: 'Prompt: "SALES BODY"', tier: 3, detected_at: NOW - 2 * DAY, confirmed_at: NOW - DAY, cowork_message_id: 'cmS' },
-    { user_id: 'fin1', event_type: 'capability_creation', status: 'candidate', title: 'Fin candidate', body: 'Prompt: "FIN CANDIDATE"', tier: 3, detected_at: NOW - DAY },
+    { user_id: 'sal1', event_type: 'capability_creation', status: 'confirmed', title: 'Sales capability', body: 'Prompt: "<system-reminder>x</system-reminder> SALES BODY"', tier: 3, detected_at: NOW - 2 * DAY, confirmed_at: NOW - DAY, cowork_message_id: 'cmS' },
+    { user_id: 'fin1', event_type: 'capability_creation', status: 'candidate', title: 'Fin candidate', body: 'Prompt: "<system-reminder>x</system-reminder> FIN CANDIDATE"', tier: 3, detected_at: NOW - DAY },
   ]);
 }, 120_000);
 
@@ -98,7 +98,7 @@ describe('/api/pulse/cio capability log', () => {
     as('manager', 'mgr@t.test', 'Sales');
     const log = await capabilityLog();
     expect(log['Sales capability'].content_preview).toBe('SALES PREVIEW');
-    expect(log['Sales capability'].body).toContain('SALES BODY');
+    expect(log['Sales capability'].body).toBe('Prompt: "SALES BODY"');
     expect(log['Fin capability'].content_preview).toBeNull();
     expect(log['Fin capability'].body).toBeNull();
     expect(logAccess.mock.calls.map(c => c[0].resource)).toEqual(['pulse/cio/capability-log']);
@@ -189,4 +189,12 @@ describe('/api/pulse/admin/users/[userId] drill-down', () => {
     expect((await drillDown('fin1'))[0].content_preview).toBe('FIN PREVIEW');
     expect(logAccess.mock.calls.map(c => c[0].resource)).toEqual(['pulse/admin/user-detail']);
   });
+});
+
+it('every place that quotes a candidate shows only what the person typed', async () => {
+  as('admin', 'admin@t.test', null);
+  const { GET } = await import('../app/api/pulse/capabilities/route');
+  const queue = (await (await GET(req('/api/pulse/capabilities'))).json()).candidates as Pending[];
+  expect(queue.find(c => c.title === 'Fin candidate')!.body).toBe('Prompt: "FIN CANDIDATE"');
+  expect((await pending('/api/pulse/me?userId=fin1')).find(c => c.title === 'Fin candidate')!.body).toBe('Prompt: "FIN CANDIDATE"');
 });

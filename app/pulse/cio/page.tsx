@@ -19,6 +19,7 @@ import { PageBody, Toolbar, Panel, Tag, Muted, Notice, B, LOAD_FAILED } from '@/
 import type { SessionOutputReport } from '@/components/pulse/SessionOutputCard';
 import type { HumanTimeSummary } from '@/components/pulse/HumanTimeCard';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
+import { useSessionAccess } from '@/components/shared/useSessionRole';
 import { useFigures } from '@/components/shared/useFigures';
 import { deepWords } from '@/lib/pulse/tier-names';
 import { WORK_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
@@ -111,6 +112,7 @@ export default function CioPulsePage() {
   // The All / Claude / OpenAI switch, shared with the dashboard.
   const [vendor, setVendor, vendorReady] = useVendor();
   const openaiOnly = useOpenAiOnly();
+  const canSettings = useSessionAccess().can('admin.pulse');
   // Whether each set of figures held is the chosen view's.
   const [pageState, beginPage] = useFigures(vendor);
   const [quarterState, beginQuarter] = useFigures(vendor);
@@ -186,12 +188,12 @@ export default function CioPulsePage() {
 
   return (
     <>
-      <TopBar title="Work Pulse" subtitle="How deeply people work with Claude, what it produces, and where to act" />
+      <TopBar title="Work Pulse" subtitle="How deeply people are handing work to AI, what it produces, and where to act" />
       <PageBody className="dash-compact">
         <Toolbar left="Each panel says its own period">
           <span className="flex flex-wrap items-center justify-end gap-3">
             <VendorSwitch vendor={vendor} onChange={setVendor} openaiPresent={data.openaiPresent} labels={WORK_PULSE_VENDOR_LABELS} />
-            <Link href="/admin/pulse" className={B.secondary}>Pulse settings</Link>
+            {canSettings && <Link href="/admin/pulse" className={B.secondary}>Pulse settings</Link>}
           </span>
         </Toolbar>
         {vendor !== 'all' && !openaiOnly && (
@@ -283,7 +285,7 @@ export default function CioPulsePage() {
         {/* Every confirmed new way of working, one click away */}
         <details id="capability-log" className="group">
           <summary className="cursor-pointer list-none text-[13px] font-medium text-[#1F6F8B] hover:underline">All confirmed new ways of working</summary>
-          <div className="mt-3">{pageState === 'ready' ? <CapabilityLog events={data.capabilityLog} names={orgFull?.tierNames} /> : <Muted>{pageState === 'failed' ? LOAD_FAILED : 'Loading…'}</Muted>}</div>
+          <div className="mt-3">{pageState === 'ready' ? <CapabilityLog events={data.capabilityLog} total={data.signalCards.psr} names={orgFull?.tierNames} /> : <Muted>{pageState === 'failed' ? LOAD_FAILED : 'Loading…'}</Muted>}</div>
         </details>
       </PageBody>
     </>

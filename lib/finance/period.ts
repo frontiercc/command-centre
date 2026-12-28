@@ -15,6 +15,16 @@ export function currentPeriod(nowS: number): string {
 export function isCurrentMonth(period: string, nowS: number): boolean {
   return period === currentPeriod(nowS);
 }
+/** True once the whole month is over, in UTC. */
+export function monthEnded(period: string, nowS: number): boolean {
+  return nowS >= monthBounds(period).end;
+}
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** 'October 2026' for '2026-10'. */
+export function monthLabel(period: string): string {
+  const [y, m] = period.split('-').map(Number);
+  return `${MONTH_NAMES[m - 1]} ${y}`;
+}
 /** The month `by` months later (earlier when negative). */
 export function shiftPeriod(period: string, by: number): string {
   const [y, m] = period.split('-').map(Number);

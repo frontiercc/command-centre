@@ -37,7 +37,6 @@ export async function generateGovernanceReport(
     hasCoworkContent,
     getRecentCoworkSessions,
   } = await import('@/lib/db/queries');
-  const alerts = await getAlerts({ department });
   const coworkSessions = await getCoworkSessionCount();
   const { getDataSourceStatus } = await import('@/lib/config');
   const dataSources = await getDataSourceStatus();
@@ -66,6 +65,11 @@ export async function generateGovernanceReport(
   const periodStartS = Math.floor(new Date(periodStart).getTime() / 1000);
   const periodEndS = Math.floor(new Date(periodEnd).getTime() / 1000) + 86400;
   const productFigures = await getProductFigures(periodStartS, periodEndS);
+  // Alerts raised in the period: every one counted here, the newest given to the model as examples.
+  const { countAlertsInPeriod, closedAlertsDeletedAfter, renderAlertSection, departmentNote } = await import('@/lib/reports/alert-section');
+  const alerts = await getAlerts({ department, from: periodStartS, until: periodEndS });
+  const alertCounts = await countAlertsInPeriod(periodStartS, periodEndS, department);
+  const deleted = await closedAlertsDeletedAfter(periodStartS, periodEndS);
   const fig = (id: string) => productFigures.find(p => p.id === id);
   const openaiPresent = productFigures.some(p => p.vendor === 'openai');
   // ChatGPT and Codex hidden (the OpenAI panel): the report reads as Claude-only.
@@ -294,7 +298,7 @@ ${chatFlagged + (gptChat?.flaggedInPeriod ?? 0) > 0 ? `**Action required:** ${ch
     promptSections.push(`${++sectionNum}. The following ISO/IEC 42001:2023 section (include EXACTLY as provided, do not modify):\n\n${iso42001Section}\n\nThen write 2-3 sentences interpreting the ISO 42001 evidence above.`);
   }
   if (include('alerts')) {
-    promptSections.push(`${++sectionNum}. Alerts summary: open, resolved, dismissed in period`);
+    promptSections.push(`${++sectionNum}. The following alerts summary (include EXACTLY as provided, do not modify; do not restate, round, or recalculate any number in it):\n\n${renderAlertSection(alertCounts, periodStart, periodEnd, { department, deleted })}${alertCounts.total > 0 ? '\n\nThen describe up to five of the alerts in the data as examples, without counting them.' : ''}`);
   }
   // Analytics sections. Each is deterministic markdown built in lib/reports/*,
   // injected verbatim — the model must not restate or recompute any figure.
@@ -387,7 +391,7 @@ ${topFiles.length > 0
 
   // Product usage figures and alerts go to the model only for the sections that write from them.
   const usesAlerts = ['executive_summary', 'alerts', 'recommendations'].some(include);
-  const alertsData = usesAlerts ? `\n\nAlerts:\n${JSON.stringify(labelledAlerts, null, 2)}` : '';
+  const alertsData = usesAlerts ? `\n\nAlerts from the report period still on record (counted by Command Centre: the only alert totals to use; closed alerts may have been deleted, so never say how many there were in all, or that there were none):\n${JSON.stringify(alertCounts)}\n\nAlerts (examples: the newest ${labelledAlerts.length} raised in the period, never a total):\n${JSON.stringify(labelledAlerts, null, 2)}` : '';
   const usesProductFigures = ['executive_summary', 'usage', 'adoption', 'recommendations'].some(include);
   const productUsageData = usesProductFigures
     ? `Product usage (measured by Command Centre: prompts and people per product; last 7 days, the 7 days before, and the report period):\n${JSON.stringify(productFigures.map(p => ({ product: p.label, prompts_last_7_days: p.last7, prompts_previous_7_days: p.prior7, people_last_7_days: p.peopleLast7, prompts_in_period: p.promptsInPeriod, people_in_period: p.peopleInPeriod })), null, 2)}\n\n`
@@ -427,6 +431,5 @@ Report period: ${periodStart} to ${periodEnd}`,
   }), { timeout: LONG_AI_CALL_TIMEOUT_MS })); // long output: up to 12,288 tokens
 
   const reportMd = extractText(message);
-  const deptPrefix = department ? `> **Scoped to department:** ${department}\n\n` : '';
-  return deptPrefix + reportMd;
+  return (department ? departmentNote(department, usesAlerts) : '') + reportMd;
 }

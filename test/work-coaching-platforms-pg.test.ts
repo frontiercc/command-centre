@@ -16,6 +16,12 @@ async function runSpec(): Promise<void> {
     const nowS = Math.floor(Date.now() / 1000);
     const t = nowS - 2 * 86400;
 
+    // In the team and not using it: counted in its size, by the daily clean-up's own doing or not.
+    // Deactivated by an admin and not using it: not.
+    for (const [id, off, reason] of [['idle', t, 'stale_otel_auto'], ['left', t, 'manual_admin']] as const) {
+      await sql.run(`INSERT INTO users (id, email, display_name, department, first_seen_at, last_seen_at, deactivated_at, deactivation_reason) VALUES (?, ?, ?, 'Finance', ?, ?, ?, ?)`,
+        [id, `${id}@example.com`, id, t, t, off, reason]);
+    }
     for (const id of ['cw', 'ch', 'gpt']) {
       await sql.run(`INSERT INTO users (id, email, display_name, department, first_seen_at, last_seen_at) VALUES (?, ?, ?, 'Finance', ?, ?)`,
         [id, `${id}@example.com`, id, t, t]);
@@ -58,6 +64,16 @@ async function runSpec(): Promise<void> {
                      VALUES (?, 'gpt', 'chatgpt_chat', ?, ?, 120, 20, ?)`, [s, t, t, nowS]);
     }
 
+    // One conversation picked up on a second day is two uses, and work nobody has judged still counts as use.
+    const later = async (user: string, daysAgo: number) => sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, source, content_full, occurred_at)
+      VALUES (?, 'long', ?, 'cowork_user_message', 'chat', 'compliance', 'text', ?)`, [`l${daysAgo}`, user, nowS - daysAgo * 86400]);
+    await later('idle', 6);
+    const once = (await getCoworkCoachingFigures('all', nowS)).teams.find(x => x.department === 'Finance')!;
+    expect(once).toMatchObject({ people: 3, used: 4, hardlyUsed: 1, hardlyUsedShare: 0.25 });
+    await later('idle', 4);
+    expect((await getCoworkCoachingFigures('all', nowS)).teams.find(x => x.department === 'Finance')).toMatchObject({ used: 4, hardlyUsed: 0 });
+    await sql.run(`DELETE FROM cowork_messages WHERE session_id = 'long'`);
+
     // Every session, with what each platform measured.
     const sessions = await readWorkSessions({ since: nowS - 30 * 86400, vendor: 'all' });
     const byId = new Map(sessions.map(s => [s.sessionId, s]));
@@ -76,6 +92,7 @@ async function runSpec(): Promise<void> {
     expect(fin.people).toBe(3);
     expect(fin.prompts).toBe(4 + 5 + 12);
     expect(fin.deepShare).toBeCloseTo(16 / 21, 6);
+    expect(fin).toMatchObject({ teamSize: 4, used: 3, hardlyUsed: 0, newStarterCount: 3 });
     // Nobody has hardly used it: the ChatGPT-only person had three conversations.
     expect(fin.hardlyUsed).toBe(0);
     // Produced: cw-s1 and ch-1 yes; cw-s2, cw-s3 and ch-2 no. ch-3 and ChatGPT are not measured.

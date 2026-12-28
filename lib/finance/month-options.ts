@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The month picker's options, from the months the server offers (lib/finance/months.ts). Client-safe.
-import { currentPeriod } from '@/lib/finance/period';
-
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+import { currentPeriod, monthLabel } from '@/lib/finance/period';
 
 export interface MonthOption { value: string; label: string }
 
@@ -17,8 +15,7 @@ export function monthFromLink(asked: string | null): string {
 }
 
 export function monthOption(period: string): MonthOption {
-  const [y, m] = period.split('-').map(Number);
-  const name = `${MONTH_NAMES[m - 1]} ${y}`;
+  const name = monthLabel(period);
   return { value: period, label: period === thisMonth() ? `${name} (month to date)` : name };
 }
 

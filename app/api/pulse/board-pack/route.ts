@@ -17,6 +17,7 @@ import { keptFigures } from '@/lib/kept-figures';
 import { mapLimit } from '@/lib/util/map-limit';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { coachingScope } from '@/lib/pulse/coaching-scope';
+import { tried, type Tried } from '@/lib/pulse/coaching-tried';
 import { listDoneActions } from '@/lib/pulse/coaching-store';
 import type { PlanAction } from '@/lib/pulse/coaching-core';
 import { getCoworkCoachingFigures } from '@/lib/pulse/cowork/coaching-figures';
@@ -31,16 +32,7 @@ import { getReplyOutcomes, type OutcomeVendor, type ReplyOutcomes } from '@/lib/
 
 export const dynamic = 'force-dynamic';
 
-interface Tried { measure: string | null; before: number | null; now: number | null; result: string | null; doneAt: number }
 interface TeamPack { department: string; targets: TargetRow[]; tried: Tried[] }
-
-function tried(actions: PlanAction[]): Tried[] {
-  return actions
-    .filter(a => a.done)
-    .filter(a => a.done!.measure)
-    .map(a => ({ measure: a.done!.measure, before: a.done!.before, now: a.done!.now, result: a.done!.result, doneAt: a.done!.at }))
-    .sort((x, y) => y.doneAt - x.doneAt);
-}
 
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);

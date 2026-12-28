@@ -8,7 +8,7 @@
  *  - A kind of work several people in a team repeat with no skill behind it (Team coaching's rule),
  *    with the measured time it took, split by whether the session was meaningful work.
  *  - How long each wave of new people took to start doing meaningful work.
- *  - People who were given it and have hardly used it since.
+ *  - People who have used Claude or ChatGPT and have hardly used any product since (lib/pulse/hardly-used.ts).
  *  - Teams where one or two people hold most of the meaningful work.
  *  - A new way of working a manager confirmed in one team, where other teams do the same work.
  *  - A kind of work a team now does far quicker than it did two months ago: time it has freed.
@@ -30,9 +30,8 @@ import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
 import { keptFirstDates, firstDatesCompleteFrom, measurableWaves } from '@/lib/pulse/first-dates';
 import { MECHANISM_TASK_TYPES } from '@/lib/finance/model-efficiency';
 import { kindLabel } from '@/lib/pulse/cowork/coaching-words';
-import {
-  HARDLY_USED_SESSIONS, REPEAT_MIN_PEOPLE, REPEAT_MIN_PROMPTS,
-} from '@/lib/pulse/cowork/coaching-figures';
+import { REPEAT_MIN_PEOPLE, REPEAT_MIN_PROMPTS } from '@/lib/pulse/cowork/coaching-figures';
+import { getHardlyUsed, type HardlyUsed } from '@/lib/pulse/hardly-used';
 import { NO_DEPARTMENT, departmentSql, judgedPrompts, notMechanism } from '@/lib/pulse/cowork/judged-prompts';
 import { MIN_GROUP, WINDOW_DAYS, readSessionTotals, type KindTime, type PromptRow, type WorkData, type WorkTool } from '@/lib/pulse/cowork/work-groups';
 import { likeForLike, overallAverage, pickTools, type ByTool } from '@/lib/pulse/like-for-like';
@@ -41,8 +40,6 @@ import type { Vendor } from '@/lib/dashboard/vendor';
 const DAY = 86400;
 /** Each side of a job's time split needs this many measured sessions in a tool before that tool is compared. */
 export const JOB_MIN_SESSIONS = 5;
-/** How far back a person counts as having been given it and hardly used it since. */
-export const RARELY_USED_DAYS = 90;
 /** A team where this share of the meaningful work sits with one or two people relies on them. */
 export const KEY_PERSON_SHARE = 0.6;
 /** A wave of new people smaller than this is not a wave. */
@@ -94,8 +91,6 @@ export interface Wave {
   /** Weeks from their first prompt to half the wave getting there. Null when half never did. */
   weeksToHalf: number | null;
 }
-
-export interface RarelyUsed { people: number; costAMonth: number | null; days: number }
 
 export interface KeyPeople {
   department: string;
@@ -158,7 +153,7 @@ export interface Rollout {
 export interface WorkFinds {
   jobs: StandardJob[];
   waves: Wave[];
-  rarelyUsed: RarelyUsed | null;
+  rarelyUsed: HardlyUsed | null;
   keyPeople: KeyPeople[];
   rollouts: Rollout[];
   timeFreed: TimeFreed[];
@@ -525,35 +520,8 @@ export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = 
     .sort((a, b) => b.month.localeCompare(a.month)), wavesFrom)
     .slice(0, 6);
 
-  // People who have used it and have hardly used it since: fewer than two sessions in 90 days.
-  // Everyone who has ever sent a Work Pulse prompt, less those with two or more sessions lately.
-  // "Ever" is one index look-up per person (migration 0056), never a read of every prompt
-  // ever stored; the recent count reads only the last 90 days.
-  const everUsed = (v: 'claude' | 'openai') => sql`EXISTS (
-    SELECT 1 FROM cowork_messages cm
-    WHERE cm.user_id = u.id AND cm.message_type = 'cowork_user_message'
-      AND ${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(v, 'cm.'))})`;
-  const usedIt = vendor === 'all' ? sql`(${everUsed('claude')} OR ${everUsed('openai')})` : everUsed(vendor);
-  const rarelyRows = await rawAll<{ people: number | string }>(client, sql`
-    SELECT (SELECT COUNT(*) FROM users u WHERE ${usedIt})
-         - (SELECT COUNT(*) FROM (
-              SELECT cm.user_id FROM cowork_messages cm
-              WHERE cm.occurred_at >= ${nowS - RARELY_USED_DAYS * DAY}
-                AND cm.message_type = 'cowork_user_message' AND cm.user_id IS NOT NULL AND ${onWorkPulse}
-              GROUP BY cm.user_id
-              HAVING COUNT(DISTINCT cm.session_id) >= ${HARDLY_USED_SESSIONS}
-            ) recent) AS people
-  `);
-  const rarelyCount = n(rarelyRows[0]?.people);
-  const seatPrice = Number(await getConfigValue('finopsSeatPriceMonthly'));
-  const rarelyUsed: RarelyUsed | null = rarelyCount > 0
-    ? {
-        people: rarelyCount,
-        // Never invented: no price set, no cost shown.
-        costAMonth: Number.isFinite(seatPrice) && seatPrice > 0 ? rarelyCount * seatPrice : null,
-        days: RARELY_USED_DAYS,
-      }
-    : null;
+  // People who have used Claude or ChatGPT and have hardly used any product since.
+  const rarelyUsed = await getHardlyUsed('work', vendor, nowS);
 
   // New ways of working a manager confirmed, with the kind of work they were found in.
   const confirmed = await rawAll<ConfirmedWay>(client, sql`

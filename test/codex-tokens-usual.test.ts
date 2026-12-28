@@ -24,7 +24,9 @@ describe('codexTokensTimesUsual', () => {
     expect(codexTokensTimesUsual(person(0, 0))).toBeNull();
   });
   it('is in the figures the check is sent', () => {
-    expect(formatDataForAnalysis([], [], [], [], [], [person(2000, 2600)])).toContain('"codex_tokens_times_usual": 20');
+    const text = formatDataForAnalysis([], [], null, [], [], [person(2000, 2600)]);
+    const t = JSON.parse(text.slice(text.indexOf('{'))) as { columns: string[]; rows: unknown[][] };
+    expect(t.rows[0][t.columns.indexOf('codex_tokens_times_usual')]).toBe(20);
   });
   it('is what the Risk Scoring page describes', () => {
     expect(readFileSync('app/admin/risk/page.tsx', 'utf8')).toContain('reach this multiple of their average for the days they used Codex in the six days before');

@@ -183,11 +183,12 @@ describe('getCodePulseHealth', () => {
     expect((await getCodePulseHealth()).aggregatorLastRun).toBe(iso);
   });
 
-  it('reports lastOtelIngest as MAX(occurred_at) or null when empty', async () => {
+  it('reports lastOtelIngest by when metrics arrived, as the silence alert does, or null when empty', async () => {
     expect((await getCodePulseHealth()).lastOtelIngest).toBeNull();
     await seedOtelMetric('otel-1', { occurredAt: NOW - 100 });
     await seedOtelMetric('otel-2', { occurredAt: NOW });
-    expect((await getCodePulseHealth()).lastOtelIngest).toBe(NOW);
+    await sql.run('UPDATE code_otel_metrics SET ingested_at = ?', [NOW - 40]);
+    expect((await getCodePulseHealth()).lastOtelIngest).toBe(NOW - 40);
   });
 
   it('reports lastMetaIngest as MAX(ingested_at) or null when empty', async () => {

@@ -9,6 +9,7 @@
  * Subagents are Claude Code's: Codex records none. Spec-driven work covers both
  * (lib/pulse/code/spec-steps.ts).
  */
+import { personDepartmentsSql } from '@/lib/pulse/department-members';
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
@@ -110,11 +111,10 @@ async function developers(since: number, vendor: 'all' | 'claude' | 'openai', us
   const product = vendor === 'all' ? sql`` : vendor === 'openai' ? sql`AND m.source = 'codex'` : sql`AND m.source <> 'codex'`;
   const who = userIds ? sql`AND m.user_id IN (${sql.join(userIds.map(id => sql`${id}`), sql`, `)})` : sql``;
   const rows = await rawAll<{ id: string; department: string | null }>(await getTypedClient(), sql`
-    SELECT p.user_id AS id, COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) AS department
+    SELECT p.user_id AS id, pd.department
       FROM (SELECT DISTINCT m.user_id FROM cowork_messages m
              WHERE m.surface = 'code' AND m.message_type = 'code_user_message' AND m.user_id IS NOT NULL AND m.occurred_at >= ${since} ${product} ${who}) p
-      LEFT JOIN users u ON u.id = p.user_id
-      LEFT JOIN LATERAL (SELECT department FROM admin_users WHERE linked_cowork_user_id = p.user_id ORDER BY created_at LIMIT 1) au ON true`);
+      LEFT JOIN (${personDepartmentsSql()}) pd ON pd.id = p.user_id`);
   return new Map(rows.map(r => [r.id, r.department]));
 }
 

@@ -92,26 +92,49 @@ describe('GET /api/pulse/code/value with Codex', () => {
     expect(body.measured.costPerCommit).toBeCloseTo(0.5, 6);
   });
 
-  it('counts Active Code users per tool on the All view, and the from-data team once per person', async () => {
+  it('counts each person once in Active coding users, and in each tool on the split', async () => {
     await seedCodex();
     let body = await (await get()).json();
     expect(body.measured.activeUsers).toBe(2);
     expect(body.calibrations.teamSize.value).toBe(2);
     expect(body.split.claudeCode.activeUsers).toBe(1);
     expect(body.split.codex.activeUsers).toBe(1);
-    // user-1 also uses Codex: counted in each tool, so Active Code users is Claude Code's plus
-    // Codex's (1 + 2), while the team behind the estimate is still two people.
+    // user-1 also uses Codex: counted in each tool, and once in the total.
     await sql.run(`INSERT INTO codex_turns (id, user_id, session_id, model, started_at, uncached_input_tokens)
       VALUES ('ct-2', 'user-1', 'codex:s-3', 'gpt-6', ?, 10)`, [NOW - DAY]);
     body = await (await get()).json();
     expect(body.split.codex.activeUsers).toBe(2);
-    expect(body.measured.activeUsers).toBe(body.split.claudeCode.activeUsers + body.split.codex.activeUsers);
-    expect(body.measured.activeUsers).toBe(3);
+    expect(body.measured.activeUsers).toBe(2);
     expect(body.calibrations.teamSize.value).toBe(2);
     // A Codex turn outside the 30 days does not count
     await sql.run(`INSERT INTO users (id, email, display_name) VALUES ('user-old', 'old@example.com', 'Old') ON CONFLICT DO NOTHING`);
     await sql.run(`INSERT INTO codex_turns (id, user_id, session_id, model, started_at) VALUES ('ct-old', 'user-old', 'codex:s-old', 'gpt-6', ?)`, [NOW - 40 * DAY]);
-    expect((await (await get()).json()).measured.activeUsers).toBe(3);
+    expect((await (await get()).json()).measured.activeUsers).toBe(2);
+  });
+
+  it.each([
+    // The figures 1.10.6 gives for two people and $4 of spend in 30 days.
+    ['nothing set', {}, 2, 'from_data', 300_000, 'default'],
+    ['team size set', { codeValueTeamSize: '10' }, 10, 'edited', 300_000, 'default'],
+    ['cost set', { codeValueLoadedComp: '100000' }, 2, 'from_data', 100_000, 'edited'],
+    ['both set', { codeValueTeamSize: '10', codeValueLoadedComp: '100000' }, 10, 'edited', 100_000, 'edited'],
+  ] as const)('gives the same headline as before with %s', async (_name, set, team, teamFrom, cost, costFrom) => {
+    await seedCodex();
+    for (const [k, v] of Object.entries(set)) await setConfigValue(k as 'codeValueTeamSize', v);
+    try {
+      const { estimate: e, calibrations: c } = await (await get()).json();
+      const spend = 4 * 365 / 30, value = team * 0.3 * cost;
+      expect(c.teamSize).toEqual({ value: team, provenance: teamFrom });
+      expect(c.loadedComp).toEqual({ value: cost, provenance: costFrom });
+      expect(e.hasData).toBe(true);
+      expect(e.valueAnnual).toBeCloseTo(value, 4);
+      expect(e.netValue).toBeCloseTo(value - spend, 4);
+      expect(e.returnMultiple).toBeCloseTo(value / spend, 4);
+      expect(e.timeRecoveredHours).toBeCloseTo(team * 15 * 52 * 0.3, 4);
+    } finally {
+      await setConfigValue('codeValueTeamSize', '');
+      await setConfigValue('codeValueLoadedComp', '');
+    }
   });
 
   it('Time saved counts commits on the same basis as the Commits figure', async () => {

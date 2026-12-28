@@ -262,7 +262,7 @@ Changes take effect on the next classifier run (every 5 minutes). Use &ldquo;Pre
 
           <Field
             label="Confidence threshold"
-            hint="Classifications below this confidence are flagged in the health view. Default: 0.7"
+            hint="Told to the classifier: when a prompt could belong to two tiers, it should give a confidence below this. Default: 0.7"
           >
             <input
               type="number"

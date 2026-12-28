@@ -14,6 +14,7 @@ import { logAccess } from '@/lib/audit/log';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { wholeMonths } from '@/lib/finance/months';
+import { monthEnded, monthLabel } from '@/lib/finance/period';
 import { buildChargeback } from '@/lib/finance/chargeback';
 import { errorResponse } from '@/lib/api/errors';
 import { forgetKeptFigures } from '@/lib/kept-figures';
@@ -37,6 +38,11 @@ export async function POST(request: NextRequest) {
     .where(eq(schema.chargebackPeriods.period, period))
     .limit(1);
   if (existingRows[0]?.status === 'closed') return NextResponse.json({ error: 'Period already closed' }, { status: 409 });
+
+  // A month still running (or not started) would freeze part of its spend for good.
+  if (!monthEnded(period, Math.floor(Date.now() / 1000))) {
+    return NextResponse.json({ error: `${monthLabel(period)} has not ended yet, so it cannot be closed` }, { status: 400 });
+  }
 
   // Retention has started on it: closing would freeze less than was spent.
   if (!(await wholeMonths(Math.floor(Date.now() / 1000))).includes(period)) {

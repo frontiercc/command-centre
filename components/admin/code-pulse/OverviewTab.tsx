@@ -36,7 +36,7 @@ export default function OverviewTab({ settings, data, models, modelsLoading, ret
         <ToggleRow
           first
           label="Session classifier enabled"
-          hint="The AI-judged layer: work types and session tiers from telemetry digests. When off, Work Mix and journey grids disappear and Developer Pulse is fully deterministic."
+          hint="The AI-judged layer: work types and session tiers from telemetry digests. When off, no more sessions are judged and the Overview hides its Work mix. Sessions already judged still show on the department, person, So What and Team Coaching pages."
           checked={clfEnabled}
           onChange={setClfEnabled}
         />

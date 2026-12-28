@@ -35,7 +35,7 @@ export const REPORT_SECTIONS: ReportSectionDef[] = [
   { id: 'eu_ai_act', label: 'EU AI Act', description: 'Risk tier, transparency notices', default: false },
   { id: 'iso_27001', label: 'ISO 27001', description: 'Information security controls', default: false },
   { id: 'iso_42001', label: 'ISO/IEC 42001:2023', description: 'AI management system controls', default: false },
-  { id: 'alerts', label: 'Alerts Summary', description: 'Open, resolved, dismissed alerts in period', default: true },
+  { id: 'alerts', label: 'Alerts Summary', description: 'Alerts from the period still on record, and how many are open, acknowledged, resolved or dismissed', default: true },
   { id: 'cowork_audit', label: 'Cowork Audit', description: 'Claude Cowork, and ChatGPT Work where connected: capture coverage', default: true },
   { id: 'cowork_activity', label: 'Cowork Activity', description: 'Projects, files touched, and session metrics', default: false },
   { id: 'code_audit', label: 'Code Audit', description: 'Claude Code, and Codex where connected: session activity and tool usage', default: true },

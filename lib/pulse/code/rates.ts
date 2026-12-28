@@ -158,22 +158,21 @@ export const DEFAULT_RATES: ModelRates = {
   'claude-3-5-haiku-20241022': rate(0.8, 4),
 };
 
-/**
- * Merged rates: admin config overrides/extends the defaults.
- * Malformed config JSON falls back to defaults alone.
- */
-export async function getCodeModelRates(): Promise<ModelRates> {
+/** The prices an admin has stored on this hub. Malformed config JSON counts as none. */
+export async function getStoredModelRates(): Promise<ModelRates> {
   const raw = await getConfigValue('codeModelRates');
-  if (!raw || raw === '{}') return { ...DEFAULT_RATES };
+  if (!raw || raw === '{}') return {};
   try {
     const parsed = JSON.parse(raw) as ModelRates;
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return { ...DEFAULT_RATES };
-    }
-    return { ...DEFAULT_RATES, ...parsed };
+    return typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) ? {} : parsed;
   } catch {
-    return { ...DEFAULT_RATES };
+    return {};
   }
+}
+
+/** Merged rates: the hub's stored prices override and extend the built-in ones. */
+export async function getCodeModelRates(): Promise<ModelRates> {
+  return { ...DEFAULT_RATES, ...await getStoredModelRates() };
 }
 
 export interface TokenUsage {

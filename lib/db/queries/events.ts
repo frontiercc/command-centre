@@ -47,7 +47,7 @@ export interface EventFilters {
   flaggedOnly?: boolean;
   dateFrom?: number; // Unix timestamp
   dateTo?: number;
-  /** Free text: an exact id when UUID-shaped, else content or user id (case-insensitive). */
+  /** Free text: an exact id when UUID-shaped, else content, or the person's name, email or id (case-insensitive). */
   search?: string;
   limit?: number;
   offset?: number;
@@ -74,7 +74,9 @@ export async function getComplianceEvents(filters: EventFilters = {}): Promise<C
       conditions.push(eq(ce.id, filters.search));
     } else {
       const like = `%${filters.search}%`;
-      conditions.push(sql`(${ce.content_preview} ILIKE ${like} OR ${ce.user_id} ILIKE ${like})`);
+      conditions.push(sql`(${ce.content_preview} ILIKE ${like} OR ${ce.user_id} ILIKE ${like}
+        OR ${u.display_name} ILIKE ${like} OR ${u.email} ILIKE ${like}
+        OR EXISTS (SELECT 1 FROM admin_users login_name WHERE login_name.linked_cowork_user_id = ${ce.user_id} AND login_name.display_name ILIKE ${like}))`);
     }
   }
   const where = conditions.length > 0 ? and(...conditions) : undefined;
@@ -102,7 +104,7 @@ export async function getComplianceEvents(filters: EventFilters = {}): Promise<C
     .leftJoin(u, eq(ce.user_id, u.id))
     .leftJoin(login, eq(login.person, ce.user_id))
     .where(where)
-    .orderBy(desc(ce.occurred_at))
+    .orderBy(desc(ce.occurred_at), sql`${ce.id} COLLATE "C" DESC`)
     .limit(limit)
     .offset(offset);
   const departments = await readPersonDepartments(db, [...new Set(rows.flatMap(r => r.event.user_id ?? []))]);
@@ -145,10 +147,13 @@ export async function getEventsLast24h(): Promise<number> {
   return Number(complianceRows[0]?.count ?? 0) + Number(coworkRows[0]?.count ?? 0);
 }
 
-export async function getRecentComplianceEvents(limit: number = 100): Promise<ComplianceEvent[]> {
+/** The newest `limit`; with `receivedAfter`, of those that reached Command Centre after it, however old. */
+export async function getRecentComplianceEvents(limit: number = 100, receivedAfter?: number): Promise<ComplianceEvent[]> {
   const db = await getTypedClient();
   const ce = schema.complianceEvents;
-  const rows = await db.select().from(ce).orderBy(desc(ce.occurred_at)).limit(limit);
+  const rows = await db.select().from(ce)
+    .where(receivedAfter === undefined ? undefined : sql`COALESCE(${ce.ingested_at}, ${ce.occurred_at}) > ${receivedAfter}`)
+    .orderBy(desc(ce.occurred_at)).limit(limit);
   return rows.map((r) => ({ ...r, metadata: jsonToText(r.metadata) })) as ComplianceEvent[];
 }
 
@@ -190,9 +195,11 @@ export async function getOtelEvents(filters: EventFilters = {}): Promise<OtelEve
   return rows.map(normaliseOtelEventRow);
 }
 
-export async function getRecentOtelEvents(limit: number = 100): Promise<OtelEvent[]> {
+export async function getRecentOtelEvents(limit: number = 100, receivedAfter?: number): Promise<OtelEvent[]> {
   const db = await getTypedClient();
   const oe = schema.otelEvents;
-  const rows = await db.select().from(oe).orderBy(desc(oe.occurred_at)).limit(limit);
+  const rows = await db.select().from(oe)
+    .where(receivedAfter === undefined ? undefined : sql`COALESCE(${oe.ingested_at}, ${oe.occurred_at}) > ${receivedAfter}`)
+    .orderBy(desc(oe.occurred_at)).limit(limit);
   return rows.map(normaliseOtelEventRow);
 }

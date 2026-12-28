@@ -93,3 +93,17 @@ export function computeValueEstimate(c: Calibrations): ValueEstimate {
     returnMultiple: c.annualSpend > 0 ? valueAnnual / c.annualSpend : null,
   };
 }
+
+/** What the headline assumes, in words: which figures are the hub's own and which are not. */
+export function assumptionWords(c: Pick<ResolvedCalibrations, 'teamSize' | 'liftPct' | 'loadedComp'>): string {
+  const n = (v: number) => v.toLocaleString('en-GB');
+  const team = n(c.teamSize.value), lift = `${n(c.liftPct.value)}%`, cost = `$${n(c.loadedComp.value)}`;
+  const parts: Array<[string, Provenance]> = [['cost', c.loadedComp.provenance], ['lift', c.liftPct.provenance]];
+  const assumed = parts.filter(([, p]) => p === 'default').map(([t]) => t);
+  const notes = [
+    ...(c.teamSize.provenance === 'from_data' ? [`the ${team} is everyone who used these tools in the last 30 days`] : []),
+    ...(assumed.length ? [`the ${assumed.join(' and ')} ${assumed.length === 1 ? 'is a standard assumption, not your own figure' : 'are standard assumptions, not your own figures'}`] : []),
+  ].join('; ');
+  return `Assumes ${team} ${c.teamSize.value === 1 ? 'developer' : 'developers'} at ${cost} a year, each ${lift} more productive.`
+    + (notes ? ` ${notes[0].toUpperCase()}${notes.slice(1)}.` : '');
+}

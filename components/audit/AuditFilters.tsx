@@ -11,7 +11,7 @@ import { FAMILY_LABEL, FAMILY_ORDER, productFullName, productsIn } from '@/lib/p
 export default function AuditFilters({
   searchQuery, setSearchQuery, promptsHidden, product, setProduct, sourceFilter, setSourceFilter, userFilter, setUserFilter,
   departmentFilter, setDepartmentFilter, flaggedOnly, setFlaggedOnly, dateFrom, setDateFrom, dateTo, setDateTo,
-  openaiOnly, openaiConnected, sortedUsers, departments, onRefresh,
+  openaiOnly, openaiConnected, sortedUsers, departments, ownDepartment, onRefresh,
 }: {
   /** Prompt text is switched off for the viewer's role: the search matches message IDs only. */
   promptsHidden: boolean;
@@ -35,6 +35,8 @@ export default function AuditFilters({
   openaiConnected: boolean;
   sortedUsers: Array<{ id: string; display_name: string | null; email: string }>;
   departments: string[];
+  /** Set for a manager: the one department they see, so there is nothing to choose. */
+  ownDepartment: string | null;
   onRefresh: () => void;
 }) {
   return (
@@ -45,7 +47,7 @@ export default function AuditFilters({
           type="text"
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
-          placeholder={promptsHidden ? 'Search by message ID' : 'Search by message ID, user or content'}
+          placeholder={promptsHidden ? 'Search by message ID' : 'Search by message ID, name, email or content'}
           aria-label="Search events"
           className="flex-grow min-w-0 bg-transparent border-0 outline-none text-[14px] text-[#0A0A0A] placeholder:text-[#8F8F8F]"
         />
@@ -87,12 +89,16 @@ export default function AuditFilters({
         ))}
       </select>
 
-      <select value={departmentFilter} onChange={e => setDepartmentFilter(e.target.value)} className={B.select} aria-label="Department">
-        <option value="">All departments</option>
-        {departments.map(d => (
-          <option key={d} value={d}>{d}</option>
-        ))}
-      </select>
+      {ownDepartment ? (
+        <span className="text-[13px] text-[#4D4D4D]">{ownDepartment} only</span>
+      ) : (
+        <select value={departmentFilter} onChange={e => setDepartmentFilter(e.target.value)} className={B.select} aria-label="Department">
+          <option value="">All departments</option>
+          {departments.map(d => (
+            <option key={d} value={d}>{d}</option>
+          ))}
+        </select>
+      )}
 
       <label className="flex items-center gap-1.5 text-[13px] text-[#4D4D4D]">
         <input

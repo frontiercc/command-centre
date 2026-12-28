@@ -9,27 +9,25 @@ import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
 import { Panel, Notice, B, T, cx } from '@/components/precision/ui';
 import { getJson, LoadFailed } from '@/components/admin/load-settings';
-import { PanelActions, inlineCode } from './parts';
-
-interface ModelRate {
-  in: number;
-  out: number;
-  cacheWrite: number;
-  cacheRead: number;
-}
+import { PanelActions } from './parts';
+import { RATE_FIELDS, blankRow, isZeroRate, ownRates, ratesFromRows, rowOf, type RateRow } from '@/lib/pulse/code/rate-rows';
+import type { ModelRate } from '@/lib/pulse/code/rates';
 
 interface RatesData {
   rates: Record<string, ModelRate>;
   defaults: Record<string, ModelRate>;
+  /** Models this hub has its own price for. */
+  stored: string[];
   unpricedModels: string[];
 }
 
-const EMPTY_RATE: ModelRate = { in: 0, out: 0, cacheWrite: 0, cacheRead: 0 };
 const RATE_LABEL: Record<keyof ModelRate, string> = { in: 'In', out: 'Out', cacheWrite: 'Cache write', cacheRead: 'Cache read' };
 
 export default function RatesPanel({ prefillModel, readOnly = false }: { prefillModel: string | null; readOnly?: boolean }) {
   const [data, setData] = useState<RatesData | null>(null);
-  const [rows, setRows] = useState<Array<{ model: string } & ModelRate>>([]);
+  const [rows, setRows] = useState<RateRow[]>([]);
+  /** Models put back to the built-in price, not saved yet. */
+  const [putBack, setPutBack] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -40,7 +38,8 @@ export default function RatesPanel({ prefillModel, readOnly = false }: { prefill
       .then(d => {
         setData(d);
         setFailed(false);
-        setRows(Object.entries(d.rates).map(([model, r]) => ({ model, ...r })));
+        setPutBack(new Set());
+        setRows(Object.entries(d.rates).map(([model, r]) => rowOf(model, r)));
       })
       .catch(() => setFailed(true));
 
@@ -56,24 +55,25 @@ export default function RatesPanel({ prefillModel, readOnly = false }: { prefill
     if (!prefillModel || !data) return;
     setRows(prev => (prev.some(r => r.model === prefillModel)
       ? prev
-      : [...prev, { model: prefillModel, ...EMPTY_RATE }]));
+      : [...prev, blankRow(prefillModel)]));
   }, [prefillModel, data]);
 
   const handleSave = async () => {
+    if (!data) return;
+    const typed = ratesFromRows(rows);
+    if ('error' in typed) { showToast(typed.error, 'error'); return; }
+    const rates = ownRates(typed.rates, data.defaults);
     setSaving(true);
     try {
-      const rates: Record<string, ModelRate> = {};
-      for (const row of rows) {
-        if (!row.model.trim()) continue;
-        rates[row.model.trim()] = { in: row.in, out: row.out, cacheWrite: row.cacheWrite, cacheRead: row.cacheRead };
-      }
       const res = await fetch('/api/pulse/code/rates', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rates }),
       });
       if (!res.ok) throw new Error((await res.json()).error || 'Save failed');
-      showToast('Model rates saved', 'success');
+      // Stored here before and equal to the built-in price now, so no longer stored.
+      const back = data.stored.filter(m => data.defaults[m] && !rates[m]).length;
+      showToast(back > 0 ? `Model rates saved. ${back} ${back === 1 ? 'row' : 'rows'} went back to the built-in price` : 'Model rates saved', 'success');
       load();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Save failed', 'error');
@@ -84,21 +84,26 @@ export default function RatesPanel({ prefillModel, readOnly = false }: { prefill
 
   if (!data) return failed ? <LoadFailed onRetry={retryLoad} retrying={retrying} title="The model rates could not be loaded." /> : <LoadingSpinner />;
 
+  /** Changed on screen from the built-in price, or stored on this hub when the page loaded and not yet put back. */
+  const isOwn = (row: RateRow) => {
+    const builtIn = row.saved ? data.defaults[row.model] : undefined;
+    return !builtIn || RATE_FIELDS.some(k => Number(row[k]) !== builtIn[k]) || (data.stored.includes(row.model) && !putBack.has(row.model));
+  };
+  const free = Object.entries(data.rates).filter(([, r]) => isZeroRate(r)).map(([model]) => model);
+
   return (
     <Panel title="Model rates ($/MTok)" flush>
       <div className="px-4 py-3 flex flex-col gap-3">
         {!readOnly && <p className="m-0 text-[13px] text-[#666666] leading-5">
-          Overrides and additions to the built-in Anthropic list rates. A model with no entry here (and no
-          normalisable Bedrock/Vertex match) prices as unpriced, never silently zero. Add the exact
-          provider-decorated model ID (e.g. <code className={inlineCode}>us.anthropic.claude-opus-4-6-v1</code>)
-          for real AWS/GCP cost instead of the Anthropic list-rate estimate. ChatGPT and Codex are priced from this
-          table too, at OpenAI&apos;s published USD rates for token-based Enterprise contracts (built in, read
-          1 November 2026). Customers on credit-based contracts are priced at the same list rates, as Claude is.
-          If a ChatGPT or Codex model is listed below as having no rate, add it under its exact name.
+          Prices start as Anthropic&apos;s and OpenAI&apos;s published ones, and any you leave equal to those follow later
+          corrections. A price you change stays as you set it. Changing one reprices every month that isn&apos;t closed in FinOps.
         </p>}
 
         {data.unpricedModels.length > 0 && (
-          <Notice tone="warn">Seen with no rate entry: {data.unpricedModels.join(', ')}</Notice>
+          <Notice tone="warn">Not priced yet: {data.unpricedModels.join(', ')}. Add each under its exact name.</Notice>
+        )}
+        {free.length > 0 && (
+          <Notice tone="warn">Priced at $0 on this hub, so its use counts as free: {free.join(', ')}</Notice>
         )}
       </div>
 
@@ -111,37 +116,52 @@ export default function RatesPanel({ prefillModel, readOnly = false }: { prefill
               <th className={T.th}>Out</th>
               <th className={T.th}>Cache write</th>
               <th className={T.th}>Cache read</th>
-              <th className={T.th}><span className="sr-only">Remove</span></th>
+              <th className={T.th}>Set by</th>
+              <th className={T.th}><span className="sr-only">Change</span></th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, i) => (
+            {rows.map((row, i) => {
+              const builtIn = row.saved ? data.defaults[row.model] : undefined;
+              const own = isOwn(row);
+              return (
               <tr key={i} className={T.row}>
                 <td className={T.td}>
                   <input
                     value={row.model}
                     onChange={e => setRows(prev => prev.map((r, j) => (j === i ? { ...r, model: e.target.value } : r)))}
                     placeholder="model-id"
-                    disabled={readOnly}
+                    disabled={readOnly || row.saved}
                     aria-label="Model ID"
                     className={cx(B.input, 'w-full min-w-[200px] font-mono text-[13px]')}
                   />
                 </td>
-                {(['in', 'out', 'cacheWrite', 'cacheRead'] as const).map(field => (
+                {RATE_FIELDS.map(field => (
                   <td key={field} className={T.td}>
                     <input
                       type="number"
                       step="0.01"
                       disabled={readOnly}
                       value={row[field]}
-                      onChange={e => setRows(prev => prev.map((r, j) => (j === i ? { ...r, [field]: parseFloat(e.target.value) || 0 } : r)))}
+                      onChange={e => setRows(prev => prev.map((r, j) => (j === i ? { ...r, [field]: e.target.value } : r)))}
                       aria-label={`${RATE_LABEL[field]} rate`}
                       className={cx(B.input, 'w-24 tabular-nums')}
                     />
                   </td>
                 ))}
-                <td className={cx(T.td, 'text-right')}>
-                  {!readOnly && <button
+                <td className={cx(T.td, 'whitespace-nowrap text-[13px] text-[#666666]')}>{own ? 'This hub' : 'Built in'}</td>
+                <td className={cx(T.td, 'text-right whitespace-nowrap')}>
+                  {!readOnly && builtIn && own && <button
+                    type="button"
+                    onClick={() => {
+                      setRows(prev => prev.map((r, j) => (j === i ? rowOf(r.model, builtIn) : r)));
+                      setPutBack(prev => new Set(prev).add(row.model));
+                    }}
+                    className={B.link}
+                  >
+                    Use built-in price
+                  </button>}
+                  {!readOnly && !builtIn && <button
                     type="button"
                     onClick={() => setRows(prev => prev.filter((_, j) => j !== i))}
                     className="text-[16px] leading-none px-2 text-[#8F8F8F] hover:text-[#B42318]"
@@ -151,7 +171,8 @@ export default function RatesPanel({ prefillModel, readOnly = false }: { prefill
                   </button>}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -162,7 +183,7 @@ export default function RatesPanel({ prefillModel, readOnly = false }: { prefill
         </button>
         <button
           type="button"
-          onClick={() => setRows(prev => [...prev, { model: '', ...EMPTY_RATE }])}
+          onClick={() => setRows(prev => [...prev, blankRow()])}
           className={B.secondary}
         >
           + Add rate

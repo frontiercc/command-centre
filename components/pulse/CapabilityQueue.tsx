@@ -36,9 +36,11 @@ function TierBadge({ tier, names }: { tier: number | null; names: TierNames | nu
 
 interface CapabilityQueueProps {
   onCountChange?: (count: number) => void;
+  /** An admin's list holds everyone's; anyone else's holds only their own. */
+  isAdmin?: boolean;
 }
 
-export default function CapabilityQueue({ onCountChange }: CapabilityQueueProps) {
+export default function CapabilityQueue({ onCountChange, isAdmin = true }: CapabilityQueueProps) {
   const [queueTab, setQueueTab] = useState<'pending' | 'dismissed'>('pending');
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [dismissed, setDismissed] = useState<Candidate[]>([]);
@@ -126,13 +128,13 @@ export default function CapabilityQueue({ onCountChange }: CapabilityQueueProps)
 
   return (
     <Panel
-      title="Capability queue"
+      title="New ways of working to review"
       badge={queueTab === 'pending' && candidates.length > 0 ? <Tag tone="measured">{candidates.length}</Tag> : undefined}
       flush
     >
       <div className="px-4 pt-1">
         <Tabs
-          label="Capability queue"
+          label="New ways of working to review"
           value={queueTab}
           onChange={setQueueTab}
           tabs={[{ value: 'pending', label: 'Pending' }, { value: 'dismissed', label: 'Dismissed' }]}
@@ -142,8 +144,8 @@ export default function CapabilityQueue({ onCountChange }: CapabilityQueueProps)
       <div className="px-4 pt-3 pb-3 flex flex-col gap-1">
         <Muted>
           {queueTab === 'pending'
-            ? 'Confirm the new ways of working that are real; dismiss the rest.'
-            : 'Dismissed candidates. Restore any that were dismissed in error.'}
+            ? (isAdmin ? 'Confirm the ones that are real; dismiss the rest.' : "Your own. An admin reviews other people's.")
+            : 'Restore any that were dismissed in error.'}
         </Muted>
         {msg && (
           <p role="status" className={cx('m-0 text-[14px]', msgTone === 'good' ? 'text-[#1A7F37]' : msgTone === 'bad' ? 'text-[#B42318]' : 'text-[#666666]')}>
@@ -158,8 +160,8 @@ export default function CapabilityQueue({ onCountChange }: CapabilityQueueProps)
         <div className="px-4 pb-4">
           <Muted>
             {queueTab === 'pending'
-              ? 'Nothing waiting for review.'
-              : 'No dismissed candidates.'}
+              ? (isAdmin ? 'Nothing waiting for review.' : 'None of yours is waiting for review.')
+              : (isAdmin ? 'None dismissed.' : 'None of yours was dismissed.')}
           </Muted>
         </div>
       ) : (

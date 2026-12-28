@@ -7,13 +7,15 @@
 import { describe, it, expect, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
+const viewer = vi.hoisted(() => ({ role: 'admin', department: null as string | null }));
+
 vi.mock('@/lib/auth/admin-auth', async (importOriginal) => {
   const mod = await importOriginal<typeof import('@/lib/auth/admin-auth')>();
   return {
     ...mod,
     getAdminSession: vi.fn(async () => ({
-      authenticated: true, role: 'admin', userId: 'admin-1',
-      email: 'a@test.local', department: null,
+      authenticated: true, role: viewer.role, userId: 'admin-1',
+      email: 'a@test.local', department: viewer.department,
     })),
   };
 });
@@ -97,6 +99,26 @@ describe('GET /api/pulse/dept/[dept] — coaching field', () => {
       expect(body.delegation).toBeDefined();
       expect(body.delegation.window).toBe(13);
     } finally {
+      await cleanup();
+    }
+  });
+
+  it('sends prompts naming colleagues to nobody but admins and managers', async () => {
+    const { cleanup } = await seedFixture(true);
+    try {
+      const { GET } = await import('@/app/api/pulse/dept/[dept]/route');
+      const ask = async () => (await (await GET(
+        new NextRequest('http://x/api/pulse/dept/Finance?weeks=13'),
+        { params: Promise.resolve({ dept: 'Finance' }) },
+      )).json()).coaching;
+      for (const [role, department] of [['viewer', null], ['pulse', 'Finance'], ['cowork', 'Finance']] as const) {
+        Object.assign(viewer, { role, department });
+        expect(await ask(), role).toBeNull();
+      }
+      Object.assign(viewer, { role: 'manager', department: null });
+      expect((await ask()).prompts).toHaveLength(1);
+    } finally {
+      Object.assign(viewer, { role: 'admin', department: null });
       await cleanup();
     }
   });

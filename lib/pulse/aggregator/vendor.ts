@@ -163,7 +163,7 @@ export async function refreshPastWeeks(client: TypedClient, views: Array<SplitVe
     .map(r => Number(r.week)));
   if (gradedSince < current) weeks.add(current - WEEK);
   if (weeks.size === 0) return;
-  const past = await readPastDepartments(client, 'one');
+  const past = await readPastDepartments(client);
   for (const week of weeks) for (const view of views) await withTx(client, tx => recountWeek(tx, view, week, past, { ruleSince, recordsSince }));
 }
 

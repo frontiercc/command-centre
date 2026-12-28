@@ -65,15 +65,15 @@ export interface PastDepartments {
 
 const monthOf = (at: number) => new Date(at * 1000).toISOString().slice(0, 7);
 
-/** `from`: 'one' puts each person in one department, as Work Pulse does (lib/pulse/department-members.ts); 'both' in their login account's and their activity record's, as Developer Pulse does. */
-export async function readPastDepartments(client: TypedClient, from: 'one' | 'both'): Promise<PastDepartments> {
+/** Everyone in one department at most (lib/pulse/department-members.ts). */
+export async function readPastDepartments(client: TypedClient): Promise<PastDepartments> {
   // Up to the second before: a change made in the second they are read may or may not be seen.
   const readAt = Math.floor(Date.now() / 1000) - 1;
   const { users: u, adminUsers: a, departmentHistory: h } = schema;
   const [accounts, records, one, history] = await Promise.all([
     client.select({ id: a.linked_cowork_user_id, department: a.department }).from(a).where(isNotNull(a.linked_cowork_user_id)),
     client.select({ id: u.id, department: u.department }).from(u).where(isNotNull(u.department)),
-    from === 'one' ? readPersonDepartments(client) : Promise.resolve(new Map<string, string>()),
+    readPersonDepartments(client),
     client.select({ user: h.user_id, linked: a.linked_cowork_user_id, from: h.from_department, to: h.to_department, source: h.source, isMove: h.is_move, at: h.changed_at })
       .from(h).leftJoin(a, eq(a.id, h.admin_user_id)).orderBy(asc(h.changed_at)),
   ]);
@@ -88,8 +88,7 @@ export async function readPastDepartments(client: TypedClient, from: 'one' | 'bo
     into.get(id)!.add(department);
   };
   for (const r of accounts) put(byLogin, r.id, r.department);
-  if (from === 'one') for (const [id, department] of one) put(today, id, department);
-  else for (const r of [...accounts, ...records]) put(today, r.id, r.department);
+  for (const [id, department] of one) put(today, id, department);
   const hasLogin = new Set(accounts.map(r => r.id));
   const recordDepartment = new Map(records.map(r => [r.id, r.department]));
 

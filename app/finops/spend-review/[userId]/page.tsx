@@ -163,7 +163,7 @@ function SpendReviewContent() {
             {data.totals.sessions === 0 ? (
               <>
                 <div className="border border-dashed border-[#DADADA] bg-white rounded-[14px] px-6 py-8 text-center">
-                  <span className="text-[14px] font-medium text-[#0A0A0A]">No Code or Cowork spend {when}.</span>
+                  <span className="text-[14px] font-medium text-[#0A0A0A]">{data.openai ? 'No Claude Code, Claude Cowork, ChatGPT or Codex spend' : 'No Code or Cowork spend'} {when}.</span>
                 </div>
                 {/* Claude in Office: an estimate, never part of the Cowork review */}
                 {data.officeShown !== false && <OfficeSpendPanel data={data.office} scope="person" month={pastMonth} />}

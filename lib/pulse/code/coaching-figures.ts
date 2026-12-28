@@ -11,9 +11,9 @@
  * the rest of Developer Pulse compares on.
  */
 import { sql, type SQL } from 'drizzle-orm';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
-import { loginJoinSql } from '@/lib/pulse/department-members';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
 import { getCodeWorkTypeDefinitions } from '@/lib/pulse/code/tier-config';
 import { codeWorkTypeLabel } from '@/lib/pulse/code/work-type-labels';
@@ -74,6 +74,8 @@ export interface TeamFigures {
   repeated: Array<{ workType: string; label: string; sessions: number; people: number }>;
   /** People whose first session was recent, with how far they have got so far. */
   newStarters: Array<{ name: string; firstAt: number; sessions: number; deepShare: number }>;
+  /** How many there are in all: the list above holds the newest five. */
+  newStarterCount: number;
   /** Long sessions that committed nothing: the shape of the task, or the context, is wrong. */
   longNothing: { sessions: number; long: number; share: number } | null;
   /** The team's accepted edits against the organisation's. */
@@ -234,8 +236,7 @@ function newStarters(rows: Row[], firstEver: Map<string, number>, nowS: number, 
   }
   return [...by.entries()]
     .map(([userId, v]) => ({ name: v.name, firstAt: firstEver.get(userId)!, sessions: v.sessions, deepShare: v.sessions > 0 ? v.deep / v.sessions : 0 }))
-    .sort((a, b) => b.firstAt - a.firstAt || byText(a.name, b.name))
-    .slice(0, 5);
+    .sort((a, b) => b.firstAt - a.firstAt || byText(a.name, b.name));
 }
 
 /** Long sessions that committed nothing. Null when the team has no long sessions at all. */
@@ -365,7 +366,9 @@ export async function getCoachingFigures(vendor: Vendor, nowS = Math.floor(Date.
       stuck: p.stuck,
       freed: freedFrom(rs, labels),
       repeated: repeatedWithoutSkill(rs, labels),
-      newStarters: newStarters(rs, firstEver, nowS, new Set(p.champions.map(c => c.userId))),
+      // Counted before the list is cut, someone to learn from included: they started too.
+      newStarters: newStarters(rs, firstEver, nowS, new Set(p.champions.map(c => c.userId))).slice(0, 5),
+      newStarterCount: newStarters(rs, firstEver, nowS).length,
       longNothing: longNothing(rs),
       editAcceptance: (() => {
         // Edit decisions come from Claude Code's telemetry alone; Codex sends none.

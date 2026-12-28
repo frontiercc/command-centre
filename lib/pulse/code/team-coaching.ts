@@ -10,7 +10,7 @@
  *    hardly used it, how that compares with the organisation.
  *  - What to work on: the kind of work furthest from the share an admin intended.
  *  - Who to learn from: the people delegating deepest, named.
- *  - What to try: the actions those three suggest, each tied to the figure it should move.
+ *  - What to try: the actions those three suggest, with the figure each should move where there is one.
  *
  * A team lead marks an action done and the figure it aims at is saved as it stood that day, for
  * the team and for the organisation. From CHECK_AFTER_DAYS on, the page compares both with
@@ -155,17 +155,17 @@ export function teamParts(t: TeamFigures, f: CoachingFigures): { where: string[]
     where.push(`${plural(t.sessions, 'session', 'sessions')} from ${plural(t.people, 'person', 'people')} in the last 30 days: too few to read a share from.`);
   }
 
-  const regular = t.people - t.hardlyUsed;
-  let people = t.hardlyUsed === 0 && t.people > 0
-    ? (t.people === 1 ? 'The one person uses it regularly' : `All ${t.people} people use it regularly`)
-    : `Of ${plural(t.people, 'person', 'people')}, ${regular === 0 ? 'none' : regular} ${regular === 1 ? 'uses' : 'use'} it regularly`;
-  if (t.hardlyUsed > 0) people += ` and ${plural(t.hardlyUsed, 'has', 'have')} hardly used it`;
-  where.push(`${people}.`);
+  // Everyone here had a session in the 30 days; hardlyUsed had just the one (HARDLY_USED_SESSIONS).
+  const again = t.people - t.hardlyUsed;
+  where.push(t.people === 1
+    ? `The one person who used it did so ${again === 1 ? 'more than once' : 'only once'}.`
+    : again === t.people ? `All ${t.people} people who used it did so more than once.`
+      : `Of the ${t.people} people who used it, ${again === 0 ? 'none' : again} used it more than once and ${t.hardlyUsed} only once.`);
   if (t.hardlyUsedShare !== null && t.hardlyUsedShare > 0.5) {
     actions.push({
       key: 'hardly_used',
       text: 'Ask the people who have hardly used it what stopped them, before anything else.',
-      because: `${pct(t.hardlyUsedShare)} of the team have hardly used it.`,
+      because: `${pct(t.hardlyUsedShare)} of the people who used it did so only once in the last 30 days.`,
       metric: 'hardly_used_share',
     });
   }
@@ -173,7 +173,7 @@ export function teamParts(t: TeamFigures, f: CoachingFigures): { where: string[]
   // People using it steadily who still get single-step answers: engaged, getting little back.
   if (t.stuck.length > 0) {
     const names = list(t.stuck.map(s => s.name));
-    where.push(`${names} ${t.stuck.length === 1 ? 'uses' : 'use'} it regularly but ${t.stuck.length === 1 ? 'is' : 'are'} still getting single answers rather than ${BEYOND_QUICK}.`);
+    where.push(`${list(t.stuck.map(s => `${s.name} (${plural(s.sessions, 'session', 'sessions')})`))} ${t.stuck.length === 1 ? 'is' : 'are'} still mostly getting single answers rather than ${BEYOND_QUICK}.`);
     actions.push({
       key: 'stuck',
       text: `Sit with ${names} once and hand over one whole task together, start to finish.`,
@@ -187,7 +187,7 @@ export function teamParts(t: TeamFigures, f: CoachingFigures): { where: string[]
   // Someone new, before habits set.
   if (t.newStarters.length > 0) {
     const s = t.newStarters[0];
-    where.push(`${t.newStarters.length === 1 ? `${s.name} started` : `${t.newStarters.length} people started`} in the last six weeks${t.newStarters.length === 1 ? `, and ${pct(s.deepShare)} of their ${plural(s.sessions, 'session', 'sessions')} so far went beyond a single answer` : ''}.`);
+    where.push(`${t.newStarterCount === 1 ? `${s.name} started` : `${t.newStarterCount.toLocaleString('en-GB')} people started`} in the last six weeks${t.newStarterCount === 1 ? `, and ${pct(s.deepShare)} of their ${plural(s.sessions, 'session', 'sessions')} so far went beyond a single answer` : ''}.`);
     actions.push({
       key: 'new_starters',
       text: `Pair ${list(t.newStarters.map(x => x.name))} with someone who hands over well, in their first weeks.`,

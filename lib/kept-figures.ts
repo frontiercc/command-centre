@@ -47,7 +47,7 @@ const MAX_ENTRIES = 800;
  */
 const SHARED_VIEWS = [
   'dashboard:', 'stickiness:', 'org-summary:', 'code-org-summary:', 'code-ways:', 'pulse-users:', 'code-users:',
-  'so-what-data:', 'so-what-finds:', 'coaching-figures:', 'code-coaching-figures:',
+  'so-what-data:', 'so-what-finds:', 'coaching-figures:', 'code-coaching-figures:', 'hardly-used:',
   'chargeback:', 'finance-trend:', 'model-efficiency:', 'spend-review:index:', 'spend-review:finance-trend:',
   'board-uses:', 'use-case-sessions:', 'governance:',
 ];

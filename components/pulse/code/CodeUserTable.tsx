@@ -133,7 +133,7 @@ export default function CodeUserTable({ users, showDepartment = true, githubBasi
               <td className={T.tdRight}>
                 {unused ? dash : u.cache_hit_ratio === null ? 'not measured' : `${Math.round(u.cache_hit_ratio * 100)}%`}
               </td>
-              <td className={cx(T.tdRight, 'text-[#8F8F8F]')}>{unused ? dash : formatTokens(u.input_tokens + u.output_tokens)}</td>
+              <td className={cx(T.tdRight, 'text-[#8F8F8F]')}>{u.spend_hidden ? 'hidden' : unused ? dash : formatTokens(u.input_tokens + u.output_tokens)}</td>
             </tr>
             );
           })}

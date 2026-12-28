@@ -146,17 +146,20 @@ export default function Person360Page() {
 
         {/* Combined AI Spend — measured, blue */}
         {combinedSpend === null ? (
-          <Panel title="Combined AI spend" subtitle="7 days">
+          <Panel title="Combined AI spend" subtitle="Last 7 days">
             <Muted>{SPEND_HIDDEN}</Muted>
           </Panel>
         ) : (
-        <Panel title="Combined AI spend" subtitle="7 days" right={<Tag tone="measured">Measured</Tag>} flush>
+        <Panel title="Combined AI spend" subtitle="Last 7 days" right={<Tag tone="judged">Partly estimated</Tag>} flush>
           <FigureGrid cols={combinedSpend.chatgptUsd != null ? 4 : 3}>
-            {fig('Total', combinedSpend.totalUsd === null ? 'Not measured' : formatCurrency(combinedSpend.totalUsd), undefined, 'measured')}
+            {fig('Total', combinedSpend.totalUsd === null ? 'Not measured' : formatCurrency(combinedSpend.totalUsd))}
             {fig(combinedSpend.codeIncludesCodex ? 'Claude Code and Codex' : 'Code', combinedSpend.codeUsd === null ? (code ? 'Not priced' : 'Not measured') : formatCurrency(combinedSpend.codeUsd))}
             {fig('Claude Cowork', formatCurrency(combinedSpend.coworkUsd))}
             {combinedSpend.chatgptUsd != null && fig('ChatGPT', formatCurrency(combinedSpend.chatgptUsd))}
           </FigureGrid>
+          <PanelFoot>
+            {['Claude Code', ...(combinedSpend.codeIncludesCodex ? ['Codex'] : []), ...(combinedSpend.chatgptUsd != null ? ['ChatGPT'] : [])].join(', ').replace(/, ([^,]*)$/, ' and $1')} spend is estimated from tokens and model prices. Claude in Office and Google is not included.
+          </PanelFoot>
           {combinedSpend.totalIsPartial && (
             <PanelFoot tone="warn">Excludes unpriced models, so the total is an underestimate.</PanelFoot>
           )}
@@ -174,13 +177,13 @@ export default function Person360Page() {
                   {(() => {
                     const share = deepShareOf(cowork.tierCounts.t1, cowork.tierCounts.t2, cowork.tierCounts.t3);
                     const tasks = cowork.tierCounts.t1 + cowork.tierCounts.t2 + cowork.tierCounts.t3;
-                    return fig(DeepWords(cowork.tierNames), share === null ? 'Not judged' : `${Math.round(share * 100)}%`, `Of ${tasks.toLocaleString('en-GB')} judged tasks`, 'judged');
+                    return fig(DeepWords(cowork.tierNames), share === null ? 'None judged' : `${Math.round(share * 100)}%`, `Of ${tasks.toLocaleString('en-GB')} tasks judged, last 7 days`, 'judged');
                   })()}
                   {fig('Produced something', cowork.produced === null ? 'Not measured' : `${Math.round((cowork.produced.produced / cowork.produced.measured) * 100)}%`,
                     cowork.produced === null ? 'No session could be read, last 30 days' : `${cowork.produced.produced} of ${cowork.produced.measured} sessions, last 30 days`, 'measured')}
                 </FigureGrid>
                 <div className="px-4 py-3 border-t border-[#EAEAEA]">
-                  <SubHead>Tier mix</SubHead>
+                  <SubHead>Tier mix, last 7 days</SubHead>
                   <div className="flex flex-wrap gap-x-5 gap-y-1 text-[14px] tabular-nums">
                     {[cowork.tierCounts.t1, cowork.tierCounts.t2, cowork.tierCounts.t3].map((n, i) => (
                       <span key={i} className="flex items-center gap-1.5">

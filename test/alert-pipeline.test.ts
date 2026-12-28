@@ -9,6 +9,8 @@ import { seedUserSql } from './helpers/seed';
 // ─── Mocks (hoisted by vitest) ───────────────────────────────────────────
 
 const mockCreate = vi.fn();
+/** Settings the check writes for itself. */
+const saved = vi.hoisted(() => ({} as Record<string, string>));
 
 vi.mock('@anthropic-ai/sdk', () => ({
   default: vi.fn().mockImplementation(function () { return ({ messages: { create: mockCreate } }); }),
@@ -17,9 +19,9 @@ vi.mock('@anthropic-ai/sdk', () => ({
 vi.mock('@/lib/config', () => ({
   getConfigValue: vi.fn((key: string) => {
     if (key === 'anthropicAiApiKey') return 'test-key';
-    return null;
+    return saved[key] ?? null;
   }),
-  setConfigValue: vi.fn(),
+  setConfigValue: vi.fn((key: string, value: string) => { saved[key] = value; }),
   getAllConfig: vi.fn(() => ({
     riskTokenMultiplier: 3,
     riskSensitivity: 'balanced',
@@ -74,6 +76,9 @@ beforeEach(async () => {
   await sql.exec('DELETE FROM otel_events');
   try { await sql.exec('DELETE FROM cowork_messages'); } catch { /* table may not exist */ }
   mockCreate.mockReset();
+  // Checked up to 1000 unless a test says otherwise.
+  for (const k of Object.keys(saved)) delete saved[k];
+  saved.anomalyDetectionCheckedTo = '1000';
 });
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -106,7 +111,7 @@ async function insertAlertWithTimestamp(id: string, generatedAt: number, opts: {
 // defaults) for createTestDatabase(), plus a Claude Chat prompt seeder.
 async function seedComplianceEvent(overrides: Partial<{
   id: string; user_id: string; event_type: string; surface: string;
-  flagged: number; flag_reason: string | null; occurred_at: number;
+  flagged: number; flag_reason: string | null; occurred_at: number; received_at: number;
 }> = {}) {
   const now = Math.floor(Date.now() / 1000);
   await sql.run(`
@@ -120,14 +125,14 @@ async function seedComplianceEvent(overrides: Partial<{
     overrides.flagged ?? 0,
     overrides.flag_reason ?? null,
     overrides.occurred_at ?? now,
-    now,
+    overrides.received_at ?? overrides.occurred_at ?? now,
   ]);
 }
 
 // A Claude Chat prompt is a cowork_messages row with surface 'chat'.
 async function seedChatMessage(overrides: Partial<{
   id: string; user_id: string; text: string;
-  flagged: number; flag_reason: string | null; occurred_at: number;
+  flagged: number; flag_reason: string | null; occurred_at: number; received_at: number;
 }> = {}) {
   const now = Math.floor(Date.now() / 1000);
   const text = overrides.text ?? 'test prompt';
@@ -143,7 +148,7 @@ async function seedChatMessage(overrides: Partial<{
     overrides.flagged ?? 0,
     overrides.flag_reason ?? null,
     overrides.occurred_at ?? now,
-    now,
+    overrides.received_at ?? overrides.occurred_at ?? now,
   ]);
 }
 
@@ -151,9 +156,6 @@ async function seedChatMessage(overrides: Partial<{
 
 describe('runAnomalyDetection — watermark filtering', () => {
   it('only passes events newer than watermark to AI', async () => {
-    // Watermark at 1000
-    await insertAlertWithTimestamp('old-alert', 1000);
-
     // Old event (should be filtered out)
     await seedComplianceEvent({ id: 'evt-old', user_id: 'user-1', occurred_at: 900 });
     // New event (should pass through)
@@ -168,7 +170,7 @@ describe('runAnomalyDetection — watermark filtering', () => {
   });
 
   it('returns early without calling AI when no events pass watermark', async () => {
-    await insertAlertWithTimestamp('recent-alert', 5000);
+    saved.anomalyDetectionCheckedTo = '5000';
 
     // All events are older than watermark
     await seedComplianceEvent({ occurred_at: 1000 });
@@ -181,7 +183,6 @@ describe('runAnomalyDetection — watermark filtering', () => {
   });
 
   it('passes a Claude Chat prompt newer than the watermark to AI as a chat prompt', async () => {
-    await insertAlertWithTimestamp('old-alert', 1000);
     // The only event: a flagged Claude Chat prompt after the watermark.
     await seedChatMessage({
       text: 'my card 4111 1111 1111 1111', occurred_at: 1100,
@@ -195,20 +196,87 @@ describe('runAnomalyDetection — watermark filtering', () => {
     const prompt = mockCreate.mock.calls[0][0].messages[0].content as string;
     expect(prompt).toContain('Chat Prompts (last 1)');
     expect(prompt).toContain('PII detected: credit_card');
-    // Prompt length is worked out from the stored text; the text itself is never sent.
-    expect(prompt).toContain(`"prompt_length": ${'my card 4111 1111 1111 1111'.length}`);
+    // Neither the text nor its length is sent.
+    expect(prompt).not.toContain('prompt_length');
     expect(prompt).not.toContain('4111 1111');
     // Listed once, as a chat prompt, never again among the Cowork messages.
     expect(prompt).not.toContain('Cowork + Code');
   });
 
-  it('calls AI when watermark is 0 (no previous alerts)', async () => {
-    await seedComplianceEvent({ occurred_at: 100 });
+  it("still reads events older than another check's alert, and moves its own time on", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    saved.anomalyDetectionCheckedTo = String(now - 5000);
+    // A spend alert raised after the event says nothing about what this check has read.
+    await insertAlertWithTimestamp('spend', now - 10, { alertType: 'code_cost_spike' });
+    await seedComplianceEvent({ id: 'evt-before-alert', occurred_at: now - 100 });
 
     mockAiResponse([]);
     await runAnomalyDetection();
+    expect(mockCreate.mock.calls[0][0].messages[0].content).toContain('evt-before-alert');
+    expect(Number(saved.anomalyDetectionCheckedTo)).toBeGreaterThanOrEqual(now - 1);
 
-    expect(mockCreate).toHaveBeenCalledTimes(1);
+    // Read once: the next run has nothing new.
+    mockCreate.mockClear();
+    await runAnomalyDetection();
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('reads an event that happened before the last check but arrived after it', async () => {
+    await seedComplianceEvent({ id: 'evt-late', occurred_at: 500, received_at: 1500 });
+    mockAiResponse([]);
+    await runAnomalyDetection();
+    expect(mockCreate.mock.calls[0][0].messages[0].content).toContain('evt-late');
+  });
+
+  describe('a failure', () => {
+    const reply = (over: object) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Sorry, no.' }], ...over });
+    beforeEach(() => seedComplianceEvent({ occurred_at: 1100 }));
+
+    it.each([
+      ['unreadable', reply({}), 2, /could not be read, twice/],
+      ['cut off', reply({ stop_reason: 'max_tokens' }), 2, /cut off for length, twice/],
+      ['refused', reply({ stop_reason: 'refusal' }), 1, /declined to answer/],
+    ])('%s is a failed job that says so, and is not repeated the next day', async (_n, r, calls, message) => {
+      mockCreate.mockResolvedValue(r);
+      await expect(runAnomalyDetection()).rejects.toThrow(message);
+      expect(mockCreate).toHaveBeenCalledTimes(calls);
+      mockCreate.mockClear();
+      await expect(runAnomalyDetection()).resolves.toEqual([]);
+      expect(mockCreate).not.toHaveBeenCalled();
+    });
+
+    it('too long is the same', async () => {
+      mockCreate.mockRejectedValue(Object.assign(new Error('prompt is too long'), { status: 400 }));
+      await expect(runAnomalyDetection()).rejects.toThrow(/too long/);
+      expect(Number(saved.anomalyDetectionCheckedTo)).toBeGreaterThan(1100);
+    });
+
+    it.each([
+      [413, 'request entity', '', /too long/], [400, 'input is too long for requested model', '', /too long/], [400, 'model: not found', '1000', /model: not found/],
+    ])('a %s "%s" moves on only when it was too long', async (status, text, kept, message) => {
+      mockCreate.mockRejectedValue(Object.assign(new Error(text), { status }));
+      await expect(runAnomalyDetection()).rejects.toThrow(message);
+      if (kept) expect(saved.anomalyDetectionCheckedTo).toBe(kept);
+      else expect(Number(saved.anomalyDetectionCheckedTo)).toBeGreaterThan(1100);
+    });
+
+    it('that will pass, such as a rate limit, is tried again with the same events', async () => {
+      mockCreate.mockRejectedValue(Object.assign(new Error('rate limited'), { status: 429 }));
+      await expect(runAnomalyDetection()).rejects.toThrow('rate limited');
+      expect(saved.anomalyDetectionCheckedTo).toBe('1000');
+    });
+  });
+
+  it('looks back one day the first time', async () => {
+    delete saved.anomalyDetectionCheckedTo;
+    const now = Math.floor(Date.now() / 1000);
+    await seedComplianceEvent({ id: 'evt-last-week', occurred_at: now - 7 * 86400 });
+    await seedComplianceEvent({ id: 'evt-today', occurred_at: now - 3600 });
+    mockAiResponse([]);
+    await runAnomalyDetection();
+    const prompt = mockCreate.mock.calls[0][0].messages[0].content as string;
+    expect(prompt).toContain('evt-today');
+    expect(prompt).not.toContain('evt-last-week');
   });
 });
 

@@ -103,7 +103,7 @@ export async function GET(request: NextRequest) {
       const rows = await rawAll<{ user_id: string; title: string; status: string; detected_at: number | string; confirmed_at: number | string | null }>(client, sql`
         SELECT user_id, title, status, detected_at, confirmed_at FROM pulse_events
         WHERE user_id IN (${who}) AND event_type = 'capability_creation'
-          AND (status = 'candidate' OR (confirmed_at >= ${start} AND confirmed_at < ${end}))
+          AND (status = 'candidate' OR (status = 'confirmed' AND confirmed_at >= ${start} AND confirmed_at < ${end}))
         ORDER BY COALESCE(confirmed_at, detected_at) DESC LIMIT ${LIMIT}
       `);
       return NextResponse.json({

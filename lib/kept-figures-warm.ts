@@ -8,6 +8,7 @@
 //
 // Each key is worked out exactly as its route works it out (through visibleVendor, currentPeriod),
 // so a prepared view is the one the page asks for.
+import { getHardlyUsed } from '@/lib/pulse/hardly-used';
 import { keepWarm, type WarmView } from '@/lib/kept-figures';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { getAllConfig } from '@/lib/config';
@@ -53,6 +54,7 @@ export async function warmViews(): Promise<WarmView[]> {
   views.push(
     { key: `so-what-data:${opening}`, build: () => loadWorkData(opening) },
     { key: `coaching-figures:${opening}`, build: () => getCoworkCoachingFigures(opening) },
+    { key: `hardly-used:code:${opening}`, build: () => getHardlyUsed('code', opening) },
     { key: `code-coaching-figures:${opening}`, build: () => getCoachingFigures(opening) },
   );
 

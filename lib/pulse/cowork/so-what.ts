@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * So What (Work Pulse, admin and manager): what a leader gets if they act, priced from their own
+ * So What (Work Pulse, admin and manager): what a leader could act on, read from their own
  * people. Every other page says what happened. This one says do this, get that, and it can say no.
  * It mirrors Developer Pulse's So What (lib/pulse/code/so-what.ts): the same card, in the same
  * three states, recorded in the same decision log.
  *
- * The answer: a recommendation, a picture, one sentence pricing the gap, and two buttons. Decided:
+ * The answer: a recommendation where the figures support one, a picture, and two buttons. Decided:
  * what was chosen, with every figure as it stood that day. The follow-up, LOOK_AGAIN_DAYS later:
  * the same figures then and now, said as "since then", never "because of".
  *
@@ -19,8 +19,9 @@
 import { LOOK_AGAIN_DAYS, type DecisionRecord } from '@/lib/pulse/code/decision-log';
 import { GAP_MIN, MIN_GROUP, MIN_MEASURED, WINDOW_DAYS, type WorkGroups } from '@/lib/pulse/cowork/work-groups';
 import type {
-  Evenings, KeyPeople, RarelyUsed, Rollout, StandardJob, TimeFreed, Wave, WorkFinds,
+  Evenings, KeyPeople, Rollout, StandardJob, TimeFreed, Wave, WorkFinds,
 } from '@/lib/pulse/cowork/so-what-finds';
+import { HARDLY_USED_BASIS, HARDLY_USED_NOT_COMPARABLE, hardlyUsedWords, type HardlyUsed } from '@/lib/pulse/hardly-used';
 import { tierNamesOr, type TierNames } from '@/lib/pulse/tier-names';
 import { cleanTitle } from '@/lib/pulse/capability-title';
 import { NO_TOOL_BOTH_TIMES, pickTools, thenAndNow, type ByTool } from '@/lib/pulse/like-for-like';
@@ -37,8 +38,10 @@ export const MAX_FOUND = 5;
  */
 export const DECISION_PREFIX = 'work.';
 
-/** What the page recommends, and what a leader can choose. */
+/** What a leader can choose. */
 export type Choice = 'go' | 'hold';
+/** What the page recommends. 'none' where its figures cannot say either way, and the choice is the leader's. */
+export type Recommendation = Choice | 'none';
 
 /** What an asked card freezes the day it is decided. */
 export interface CardFigures {
@@ -56,11 +59,13 @@ export interface Measure {
   lowerIsBetter: boolean;
   /** For a time, the compared tools' own times, so a later look compares each tool with itself. */
   byTool?: ByTool;
+  /** How the figure was counted, where that has changed: two bases are never compared. */
+  basis?: string;
 }
 
 export interface Decided {
   chosen: Choice;
-  recommended: Choice;
+  recommended: Recommendation;
   by: string;
   at: number;
   note: string | null;
@@ -89,7 +94,7 @@ export interface Card {
   /** The two groups behind a team card. */
   groups: WorkGroups | null;
   measure?: Measure;
-  recommended: Choice;
+  recommended: Recommendation;
   buttons: { go: string; hold: string };
   decided: Decided | null;
   /** Set instead of a recommendation when the figures cannot answer the question. */
@@ -185,7 +190,13 @@ function noGapLine(g: WorkGroups, w: GroupWords): string {
 const coachLine = (g: WorkGroups) =>
   `Help the other ${g.shallow.people} work like the first ${g.deep.people}, then look again in ${LOOK_AGAIN_DAYS} days.`;
 
-/** Should this team hire? Coach first while there is a gap to close; approve when there is none. */
+/** With no gap to close, coaching is no answer, and nothing here shows how much work the team has. */
+const noGapLines = (g: WorkGroups) => [
+  ...(g.shallow.people > 0 ? ['Coaching the others would not close a gap here.'] : []),
+  'This page cannot see whether the team has too much work.',
+];
+
+/** Should this team hire? Coach first while there is a gap to close. With none the page recommends nothing. */
 export function hireCard(g: WorkGroups, hires: number, decision: DecisionRecord | undefined, nowS: number, w: GroupWords = groupWords()): Card {
   const refusal = refusalFor(g, w);
   const gap = refusal === null && g.gap !== null && g.gap >= GAP_MIN;
@@ -199,24 +210,25 @@ export function hireCard(g: WorkGroups, hires: number, decision: DecisionRecord 
     headline = `${asked} Coach the ${g.shallow.people} first.`;
     body.push(...gapLines(g, w), coachLine(g));
   } else {
-    headline = `${asked} Approve ${hires === 1 ? "it" : "them"}.`;
-    body.push(noGapLine(g, w), 'So coaching the rest would not add much. More work needs more people.');
+    headline = `${asked} There is no gap to coach.`;
+    body.push(noGapLine(g, w), ...noGapLines(g));
   }
-  const recommended: Choice = refusal === null && gap ? 'hold' : 'go';
+  const recommended: Recommendation = refusal === null && gap ? 'hold' : 'none';
   return {
     kind: 'hire', cardId: 'hire', key: `hire:${g.department}`, department: g.department, touches: g.people,
     headline, body, caption: groupsCaption(), cannotSee: cannotSeeLine(g), groups: g,
     recommended,
-    buttons: recommended === 'hold'
+    // Once decided, the words are the ones chosen from that day, not today's.
+    buttons: (decision?.recommended ?? recommended) === 'hold'
       ? { hold: 'Coach first', go: 'Hire anyway' }
-      : { go: `Approve the ${hiresWord(hires)}`, hold: 'Hold anyway' },
+      : { go: `Approve the ${hiresWord(hires)}`, hold: 'Hold' },
     decided: decidedFrom(decision, g, nowS, w),
     refusal,
     link: `/pulse/dept?dept=${encodeURIComponent(g.department)}`,
   };
 }
 
-/** Someone has left. Replace them unless there is a gap the team could close first. */
+/** Someone has left. Coach first while there is a gap to close. With none the page recommends nothing. */
 export function backfillCard(g: WorkGroups, decision: DecisionRecord | undefined, nowS: number, w: GroupWords = groupWords()): Card {
   const refusal = refusalFor(g, w);
   const gap = refusal === null && g.gap !== null && g.gap >= GAP_MIN;
@@ -230,15 +242,15 @@ export function backfillCard(g: WorkGroups, decision: DecisionRecord | undefined
     headline = `${left} Coach the ${g.shallow.people} before replacing them.`;
     body.push(...gapLines(g, w), coachLine(g));
   } else {
-    headline = `${left} Replace them.`;
-    body.push(noGapLine(g, w), 'So coaching the rest would not cover their work.');
+    headline = `${left} There is no gap to coach.`;
+    body.push(noGapLine(g, w), ...noGapLines(g));
   }
-  const recommended: Choice = refusal === null && gap ? 'hold' : 'go';
+  const recommended: Recommendation = refusal === null && gap ? 'hold' : 'none';
   return {
     kind: 'backfill', cardId: 'backfill', key: `backfill:${g.department}`, department: g.department, touches: g.people,
     headline, body, caption: groupsCaption(), cannotSee: cannotSeeLine(g), groups: g,
     recommended,
-    buttons: recommended === 'hold' ? { hold: 'Coach first', go: 'Replace anyway' } : { go: 'Replace them', hold: 'Hold anyway' },
+    buttons: (decision?.recommended ?? recommended) === 'hold' ? { hold: 'Coach first', go: 'Replace anyway' } : { go: 'Replace them', hold: 'Hold' },
     decided: decidedFrom(decision, g, nowS, w),
     refusal,
     link: `/pulse/dept?dept=${encodeURIComponent(g.department)}`,
@@ -251,7 +263,7 @@ export function decidedFrom(d: DecisionRecord | undefined, g: WorkGroups, nowS: 
   const then = d.figures as unknown as CardFigures;
   return {
     chosen: d.chosen as Choice,
-    recommended: d.recommended as Choice,
+    recommended: d.recommended as Recommendation,
     by: d.decidedBy,
     at: d.decidedAt,
     note: d.note,
@@ -335,7 +347,7 @@ function foundCard(c: FoundShell, decision: DecisionRecord | undefined, nowS: nu
     decided: decision
       ? {
           chosen: decision.chosen as Choice,
-          recommended: decision.recommended as Choice,
+          recommended: decision.recommended as Recommendation,
           by: decision.decidedBy,
           at: decision.decidedAt,
           note: decision.note,
@@ -413,21 +425,20 @@ export function expandCard(waves: Wave[], decision: DecisionRecord | undefined, 
   }, decision, nowS);
 }
 
-/** People who were given it and have hardly used it since. */
-export function rarelyUsedCard(r: RarelyUsed, decision: DecisionRecord | undefined, nowS: number): Card {
-  const body = [`${num(r.people)} ${r.people === 1 ? 'person has' : 'people have'} had fewer than two sessions in ${r.days} days.`];
-  body.push(r.costAMonth === null
-    ? 'What that costs is not shown because no seat price is set on Admin → System.'
-    : `At the Claude seat price an admin has set, that is an estimated $${Math.round(r.costAMonth).toLocaleString('en-GB')} a month (an estimate: the seat price times these people).`);
+/** People who have used Claude or ChatGPT and have hardly used any product since. */
+export function rarelyUsedCard(r: HardlyUsed, decision: DecisionRecord | undefined, nowS: number): Card {
+  const { headline, body, caption } = hardlyUsedWords(r);
+  const measure: Measure = { label: 'The number of people who have hardly used it', value: r.people, unit: '', lowerIsBetter: true, basis: HARDLY_USED_BASIS };
   return foundCard({
     kind: 'rarely_used',
     cardId: 'rarely_used',
     department: EVERYONE,
     touches: r.people,
-    headline: `Decide what to do about ${people(r.people)} who ${r.people === 1 ? 'has' : 'have'} hardly used it.`,
+    headline,
     body,
-    caption: `Counted from sessions, over the last ${r.days} days.`,
-    measure: { label: 'The number of people who have hardly used it', value: r.people, unit: '', lowerIsBetter: true },
+    caption,
+    measure,
+    since: then => (then.basis === HARDLY_USED_BASIS ? measureSentence(then, measure) : HARDLY_USED_NOT_COMPARABLE),
     link: null,
   }, decision, nowS);
 }
@@ -447,7 +458,7 @@ export function keyPeopleCard(k: KeyPeople, decision: DecisionRecord | undefined
     touches: k.people,
     headline: `Spread what ${who} in ${k.department} ${k.holders === 1 ? 'knows' : 'know'}.`,
     body,
-    caption: `Counted from prompts over the last ${WINDOW_DAYS} days. The people are named on the team's coaching plan.`,
+    caption: `Counted from prompts over the last ${WINDOW_DAYS} days.`,
     measure: { label: 'The share held by those people', value: k.share * 100, unit: '%', lowerIsBetter: true },
     link: teamLink(k.department),
   }, decision, nowS);
@@ -471,7 +482,7 @@ export function rolloutCard(r: Rollout, decision: DecisionRecord | undefined, no
   }, decision, nowS);
 }
 
-/** A kind of work a team now does far quicker: decide what the freed time goes on. */
+/** A kind of work whose sessions a team now finishes far sooner. Shorter sessions are not time saved by themselves, so the card asks. */
 export function timeFreedCard(t: TimeFreed, decision: DecisionRecord | undefined, nowS: number): Card {
   const measure: Measure = {
     label: 'The time a session takes', value: t.nowMinutes ?? t.nowOverall, unit: ' minutes', lowerIsBetter: true,
@@ -481,29 +492,33 @@ export function timeFreedCard(t: TimeFreed, decision: DecisionRecord | undefined
   const [nowWords, beforeWords] = [t.nowMinutes, t.beforeMinutes].map(m => (m === null ? null : minutesWord(m)));
   const quicker = t.nowMinutes !== null && t.beforeMinutes !== null && t.nowMinutes < t.beforeMinutes && nowWords !== beforeWords;
   const change = quicker ? `down from ${beforeWords} in` : nowWords === beforeWords ? 'the same as in' : `up from ${beforeWords} in`;
+  const work = `${t.label} in ${t.department}`;
+  // A decision saved under the card's earlier wording keeps the button it was made with.
+  const plannedForTime = decision?.headline.endsWith(' has freed.') ?? false;
   return foundCard({
     kind: 'time_freed',
     cardId: `time_freed:${t.taskType}`,
     department: t.department,
     touches: t.people,
-    headline: `Decide what ${t.department} does with the time ${t.label} has freed.`,
+    headline: quicker ? `Ask why sessions of ${work} are shorter.` : `Look again at how long sessions of ${work} take.`,
     body: t.nowMinutes === null || t.beforeMinutes === null ? [
       `No one tool had enough sessions of ${t.label} in both periods to compare.`,
     ] : [
       `A session of ${t.label}${t.onlyIn ? ` in ${t.onlyIn}` : ''} now takes ${nowWords}, ${change} the ${WINDOW_DAYS} days to ${dateWord(t.beforeFrom + WINDOW_DAYS * 86400)}.`,
-      ...(!quicker ? ['It is not freeing time now.'] : [
-        `At ${num(t.sessions)} ${t.sessions === 1 ? 'session' : 'sessions'} a month, that is about ${minutesWord(t.hoursAMonth * 60)} a month the team has back.`,
-        'Decide where it goes: work the team has not had time for, or a team that is short of time.',
+      ...(!quicker ? ['Its sessions are not shorter now.'] : [
+        `At ${num(t.sessions)} ${t.sessions === 1 ? 'session' : 'sessions'} a month, that is about ${minutesWord(t.hoursAMonth * 60)} less session time a month.`,
+        'It may be time saved, or the same work split into more, shorter sessions. Asking the team is the way to know.',
       ]),
     ],
-    caption: `Measured time in the tool, last ${WINDOW_DAYS} days against the ${WINDOW_DAYS} days that ended two months ago.${quicker ? ' The work got quicker; it does not mean less of it was done.' : ''}${t.compared.length > 1 ? ' Each tool is compared with itself.' : ''}`,
+    caption: `Measured time in the tool, last ${WINDOW_DAYS} days against the ${WINDOW_DAYS} days that ended two months ago.${quicker ? ' It does not count time spent outside the tool.' : ''}${t.compared.length > 1 ? ' Each tool is compared with itself.' : ''}`,
     measure,
     since: then => {
       const pair = thenAndNow(then, t.nowByTool, t.nowOverall);
-      return pair ? measureSentence({ ...then, value: pair.then }, { ...measure, value: pair.now }) : NO_TOOL_BOTH_TIMES;
+      // Then and now only: a shorter session is neither good nor bad by itself.
+      return pair ? `A session took ${fig({ ...then, value: pair.then })} when you decided, and takes ${fig({ ...measure, value: pair.now })} now.` : NO_TOOL_BOTH_TIMES;
     },
     link: null,
-    buttons: { go: 'Plan for the time', hold: 'Not now' },
+    buttons: { go: plannedForTime ? 'Plan for the time' : 'Look into it', hold: 'Not now' },
   }, decision, nowS);
 }
 
@@ -520,7 +535,7 @@ export function eveningsCard(e: Evenings, decision: DecisionRecord | undefined, 
       `${num(e.peopleOutOfHours)} of the ${num(e.people)} people in the team did some of it then.`,
       'It may be choice, deadlines or too much work. Asking the team is the way to know.',
     ],
-    caption: `Measured from when each prompt was sent, in ${e.timezone} time: weekdays before 7am or from 7pm, and weekends. A count for the team, never about one person.`,
+    caption: `Measured from when each prompt was sent, in ${e.timezone} time: weekdays before 7am or from 7pm, and weekends. Everyone is read in that one time zone, so people working in another can look out of hours when they are not. A count for the team, never about one person.`,
     measure: { label: 'The share of its AI work out of hours', value: e.share * 100, unit: '%', lowerIsBetter: true },
     link: null,
     buttons: { go: 'Look into it', hold: 'Not now' },

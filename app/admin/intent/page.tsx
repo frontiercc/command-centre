@@ -59,6 +59,10 @@ const EMPTY_CATEGORY: IntentCategory = {
   enabled: true,
 };
 
+/** What Save sends, to tell whether anything has changed since. */
+const snapshot = (builtIn: IntentCategory[], custom: IntentCategory[]) =>
+  JSON.stringify([builtIn.map(c => [c.id, c.enabled]), custom]);
+
 export default function AdminIntentPage() {
   const [builtIn, setBuiltIn] = useState<IntentCategory[]>([]);
   const [custom, setCustom] = useState<IntentCategory[]>([]);
@@ -70,11 +74,21 @@ export default function AdminIntentPage() {
   const [editForm, setEditForm] = useState<IntentCategory>(EMPTY_CATEGORY);
   const [phrasesText, setPhrasesText] = useState('');
   const { showToast } = useToast();
+  // The settings as last saved: anything else on the page is not in use yet.
+  const [savedAs, setSavedAs] = useState('');
+  const unsaved = loaded && savedAs !== snapshot(builtIn, custom);
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
 
   const loadSettings = () => getJson<{ builtIn?: IntentCategory[]; custom?: IntentCategory[] }>('/api/intent-categories')
     .then(data => {
       setBuiltIn(data.builtIn || []);
       setCustom(data.custom || []);
+      setSavedAs(snapshot(data.builtIn || [], data.custom || []));
       setLoaded(true);
     })
     .catch(console.error);
@@ -156,6 +170,7 @@ export default function AdminIntentPage() {
         const err = await res.json();
         throw new Error(err.error || 'Save failed');
       }
+      setSavedAs(snapshot(builtIn, custom));
       showToast('Intent detection settings saved', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Save failed', 'error');
@@ -258,7 +273,7 @@ export default function AdminIntentPage() {
                     onClick={() => deleteCategory(cat.id)}
                     className="text-[13px] font-medium px-2 py-1 rounded-[10px] text-[#B42318] hover:bg-[#FFF5F4]"
                   >
-                    Delete
+                    Remove from list
                   </button>
                 </div>
                 <Switch
@@ -273,6 +288,7 @@ export default function AdminIntentPage() {
           {editingId === '__new__' && (
             <div className="px-4 py-3 border-t border-[#F2F2F2] first:border-t-0">
               <CategoryForm
+                isNew
                 form={editForm}
                 phrasesText={phrasesText}
                 onFormChange={setEditForm}
@@ -285,7 +301,8 @@ export default function AdminIntentPage() {
         </Panel>
 
         {/* Save Button */}
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-3">
+          {unsaved && <span role="status" className="text-[13px] text-[#B54708]">Changes are not in use until you save.</span>}
           <button
             type="button"
             onClick={handleSave}
@@ -315,7 +332,9 @@ function CategoryForm({
   onPhrasesChange,
   onSave,
   onCancel,
+  isNew = false,
 }: {
+  isNew?: boolean;
   form: IntentCategory;
   phrasesText: string;
   onFormChange: (f: IntentCategory) => void;
@@ -379,7 +398,7 @@ function CategoryForm({
           Cancel
         </button>
         <button type="button" onClick={onSave} className={B.primary}>
-          Save category
+          {isNew ? 'Add to list' : 'Update in list'}
         </button>
       </div>
     </div>

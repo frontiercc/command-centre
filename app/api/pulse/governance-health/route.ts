@@ -8,9 +8,9 @@
 //
 // Four components:
 //   1. Queue review latency  — median hours to action capability creation candidates
-//   2. Alert acknowledgment  — fraction of alerts resolved in the last 30 days
+//   2. Alerts resolved       — fraction of the last 30 days' alerts that are resolved
 //   3. Queue health          — unreviewed capability backlog (size + growth trend)
-//   4. Reviewer spread       — how many distinct people are actioning reviews
+//   4. Reviewer spread       — how many distinct people are actioning reviews, once enough reviews say who
 //
 // Async Drizzle on Postgres. Follows the
 // standard pattern: getTypedClient() + schema.<table> +
@@ -25,6 +25,9 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 
 export const dynamic = 'force-dynamic';
+
+/** Reviews in the 30 days needed before the number of reviewers is scored. */
+const MIN_NAMED_REVIEWS = 5;
 
 function median(values: number[]): number | null {
   if (values.length === 0) return null;
@@ -116,19 +119,27 @@ export async function GET(request: NextRequest) {
   const queueTrendPenalty = queueTrend > 0 ? clamp(queueTrend / 5) * 0.2 : 0;
   const queueScore = clamp(queueSizeScore - queueTrendPenalty);
 
+  // confirmed_by is recorded on every confirm and dismiss from 1.10.7; earlier reviews have none.
   // ── 4. Reviewer spread ────────────────────────────────────────────────────
   const reviewerRows = await client
-    .select({ reviewer_count: sql<number | string>`COUNT(DISTINCT ${pe.confirmed_by})` })
+    .select({
+      reviewer_count: sql<number | string>`COUNT(DISTINCT ${pe.confirmed_by})`,
+      reviews: sql<number | string>`COUNT(*)`,
+      named: sql<number | string>`COUNT(${pe.confirmed_by})`,
+    })
     .from(pe)
     .where(and(
       inArray(pe.status, ['confirmed', 'dismissed']),
       gte(pe.confirmed_at, windowStart),
-      isNotNull(pe.confirmed_by),
     ));
 
-  const reviewerCount = Number(reviewerRows[0]?.reviewer_count ?? 0);
+  // Not measured until every review in the window says who made it, and there are enough of them:
+  // otherwise a hub's score would fall only because the recording had just begun.
+  const reviews = Number(reviewerRows[0]?.reviews ?? 0);
+  const measured = reviews >= MIN_NAMED_REVIEWS && Number(reviewerRows[0]?.named ?? 0) === reviews;
+  const reviewerCount = measured ? Number(reviewerRows[0]?.reviewer_count ?? 0) : null;
   // Score: 0.2 if 1 reviewer, 0.6 if 2, 1.0 if 3+
-  const reviewerSpreadScore = reviewerCount === 0 ? null
+  const reviewerSpreadScore = reviewerCount === null ? null
     : reviewerCount === 1 ? 0.2
     : reviewerCount === 2 ? 0.6
     : 1.0;

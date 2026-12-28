@@ -100,7 +100,7 @@ export default function ValueCalibrationsPanel() {
   return (
     <Panel
       title="Value estimate calibrations"
-      subtitle="The headline value is computed from measured usage plus these inputs. Saving applies org-wide."
+      subtitle="The headline value is team size × productivity lift × annual cost. Saving applies org-wide."
       right={<Tag tone="judged">Estimate</Tag>}
       flush
     >

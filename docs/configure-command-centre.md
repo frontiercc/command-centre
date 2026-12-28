@@ -191,10 +191,10 @@ FinOps rolls up each person's measured AI spend on Claude Code, Claude Cowork, C
 
 1. In **Admin → System → FinOps**, switch on **Enable FinOps (cost and chargeback)**. Switch on **Model efficiency (FinOps)** as well if you want the spend-by-activity and model view. Enter **Claude seat price (USD/month)** and, for ChatGPT Enterprise, **ChatGPT seats** and **ChatGPT seat price (USD/month)**. OpenAI charges per seat assigned at the start of each month, apart from usage, and FinOps shows that licence cost beside ChatGPT usage, never added to it. Save.
 2. In **Admin → System → General**, enter **Claude licensed seats** and save. FinOps uses seats and price to estimate the cost of unused seats; the estimate never enters the chargeback total. With an Analytics API key set you can leave it blank: FinOps then uses the seat count Anthropic reports.
-3. In **Admin → Cost Centres**, create each cost centre with its optional **GL code**, then use **Department mapping** to assign each department. A department with no mapping is its own cost centre; people with no department fall into Unallocated.
-4. Check the model prices in **Admin → Developer Pulse → Rates** against your agreement with Anthropic and, for ChatGPT and Codex, with OpenAI. Add any provider-specific model identifiers you use. A model with no price is shown as unpriced, never as zero.
+3. In **Admin → Cost Centres**, create each cost centre with its optional **GL code** (both can be edited later), then use **Department mapping** to assign each department. A department with no mapping is its own cost centre; people with no department fall into Unallocated. A change to the mapping also moves the spend of every past month that is not closed.
+4. Check the model prices in **Admin → Developer Pulse → Rates** against your agreement with Anthropic and, for ChatGPT and Codex, with OpenAI. Add any provider-specific model identifiers you use. A price you set stays as it is when a later version corrects the built-in one; every other model follows the built-in price, and **Use built-in price** puts one back. Changing a price reprices every month that is not closed in FinOps. A model with no price is shown as unpriced, and a price of zero throughout cannot be saved.
 
-At month end an administrator can close a period on the FinOps page, which freezes an immutable snapshot for billing; a closed period cannot be reopened.
+Once a month has ended (UTC) an administrator can close it on the FinOps page, which freezes an immutable snapshot for billing; a closed period cannot be reopened.
 
 **Check:** FinOps appears in the navigation for administrators and managers, and the department mapping lists your departments.
 
@@ -275,7 +275,7 @@ Developer Pulse measures coding with Claude Code and Codex. Its AI-judged parts 
 
 1. In **Admin → Developer Pulse → Overview**, confirm **Session classifier enabled** is on, choose the **Classifier model** and **Briefing model**, set **Human time vs AI time · Code**, **Classify Codex sessions** and **Include first prompt**, and save. **Classify Codex sessions** applies once Codex sessions arrive from OpenAI's Compliance API.
 2. Review the session rubric in **Admin → Developer Pulse → Tiers**. As with Work Pulse, saving applies from now on.
-3. Review **Admin → Developer Pulse → Rates** (see the FinOps section) and, after the first day of data, **Data quality**, which lists models with no price and telemetry that arrived without an identity.
+3. Review **Admin → Developer Pulse → Rates** (see the FinOps section) and, after the first day of data, **Data quality**, which lists models with no price and telemetry that arrived without an identity, and shows when telemetry and the hourly roll-up last arrived. It says "All clear" only while both are up to date, by the working hours set under **Telemetry received** on System health. A source quiet for over 14 days reads "Stopped".
 4. In **Admin → Developer Pulse → Value**, replace the default calibrations (productivity lift, loaded annual compensation, coding hours per week, and minutes saved per pull request and per AI-assisted commit) with your own figures. Time saved on the Value view counts pull requests and commits only, from Claude Code and Codex. Every estimate on the Value view is labelled as such and shown apart from the measured figures beside it.
 5. If you want Developer Pulse Team Coaching to read each team against an intended mix of work, set **Intended share per kind of work** in **Admin → Developer Pulse → Overview**. Emptying every box clears it.
 

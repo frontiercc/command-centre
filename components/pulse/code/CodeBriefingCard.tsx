@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react';
 import { Panel, Tag, Notice, Muted, B } from '@/components/precision/ui';
+import { useSessionRole } from '@/components/shared/useSessionRole';
 
 interface Briefing {
   body: string;
@@ -18,6 +19,9 @@ export default function CodeBriefingCard() {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The server writes a new one for admins and managers only.
+  const role = useSessionRole();
+  const canWrite = role === 'admin' || role === 'manager';
 
   useEffect(() => {
     fetch('/api/pulse/code/briefing')
@@ -55,14 +59,14 @@ export default function CodeBriefingCard() {
               Generated {new Date(briefing.generated_at * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}
             </span>
           )}
-          <button
+          {canWrite && <button
             type="button"
             onClick={generate}
             disabled={generating}
             className={briefing ? B.secondary : B.accent}
           >
             {generating ? 'Writing…' : briefing ? 'Regenerate' : 'Generate briefing'}
-          </button>
+          </button>}
         </>
       }
     >
@@ -79,8 +83,7 @@ export default function CodeBriefingCard() {
           </>
         ) : (
           <Muted>
-            No briefing yet. It is generated automatically each week, or click Generate briefing. Written in plain
-            language from the measured telemetry for people who never open this page.
+            No briefing yet. One is written each week{canWrite ? ', or click Generate briefing' : ''}.
           </Muted>
         )}
       </div>

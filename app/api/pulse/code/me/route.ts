@@ -15,6 +15,8 @@ import { getAdminSession, isDeptScoped } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
 import { personPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
+import { withoutTokens } from '@/lib/pulse/code/without-tokens';
+import { isDepartmentColleague } from '@/lib/auth/colleague-department';
 import { schema } from '@/lib/db/schema';
 import { getCodeModelRates, priceTokens } from '@/lib/pulse/code/rates';
 import { getWeeklySeries, getWeeklyDelta } from '@/lib/pulse/trends';
@@ -45,7 +47,6 @@ export async function GET(request: NextRequest) {
   }
 
   const client = await getTypedClient();
-  const au = schema.adminUsers;
   const u = schema.users;
   const css = schema.codeSessionStats;
   const cam = schema.codeAssistantMeta;
@@ -58,17 +59,7 @@ export async function GET(request: NextRequest) {
     } else if (isDeptScoped(session.role) && session.department) {
       // Same department: the sign-in account's, else the person's own record's (as Person 360
       // and the Users list do), so a colleague with no sign-in account can be opened too.
-      const targetAdminRows = await client
-        .select({ department: au.department })
-        .from(au)
-        .where(eq(au.linked_cowork_user_id, queryUserId))
-        .limit(1);
-      const targetUserRows = targetAdminRows[0] ? [] : await client
-        .select({ department: schema.users.department })
-        .from(schema.users)
-        .where(eq(schema.users.id, queryUserId))
-        .limit(1);
-      if ((targetAdminRows[0]?.department ?? targetUserRows[0]?.department ?? null) === session.department) {
+      if (await isDepartmentColleague(client, queryUserId, session.department, 'no-login')) {
         userId = queryUserId;
       } else {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -400,7 +391,7 @@ export async function GET(request: NextRequest) {
     })
     .from(csc)
     .innerJoin(css, eq(css.session_id, csc.session_id))
-    .where(and(eq(csc.user_id, userId), eq(csc.status, 'classified'), gte(css.last_at, sevenDaysAgoBest), sessionVendor))
+    .where(and(eq(csc.user_id, userId), eq(csc.status, 'classified'), ne(csc.work_type, AUTOMATED_WORK_TYPE), gte(css.last_at, sevenDaysAgoBest), sessionVendor))
     .orderBy(desc(csc.tier), desc(css.active_secs))
     .limit(1);
   const b = bestRows[0];
@@ -436,11 +427,13 @@ export async function GET(request: NextRequest) {
       if (metricsSplit.claude) metricsSplit.claude.spend_usd = null;
       if (metricsSplit.openai) metricsSplit.openai.spend_usd = null;
     }
-    for (const s of sessions) s.spend_usd = null;
+    // Tokens at published prices give the spend away, so none are sent, in total or by model.
+    for (const m of [metrics, metricsSplit?.claude, metricsSplit?.openai]) if (m) withoutTokens(m);
+    for (const s of sessions) withoutTokens(Object.assign(s, { spend_usd: null }));
   }
   const periodWorkOut = spendHidden && periodWork
     ? { ...periodWork, spendUsd: null, trend: { ...periodWork.trend, spendUsd: [] } }
     : periodWork;
 
-  return NextResponse.json({ userId, displayName, vendor, codexPresent, metricsSplit, metrics, priorMetrics, trends, sessions, modelMix, journeyGrid, tierWeeks, tierGrid, tierNames, periodWork: periodWorkOut, workMix, bestSession, githubRepos, humanTime, canSeeSpendReview, spendHidden });
+  return NextResponse.json({ userId, displayName, vendor, codexPresent, metricsSplit, metrics, priorMetrics, trends, sessions, modelMix: spendHidden ? [] : modelMix, journeyGrid, tierWeeks, tierGrid, tierNames, periodWork: periodWorkOut, workMix, bestSession, githubRepos, humanTime, canSeeSpendReview, spendHidden });
 }

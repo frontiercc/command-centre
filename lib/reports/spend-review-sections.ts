@@ -201,7 +201,7 @@ export function renderSpendReviewSection(input: SpendReviewSectionInput): string
     out.push(withAdvice.map(r => {
       const lines = r.work.filter(w => w.routes.length).map(w => `  - ${w.label} (${pct(w.share)} of their spend, ${usd(w.spendUsd)}): ${w.routes.map(routeSentence).join('; ')}.`);
       for (const t of flagged(r)) {
-        lines.push(`  - Scheduled task ${t.name} (${t.runs} runs, ${usd(t.spendUsd)}): runs unattended with ${t.costlyShare >= 0.995 && t.mainModel === t.costlyModel ? `all of its cost on ${model(t.costlyModel!)}` : `${pct(t.costlyShare)} of its cost on pricier models, mainly ${model(t.costlyModel!)}`}; routine work like this usually runs fine on ${t.cheaperFamilies.join(' or ')}.${t.cheaperFamilies.includes('Haiku') ? ` On Claude Haiku 5.5, ${LONG_PROMPTS_COST}.` : ''}`);
+        lines.push(`  - Scheduled task ${t.name} (${t.runs} runs, ${usd(t.spendUsd)}): runs unattended with ${t.costlyShare >= 0.995 && t.mainModel === t.costlyModel ? `all of its cost on ${model(t.costlyModel!)}` : `${pct(t.costlyShare)} of its cost on pricier models, mainly ${model(t.costlyModel!)}`}; worth a trial on ${t.cheaperFamilies.join(' or ')}: check the results, which are not checked here.${t.cheaperFamilies.includes('Haiku') ? ` On Claude Haiku 5.5, ${LONG_PROMPTS_COST}.` : ''}`);
       }
       return `- **${r.displayName}** (${usd(r.totals.totalUsd)})\n${lines.join('\n')}`;
     }).join('\n'));

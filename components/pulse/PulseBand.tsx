@@ -9,7 +9,7 @@
  * skills and connectors are spreading (13). Figures come from /api/pulse/org-summary; every
  * sentence is written here from them, never by the AI.
  */
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Panel, Tag, Muted, Empty, Segmented, LOAD_FAILED } from '@/components/precision/ui';
 import { WORK_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
@@ -48,6 +48,12 @@ export interface OrgSummary {
     /** All view only: the same count for Claude and for ChatGPT (someone using both counts in each). */
     activePeopleByVendor30d?: { claude: number; openai: number } | null;
     deepPeople30d?: number;
+    /** People with at least five judged tasks, all administrative in every product: the "See who" list's length. */
+    adminOnlyPeople?: number;
+    /** People with no such work and too little judged to say. */
+    tooLittlePeople?: number;
+    /** People who did that work in another product than one they used here. */
+    elsewherePeople?: number;
     deepPeopleWeeks?: number[];
     frontierPeople30d?: number;
     /** Frontier tasks in the window, the total "half" is half of. */
@@ -89,6 +95,16 @@ export function WorkPulsePanel({ data, product, title = 'Work Pulse', actions = 
   const before = d ? deep(d.priorTierCounts) : null;
   const people = d?.deepPeople30d ?? null;
   const active = d?.activePeople30d ?? null;
+  const adminOnly = d?.adminOnlyPeople ?? 0;
+  const tooLittle = d?.tooLittlePeople ?? 0;
+  const elsewhere = d?.elsewherePeople ?? 0;
+  // What the people not doing that work did, the first sentence naming what is counted.
+  const rest = people === active ? [] : [
+    { n: adminOnly, one: 'hands over', many: 'hand over', what: <>only {t.t1.toLowerCase()} work (<Link href={`/pulse/people?list=admin-only&window=${q ? 'quarter' : 'month'}`} className="text-[#1F6F8B] font-medium hover:underline">See who</Link>).</> },
+    { n: tooLittle, one: 'has', many: 'have', what: 'too few judged tasks to tell.' },
+    { n: elsewhere, one: 'does', many: 'do', what: 'deeper work in another product.' },
+  ].filter(x => x.n > 0);
+  const restSentences = rest.map((x, i) => <>{x.n.toLocaleString('en-GB')}{i === 0 ? (x.n === 1 ? ' person' : ' people') : ''} {x.n === 1 ? x.one : x.many} {x.what}</>);
   const half = d?.frontierHalfPeople ?? null;
   const frontierTasks = d?.frontierTasks30d ?? null;
   const answer = people !== null && active !== null && people > 0
@@ -117,9 +133,9 @@ export function WorkPulsePanel({ data, product, title = 'Work Pulse', actions = 
           trendKind="bars"
           notMeasured={people === null ? 'No classified work yet' : undefined}
           todo={actions && people !== null && active !== null
-            ? (active - people > 0
-              ? <>{active - people} {active - people === 1 ? 'person only uses' : 'people only use'} it for {t.t1.toLowerCase()} tasks. <Link href={`/pulse/people?list=admin-only&window=${q ? 'quarter' : 'month'}`} className="text-[#1F6F8B] font-medium hover:underline">See who</Link></>
-              : `Everyone active is doing some ${deepName} work.`)
+            ? restSentences.length > 0 ? <>{restSentences.map((x, i) => <Fragment key={i}>{i > 0 ? ' ' : ''}{x}</Fragment>)}</>
+              : active === 0 ? undefined
+                : people === active ? <>Everyone active is doing some {deepName} work.</> : <>The others have since been deactivated.</>
             : undefined}
         />
         <QuestionCard

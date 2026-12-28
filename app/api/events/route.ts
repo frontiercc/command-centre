@@ -21,6 +21,7 @@ import { departmentMembersSql, loginJoinSql } from '@/lib/pulse/department-membe
 import { lacksDepartment, noDepartmentResponse } from '@/lib/auth/content-access';
 import { rawAll } from '@/lib/db/raw';
 import { canSeePromptText, grantPage } from '@/lib/auth/nav-access';
+import { errorResponse, logError } from '@/lib/api/errors';
 import { logAccess } from '@/lib/audit/log';
 import { getCodeModelRates, priceModelsJson, priceTokens } from '@/lib/pulse/code/rates';
 import { isOpenAiSource, type OpenAiSource } from '@/lib/openai/sources';
@@ -32,6 +33,20 @@ import { PRODUCT_ORDER, productsIn } from '@/lib/pulse/cowork/products';
 /** Case-insensitive LIKE: ILIKE, since Postgres LIKE is case-sensitive. */
 function likeKeyword(): SQL {
   return sql.raw('ILIKE');
+}
+
+/** The person's name or email matches: `u` is their activity record, `au` their login account. */
+function personMatches(like: string): SQL {
+  const kw = likeKeyword();
+  return sql`(u.display_name ${kw} ${like} OR u.email ${kw} ${like} OR au.display_name ${kw} ${like})`;
+}
+
+/**
+ * Newest first, then by id, so rows recorded in the same second keep one order from page to page.
+ * The queries sort ids byte by byte (COLLATE "C") to give the order the merge gives.
+ */
+function newestFirst(a: { id: string; occurred_at: number }, b: { id: string; occurred_at: number }): number {
+  return b.occurred_at - a.occurred_at || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -138,7 +153,7 @@ async function getCoworkEventsForAudit(filters: {
       } else {
         const like = `%${filters.search}%`;
         const kw = likeKeyword();
-        conditions.push(sql`(cm.content_preview ${kw} ${like} OR cm.content_full ${kw} ${like} OR cm.user_id ${kw} ${like})`);
+        conditions.push(sql`(cm.content_preview ${kw} ${like} OR cm.content_full ${kw} ${like} OR cm.user_id ${kw} ${like} OR ${personMatches(like)})`);
       }
     }
     // Exclude noise: deprecated tool summaries, session-init system events, and OTel operational metadata
@@ -176,7 +191,7 @@ async function getCoworkEventsForAudit(filters: {
          LEFT JOIN users u ON cm.user_id = u.id
          ${loginJoinSql(sql`cm.user_id`)}
          ${where}
-         ORDER BY cm.occurred_at DESC LIMIT ${limit} OFFSET ${offset}
+         ORDER BY cm.occurred_at DESC, cm.id COLLATE "C" DESC LIMIT ${limit} OFFSET ${offset}
        ) cm
        LEFT JOIN cowork_session_stats css ON css.session_id = cm.session_id
        LEFT JOIN cowork_sessions cs ON cs.id = cm.session_id
@@ -190,7 +205,7 @@ async function getCoworkEventsForAudit(filters: {
          HAVING COUNT(*) > 0
        ) cam ON TRUE
        LEFT JOIN code_session_stats cds ON cds.session_id = cm.session_id
-       ORDER BY cm.occurred_at DESC
+       ORDER BY cm.occurred_at DESC, cm.id COLLATE "C" DESC
     `);
 
     // Code sessions don't write cowork_session_stats (css above is always
@@ -355,8 +370,10 @@ async function getCoworkEventsForAudit(filters: {
         });
       })(),
     }));
-  } catch {
-    return [];
+  } catch (err) {
+    // Failed, never empty: the page must not say there are no events.
+    logError('events: cowork and code', err);
+    throw err;
   }
 }
 
@@ -423,7 +440,7 @@ async function getSkillConnectorEventsForAudit(filters: {
     if (filters.department) skillConds.push(sql`csi.user_id IN (${departmentMembersSql(filters.department)})`);
     if (filters.dateFrom) skillConds.push(sql`csi.occurred_at >= ${filters.dateFrom}`);
     if (filters.dateTo) skillConds.push(sql`csi.occurred_at <= ${filters.dateTo}`);
-    if (filters.search) skillConds.push(sql`csi.skill_name ${likeKeyword()} ${`%${filters.search}%`}`);
+    if (filters.search) skillConds.push(sql`(csi.skill_name ${likeKeyword()} ${`%${filters.search}%`} OR ${personMatches(`%${filters.search}%`)})`);
     if (filters.surface) skillConds.push(sql`csi.surface = ${filters.surface}`);
     if (filters.source === 'compliance') skillConds.push(sql`csi.source = 'compliance'`);
     if (filters.source === 'otel') skillConds.push(sql`csi.source = 'otel'`);
@@ -443,7 +460,7 @@ async function getSkillConnectorEventsForAudit(filters: {
        LEFT JOIN users u ON csi.user_id = u.id
        ${loginJoinSql(sql`csi.user_id`)}
        ${skillWhere}
-       ORDER BY csi.occurred_at DESC LIMIT ${limit}
+       ORDER BY csi.occurred_at DESC, csi.id COLLATE "C" DESC LIMIT ${limit}
     `);
 
     for (const r of skillRows) {
@@ -473,7 +490,7 @@ async function getSkillConnectorEventsForAudit(filters: {
     if (filters.search) {
       const like = `%${filters.search}%`;
       const kw = likeKeyword();
-      mcpConds.push(sql`(cmi.mcp_server ${kw} ${like} OR cmi.mcp_tool ${kw} ${like})`);
+      mcpConds.push(sql`(cmi.mcp_server ${kw} ${like} OR cmi.mcp_tool ${kw} ${like} OR ${personMatches(like)})`);
     }
     if (filters.surface) mcpConds.push(sql`cmi.surface = ${filters.surface}`);
     if (filters.source === 'compliance') mcpConds.push(sql`cmi.source = 'compliance'`);
@@ -494,7 +511,7 @@ async function getSkillConnectorEventsForAudit(filters: {
        LEFT JOIN users u ON cmi.user_id = u.id
        ${loginJoinSql(sql`cmi.user_id`)}
        ${mcpWhere}
-       ORDER BY cmi.occurred_at DESC LIMIT ${limit}
+       ORDER BY cmi.occurred_at DESC, cmi.id COLLATE "C" DESC LIMIT ${limit}
     `);
 
     for (const r of mcpRows) {
@@ -516,8 +533,10 @@ async function getSkillConnectorEventsForAudit(filters: {
     }
 
     return results;
-  } catch {
-    return [];
+  } catch (err) {
+    // Failed, never empty: the page must not say there are no events.
+    logError('events: skills and connectors', err);
+    throw err;
   }
 }
 
@@ -569,7 +588,7 @@ async function getChatEventsForAudit(filters: {
       } else {
         const like = `%${filters.search}%`;
         const kw = likeKeyword();
-        conditions.push(sql`(cm.content_full ${kw} ${like} OR cm.user_id ${kw} ${like})`);
+        conditions.push(sql`(cm.content_full ${kw} ${like} OR cm.user_id ${kw} ${like} OR ${personMatches(like)})`);
       }
     }
 
@@ -586,7 +605,7 @@ async function getChatEventsForAudit(filters: {
        LEFT JOIN users u ON cm.user_id = u.id
        ${loginJoinSql(sql`cm.user_id`)}
        ${where}
-       ORDER BY cm.occurred_at DESC LIMIT ${limit} OFFSET ${offset}
+       ORDER BY cm.occurred_at DESC, cm.id COLLATE "C" DESC LIMIT ${limit} OFFSET ${offset}
     `);
 
     return rows.map(r => {
@@ -609,8 +628,10 @@ async function getChatEventsForAudit(filters: {
         _source: sourceBadge(r.source),
       };
     });
-  } catch {
-    return [];
+  } catch (err) {
+    // Failed, never empty: the page must not say there are no events.
+    logError('events: chat', err);
+    throw err;
   }
 }
 
@@ -634,6 +655,14 @@ function withholdPromptRows(rows: unknown): unknown {
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
+  try {
+    return await readEvents(request);
+  } catch (err) {
+    return errorResponse('events', err, { message: "Couldn't load the Audit Log." });
+  }
+}
+
+async function readEvents(request: NextRequest) {
   const session = await getAdminSession(request);
   if (!session.authenticated) {
     await logAccess({ actorId: 'unauthenticated', actorEmail: 'unknown', actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'events', action: 'READ', outcome: 'denied' });
@@ -707,7 +736,7 @@ export async function GET(request: NextRequest) {
     }
     parts.push(getSkillConnectorEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, source: arrival, product }));
     const merged = (await Promise.all(parts)).flat()
-      .sort((a, b) => b.occurred_at - a.occurred_at)
+      .sort(newestFirst)
       .slice(offset, offset + limit);
     return out(merged);
   }
@@ -717,7 +746,7 @@ export async function GET(request: NextRequest) {
     const messages = await getCoworkEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, offset: 0, source: 'agent' });
     const chatEvents = await getChatEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, offset: 0, source: 'agent' });
     const merged = [...messages, ...chatEvents]
-      .sort((a, b) => b.occurred_at - a.occurred_at)
+      .sort(newestFirst)
       .slice(offset, offset + limit);
     return out(merged);
   }
@@ -726,7 +755,7 @@ export async function GET(request: NextRequest) {
     const messages = await getCoworkEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, offset: 0, surface: 'cowork' });
     const skillsConnectors = await getSkillConnectorEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take });
     const merged = [...messages, ...skillsConnectors]
-      .sort((a, b) => b.occurred_at - a.occurred_at)
+      .sort(newestFirst)
       .slice(offset, offset + limit);
     return out(merged);
   }
@@ -735,7 +764,7 @@ export async function GET(request: NextRequest) {
     const messages = await getCoworkEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, offset: 0, surface: 'code' });
     const skillsConnectors = await getSkillConnectorEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, surface: 'code' });
     const merged = [...messages, ...skillsConnectors]
-      .sort((a, b) => b.occurred_at - a.occurred_at)
+      .sort(newestFirst)
       .slice(offset, offset + limit);
     return out(merged);
   }
@@ -750,7 +779,7 @@ export async function GET(request: NextRequest) {
     const messages = await getCoworkEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, offset: 0, surface: 'cowork' });
     const skillsConnectors = await getSkillConnectorEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, surface: 'cowork' });
     const merged = [...messages, ...skillsConnectors]
-      .sort((a, b) => b.occurred_at - a.occurred_at)
+      .sort(newestFirst)
       .slice(offset, offset + limit);
     return out(merged);
   }
@@ -759,7 +788,7 @@ export async function GET(request: NextRequest) {
     const messages = await getCoworkEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, offset: 0, surface: 'code' });
     const skillsConnectors = await getSkillConnectorEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, surface: 'code' });
     const merged = [...messages, ...skillsConnectors]
-      .sort((a, b) => b.occurred_at - a.occurred_at)
+      .sort(newestFirst)
       .slice(offset, offset + limit);
     return out(merged);
   }
@@ -779,7 +808,7 @@ export async function GET(request: NextRequest) {
     const chatEvents = await getChatEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take, offset: 0 });
     const skillsConnectors = await getSkillConnectorEventsForAudit({ userId, department, flaggedOnly, dateFrom, dateTo, search, limit: take });
     const merged = [...complianceEvents, ...coworkEvents, ...chatEvents, ...skillsConnectors]
-      .sort((a, b) => b.occurred_at - a.occurred_at)
+      .sort(newestFirst)
       .slice(offset, offset + limit);
     return out(merged);
   }

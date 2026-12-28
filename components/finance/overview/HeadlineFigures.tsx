@@ -74,7 +74,7 @@ export default function HeadlineFigures({ report, period, isAdmin, openai, opena
         label={<span className="inline-flex items-center gap-2">Caching saved {estimateTag}</span>}
         value={report.cacheSavingsUsd != null ? fmtUsd0(report.cacheSavingsUsd) : notShown('Not measured')}
         tone="judged"
-        sub={report.cacheSavingsUsd != null ? 'what re-reading earlier conversation would have cost at full price, so it can be more than the spend' : undefined}
+        sub={report.cacheSavingsUsd != null ? 'against paying full price to re-read earlier conversation, before the cost of storing it' : undefined}
       />
     </Strip>
     {noPersonUsd > 0 && <Muted>{fmtUsd(noPersonUsd)} of the spend has no person on it, so it is in the total and in Unallocated, and in no one&apos;s figures.</Muted>}

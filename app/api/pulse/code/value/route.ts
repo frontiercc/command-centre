@@ -185,9 +185,8 @@ export async function GET(request: NextRequest) {
       // Claude Code plus Codex (when shown); cost per PR and per engaged hour below stay Claude Code's.
       spend30d: totalSpend30d,
       annualSpend: calibrations.annualSpend.value,
-      // Claude Code's people plus Codex's on the All view, like the split under it; the from-data
-      // Team size above still counts each person once, so the estimate does not grow with the tools.
-      activeUsers: codexShown && vendor === 'all' && codexUsers !== null ? claudeCodeUsers + codexUsers : users.size,
+      // Each person once, whichever tools they use; the split counts them in each.
+      activeUsers: users.size,
       commitCount: allCommitCount,
       prCount, sessionCount, engagedHours,
       costPerCommit: viewSpend != null && viewCommits > 0 ? viewSpend / viewCommits : null,

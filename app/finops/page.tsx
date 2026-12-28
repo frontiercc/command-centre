@@ -27,6 +27,8 @@ import { PageBody, Toolbar, Panel, B, Notice, Empty, Muted, LOAD_FAILED } from '
 import { useOpenAiOnly } from '@/components/shared/VendorSwitch';
 import { useAskPageNote } from '@/components/ask/useAskAvailable';
 import { monthOption, monthOptions as monthOptionsFor, thisMonth } from '@/lib/finance/month-options';
+import { peopleWhoCouldSave } from '@/lib/finance/spend-review-format';
+import { monthLabel } from '@/lib/finance/period';
 import { pageRole } from '@/lib/auth/nav-catalogue';
 import { sharedGet } from '@/components/shared/shared-get';
 
@@ -60,9 +62,8 @@ export default function CostChargebackPage() {
     return next;
   }), []);
   const folds = useMemo(() => ({ open: openFolds, toggle: toggleFold }), [openFolds, toggleFold]);
-  /** People with a better route this month, from Spend Review. null hides Where to save. */
-  // Spend Review's count; null while loading or when Spend Review is off or not this role's; 'failed' on an error.
-  const [peopleWithRoutes, setPeopleWithRoutes] = useState<number | null | 'failed'>(null);
+  // Where to save: people who could spend less this month, from Spend Review; null while loading or when Spend Review is off or not this role's; 'failed' on an error.
+  const [couldSave, setCouldSave] = useState<number | null | 'failed'>(null);
   // Only OpenAI connected: no Claude tiles, columns or notes.
   const openaiOnly = useOpenAiOnly();
 
@@ -114,7 +115,7 @@ export default function CostChargebackPage() {
   useEffect(() => {
     if (allowed !== true) return;
     let cancelled = false;
-    setPeopleWithRoutes(null);
+    setCouldSave(null);
     fetch(`/api/finance/spend-review?period=${encodeURIComponent(period)}`)
       .then(r => {
         // Off (404) or not this role's (403): no panel. Any other failure: the panel says so.
@@ -124,22 +125,22 @@ export default function CostChargebackPage() {
       })
       .then(d => {
         if (cancelled || d === null) return;
-        const n = d?.summary?.peopleWithRoutes;
-        setPeopleWithRoutes(typeof n === 'number' ? n : 'failed');
+        setCouldSave(Array.isArray(d?.people) ? peopleWhoCouldSave(d.people) : 'failed');
       })
-      .catch(() => { if (!cancelled) setPeopleWithRoutes('failed'); });
+      .catch(() => { if (!cancelled) setCouldSave('failed'); });
     return () => { cancelled = true; };
   }, [period, allowed]);
 
   const handleClose = async () => {
-    if (!window.confirm(`Close ${period}? This freezes an immutable snapshot for billing. It cannot be reopened.`)) return;
+    if (!window.confirm(`Close ${monthLabel(period)}? Its figures are fixed as they are now: records that arrive later, for its last day included, will not be added. A closed month cannot be reopened.`)) return;
     setCloseError(null);
     try {
       const res = await fetch('/api/finance/chargeback/close', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ period }),
       });
       if (!res.ok) {
-        const msg = res.status === 409 ? 'This period is already closed.' : res.status === 403 ? 'Only an admin can close a period.' : res.status === 503 ? "Some of this month's spend could not be read, so the month was not closed. Try again." : "Couldn't close the period. Try again.";
+        const refused = res.status === 400 ? (await res.json().catch(() => null))?.error : null;
+        const msg = refused ? `${refused}.` : res.status === 409 ? 'This period is already closed.' : res.status === 403 ? 'Only an admin can close a period.' : res.status === 503 ? "Some of this month's spend could not be read, so the month was not closed. Try again." : "Couldn't close the period. Try again.";
         setCloseError(msg); return;
       }
       setRefreshKey(k => k + 1);
@@ -200,10 +201,10 @@ export default function CostChargebackPage() {
   const openai = report.vendors !== undefined;
   const claudeShown = !openai || !openaiOnly;
   const basisTag = !openai
-    ? 'Code priced from list rates (estimate) · Cowork as reported'
+    ? 'Code: measured tokens at list price (estimate) · Cowork as reported'
     : openaiOnly
       ? "ChatGPT and Codex at OpenAI's USD token rates"
-      : "Claude Code priced from list rates (estimate) · Claude Cowork as reported · ChatGPT and Codex at OpenAI's USD token rates";
+      : "Claude Code: measured tokens at list price (estimate) · Claude Cowork as reported · ChatGPT and Codex at OpenAI's USD token rates";
 
   // A month short of a product is never exported or closed; the server refuses both too.
   const whole = !report.missing?.length;
@@ -212,7 +213,8 @@ export default function CostChargebackPage() {
       Export CSV
     </a>
   );
-  const closeButton = whole && report.status === 'open' && isAdmin && !isEmpty && (
+  // Only a month that has ended can be closed, and closing is for good.
+  const closeButton = whole && !isCurrentMonth && report.status === 'open' && isAdmin && !isEmpty && (
     <button type="button" onClick={handleClose} className={B.primary}>
       Close period
     </button>
@@ -311,7 +313,7 @@ export default function CostChargebackPage() {
             ) : !isEmpty ? <Panel title="By cost centre"><Muted>No spend is set against a cost centre {pastMonth ? `in ${pastMonth}` : 'this month'}.</Muted></Panel> : null}
 
             {/* 4. Where to save: Spend Review's count, for the same month */}
-            {wholeMonth && <WhereToSave peopleWithRoutes={peopleWithRoutes} period={period} />}
+            {wholeMonth && <WhereToSave people={couldSave} period={period} />}
 
             {/* 5. Detail, folded */}
             <FinopsFold title="Spend trend and month-end projection">

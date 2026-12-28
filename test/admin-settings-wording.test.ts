@@ -75,8 +75,8 @@ describe('Admin, Risk Scoring', () => {
   });
   it('says the policy and risk switches cover the daily AI check only', () => {
     expect(page).not.toMatch(/credential-like content', value|Data exfiltration patterns, security/);
-    expect(page).toContain("found by the daily AI check. Sensitive-data alerts are separate and always on.'");
-    expect(page).toContain("found by the daily AI check. Intent alerts are separate, and set under Intent Detection.'");
+    expect(page).toContain("It does not read prompts, so it cannot find a breach in what somebody typed. Sensitive-data alerts are separate and always on.'");
+    expect(page).toContain("the daily AI check sees in that activity, not in prompts. Intent alerts are separate, and set under Intent Detection.'");
   });
 });
 

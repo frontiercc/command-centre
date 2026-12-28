@@ -67,7 +67,8 @@ interface DeptData {
     bandsDataWeeks: number;
     people: PersonDelegation[];
   };
-  coaching?: { prompts: CoachingPromptItem[] };
+  /** Admins and managers only; null for everyone else. */
+  coaching?: { prompts: CoachingPromptItem[] } | null;
 }
 
 interface DeptListRow { dept: string; member_count: number }
@@ -251,10 +252,10 @@ export default function DeptPickerPage() {
                   </div>
 
                   {/* 6. Who is in it */}
-                  <PeoplePanel rows={d.memberRows ?? []} dept={d.dept} names={names} thenVsNow={thenVsNow} />
+                  <PeoplePanel rows={d.memberRows ?? []} dept={d.dept} period={period} product={product} names={names} thenVsNow={thenVsNow} />
 
                   {/* 7 and 8: the two people actions */}
-                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  <div className={cx('grid grid-cols-1 gap-4', d.coaching && 'xl:grid-cols-2')}>
                     <ConcentrationRisk
                       risks={d.concentrationRisk}
                       ors={d.teamMetrics?.ors ?? d.metrics?.ors ?? null}
@@ -262,7 +263,7 @@ export default function DeptPickerPage() {
                       skillConcentration={d.skillConcentration}
                       names={names}
                     />
-                    <CoachingPrompts prompts={d.coaching?.prompts ?? []} />
+                    {d.coaching && <CoachingPrompts prompts={d.coaching.prompts} />}
                   </div>
 
                   {/* 9 and 10: what the department started, and what it spent */}
@@ -288,7 +289,7 @@ export default function DeptPickerPage() {
                   <EmptyPeriodPanels who={who} failed={(d.failed ?? []).includes('period')} team />
                   <FrontierHero view={d.frontier} canOpenUseCases={d.frontierAccess?.canOpenUseCases ?? false} names={names} />
                   <ByHandPanel h={d.humanTime} who={who} tool={product === 'Claude and ChatGPT' ? 'AI' : product} surface="cowork" />
-                  <PeoplePanel rows={d.memberRows ?? []} dept={d.dept} names={names} thenVsNow={thenVsNow} />
+                  <PeoplePanel rows={d.memberRows ?? []} dept={d.dept} period={period} product={product} names={names} thenVsNow={thenVsNow} />
                   {d.spendThisMonth
                     ? <SpendPanel s={d.spendThisMonth} product={product} who={who} reviewHref={null} />
                     : (d.failed ?? []).includes('spend') ? <SpendFailed who={who} /> : d.spendHidden ? <SpendHidden /> : null}

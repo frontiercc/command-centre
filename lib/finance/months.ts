@@ -13,7 +13,7 @@ import { currentPeriod, monthBounds, shiftPeriod } from '@/lib/finance/period';
 const MONTHS_OFFERED = 12;
 
 /** Days, as the retention job reads the setting (lib/retention/cleanup.ts): 90 by default, 7 at least. */
-async function retentionDays(key: 'retentionCoworkDays' | 'retentionCodeDays'): Promise<number> {
+export async function retentionDays(key: 'retentionCoworkDays' | 'retentionCodeDays'): Promise<number> {
   const days = parseInt(String((await getConfigValue(key)) || '90'), 10);
   return Number.isFinite(days) ? Math.max(7, days) : 90;
 }

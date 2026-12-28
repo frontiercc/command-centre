@@ -22,21 +22,29 @@
  */
 import { and, isNotNull, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
-import { rawGet } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
 import { getCodeModelRates, isEstimatedPricing } from '@/lib/pulse/code/rates';
+import { isZeroRate } from '@/lib/pulse/code/rate-rows';
+import { readSilenceSettings, readSilenceSurfaces } from '@/lib/alerts/system-health-alerts';
+import type { SilenceSettings } from '@/lib/alerts/telemetry-silence';
+import { readOpenAiLastArrivals } from '@/lib/health/openai-arrivals';
 import { getConnectedProducts, openAiConnected } from '@/lib/sources/connected';
 
 const THIRTY_DAYS_S = 30 * 24 * 60 * 60;
 
 export interface CodeHealth {
   unpricedModels: Array<{ model: string; sessions: number; totalTokens: number; cachedTokens: number }>;
+  /** Priced at $0 throughout by this hub's own rates, so their use counts as free. */
+  zeroPricedModels: Array<{ model: string; sessions: number }>;
   estimatedModels: Array<{ model: string; sessions: number }>;
   unattributedOtel: { rows: number; distinctEmails: number };
   orphanSessions: number;
   malformedModelsJson: number;
   aggregatorLastRun: string | null;
+  /** When telemetry counts as stopped: System health's own settings. */
+  silence: SilenceSettings;
+  lastCodeEvent: number | null;
   lastOtelIngest: number | null;
   lastMetaIngest: number | null;
   /**
@@ -46,8 +54,10 @@ export interface CodeHealth {
    * and stores nothing for it), so there is no unmatched-person count.
    */
   codex: {
-    /** Latest Codex record received: a turn, a tool call or a prompt (by ingest time); null when none yet. */
+    /** Latest Codex record received: a prompt, a turn, a tool call or spend (by ingest time); null when none yet. */
     lastRecordAt: number | null;
+    /** An admin has paused the OpenAI sync. */
+    paused?: true;
   } | null;
 }
 
@@ -119,10 +129,14 @@ export async function getCodePulseHealth(): Promise<CodeHealth> {
   }
 
   const unpricedModels: CodeHealth['unpricedModels'] = [];
+  const zeroPricedModels: CodeHealth['zeroPricedModels'] = [];
   const estimatedModels: CodeHealth['estimatedModels'] = [];
 
   for (const [model, entry] of perModel.entries()) {
-    if (rates[model] !== undefined) continue; // fully priced — not unpriced, not estimated
+    if (rates[model] !== undefined) { // fully priced — not unpriced, not estimated
+      if (isZeroRate(rates[model])) zeroPricedModels.push({ model, sessions: entry.sessions.size });
+      continue;
+    }
 
     if (isEstimatedPricing(model, rates)) {
       estimatedModels.push({ model, sessions: entry.sessions.size });
@@ -165,10 +179,10 @@ export async function getCodePulseHealth(): Promise<CodeHealth> {
     .where(and(...orphanConditions));
   const orphanSessions = Number(orphanRows[0]?.c ?? 0);
 
-  const lastOtelRows = await client
-    .select({ m: sql<number | string | null>`MAX(${com.occurred_at})` })
-    .from(com);
-  const lastOtelIngest = lastOtelRows[0]?.m != null ? Number(lastOtelRows[0].m) : null;
+  // By when each arrived, from the telemetry-silence alert's own reading, so the two agree.
+  const arrivals = new Map((await readSilenceSurfaces()).map(x => [x.key, x.lastReceivedAt]));
+  const lastCodeEvent = arrivals.get('code') ?? null;
+  const lastOtelIngest = arrivals.get('code_metrics') ?? null;
 
   const lastMetaRows = await client
     .select({ m: sql<number | string | null>`MAX(${cam.ingested_at})` })
@@ -178,23 +192,20 @@ export async function getCodePulseHealth(): Promise<CodeHealth> {
   // ─── Codex: latest record received, once OpenAI is connected ───────────────
   let codex: CodeHealth['codex'] = null;
   if (openAiConnected(await getConnectedProducts())) {
-    const lastCodex = await rawGet<{ m: number | string | null }>(client, sql`
-      SELECT GREATEST(
-        (SELECT MAX(ingested_at) FROM codex_turns),
-        (SELECT MAX(ingested_at) FROM codex_actions),
-        (SELECT MAX(ingested_at) FROM cowork_messages WHERE source = 'codex')
-      ) AS m`);
-    const m = lastCodex?.m;
-    codex = { lastRecordAt: m != null ? Number(m) : null };
+    // The alert leaves OpenAI's sources out while an admin has paused the sync.
+    codex = { lastRecordAt: (await readOpenAiLastArrivals()).codex, ...(arrivals.has('codex') ? {} : { paused: true as const }) };
   }
 
   return {
     unpricedModels,
+    zeroPricedModels,
     estimatedModels,
     unattributedOtel,
     orphanSessions,
     malformedModelsJson,
     aggregatorLastRun,
+    silence: await readSilenceSettings(),
+    lastCodeEvent,
     lastOtelIngest,
     lastMetaIngest,
     codex,

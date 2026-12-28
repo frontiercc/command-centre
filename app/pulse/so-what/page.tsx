@@ -66,13 +66,17 @@ function Dots({ card, words }: { card: Card; words: GroupWords }) {
   );
 }
 
+/** The two buttons, the recommended one first. Neither stands out where the page recommends nothing. */
+const choices = (card: Card): Choice[] => (card.recommended === 'hold' ? ['hold', 'go'] : ['go', 'hold']);
+
 function DecidedLine({ card }: { card: Card }) {
   const d = card.decided!;
-  const agreed = d.chosen === d.recommended;
+  // Decided when the page recommended nothing: there was no recommendation to go against.
+  const agreed = d.recommended === 'none' || d.chosen === d.recommended;
   return (
     <p className="m-0 text-[13px] text-[#666666]">
       Decided {day(d.at)} by {d.by}: {d.chosen === 'hold' ? card.buttons.hold.toLowerCase() : card.buttons.go.toLowerCase()}
-      {agreed ? '' : ', against the recommendation'}
+      {agreed ? '' : ', against the recommendation that day'}
       {d.note ? <> &middot; &ldquo;{d.note}&rdquo;</> : null}
       {d.followUp ? null : <> &middot; back on {day(d.lookAgainAt)}</>}
     </p>
@@ -165,11 +169,11 @@ function SoWhatBody() {
 
   return (
     <>
-      <TopBar title="So What" subtitle="The gap between your best people and everyone else, and what closing it is worth" />
+      <TopBar title="So What" subtitle="The gap between your best people and everyone else, and what to do about it" />
       <PageBody className="dash-compact">
         <p className="m-0 mb-3 text-[14px] leading-[21px] text-[#333333] max-w-[860px]">
           Find insights here on the gap between the people who get the most from AI and everyone else doing the same
-          work, and what closing it is worth to you. Use it to decide on hiring, repeated work, rollout, freed time,
+          work. Use it to decide on hiring, repeated work, rollout, shorter sessions,
           workload and reliance on key people. It covers Claude Cowork, Claude in Office and Google, Claude Chat and
           ChatGPT.
         </p>
@@ -289,21 +293,19 @@ function SoWhatBody() {
                     maxLength={500}
                     className="flex-1 min-w-[200px] border border-[#DADADA] rounded-[8px] px-2 py-1 text-[13px]"
                   />
-                  <button type="button" disabled={busy === card.key} onClick={() => decide(card, card.recommended)} className={B.primary}>
-                    {card.recommended === 'hold' ? card.buttons.hold : card.buttons.go}
-                  </button>
-                  <button type="button" disabled={busy === card.key} onClick={() => decide(card, card.recommended === 'hold' ? 'go' : 'hold')} className={B.secondary}>
-                    {card.recommended === 'hold' ? card.buttons.go : card.buttons.hold}
-                  </button>
+                  {choices(card).map(c => (
+                    <button key={c} type="button" disabled={busy === card.key} onClick={() => decide(card, c)} className={c === card.recommended ? B.primary : B.secondary}>
+                      {card.buttons[c]}
+                    </button>
+                  ))}
                 </>
               ) : (
                 <>
-                  <button type="button" onClick={() => { setNoteFor(card.key); setNote(''); setFailed(null); }} className={B.primary}>
-                    {card.recommended === 'hold' ? card.buttons.hold : card.buttons.go}
-                  </button>
-                  <button type="button" onClick={() => { setNoteFor(card.key); setNote(''); setFailed(null); }} className={B.secondary}>
-                    {card.recommended === 'hold' ? card.buttons.go : card.buttons.hold}
-                  </button>
+                  {choices(card).map(c => (
+                    <button key={c} type="button" onClick={() => { setNoteFor(card.key); setNote(''); setFailed(null); }} className={c === card.recommended ? B.primary : B.secondary}>
+                      {card.buttons[c]}
+                    </button>
+                  ))}
                 </>
               )}
             </div>

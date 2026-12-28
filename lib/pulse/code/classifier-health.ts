@@ -13,6 +13,7 @@ import { desc, eq, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
+import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import { getClassifierQueueDepth } from '@/lib/pulse/code/classifier';
 
 export async function getClassifierHealth(nowS?: number) {
@@ -57,12 +58,15 @@ export async function getClassifierByProduct(nowS?: number): Promise<Array<{ pro
   });
 }
 
+/** Judged by the classifier: runs of a script are stamped by a rule at full confidence, so they say nothing about it. */
+const JUDGED = sql`${schema.codeSessionClassifications.status} = 'classified' AND ${schema.codeSessionClassifications.work_type} <> ${AUTOMATED_WORK_TYPE}`;
+
 export async function getTierDistribution() {
   const client = await getTypedClient();
   const csc = schema.codeSessionClassifications;
   const countTier = async (t: number) => {
     const r = await client.select({ c: sql<number | string>`COUNT(*)` }).from(csc)
-      .where(sql`${csc.status} = 'classified' AND ${csc.tier} = ${t}`);
+      .where(sql`${JUDGED} AND ${csc.tier} = ${t}`);
     return Number(r[0]?.c ?? 0);
   };
   return { tier1: await countTier(1), tier2: await countTier(2), tier3: await countTier(3) };
@@ -71,7 +75,7 @@ export async function getTierDistribution() {
 export async function getConfidenceHistogram(): Promise<number[]> {
   const client = await getTypedClient();
   const csc = schema.codeSessionClassifications;
-  const rows = await client.select({ confidence: csc.confidence }).from(csc).where(eq(csc.status, 'classified'));
+  const rows = await client.select({ confidence: csc.confidence }).from(csc).where(JUDGED);
   const buckets = new Array(11).fill(0);
   for (const r of rows) {
     const v = Number(r.confidence);
@@ -86,6 +90,8 @@ export async function getCurrentFailures(limit = 50) {
   const csc = schema.codeSessionClassifications;
   return client.select({
     session_id: csc.session_id, user_id: csc.user_id,
+    user: sql<string | null>`(SELECT COALESCE(NULLIF(au.display_name, ''), NULLIF(u.display_name, ''), u.email) FROM users u
+      LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id WHERE u.id = code_session_classifications.user_id LIMIT 1)`,
     classifier_model: csc.classifier_model, error: csc.error, classified_at: csc.classified_at,
   }).from(csc).where(eq(csc.status, 'failed')).orderBy(desc(csc.classified_at)).limit(limit);
 }

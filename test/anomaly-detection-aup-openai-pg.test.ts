@@ -44,6 +44,7 @@ beforeEach(async () => {
     DELETE FROM compliance_events; DELETE FROM analytics_snapshots; DELETE FROM otel_events;`);
   await setConfigValue('anthropicAiApiKey', 'sk-test');
   await setConfigValue('acceptableUsePolicy', '');
+  await setConfigValue('anomalyDetectionCheckedTo', '');
   mockCreate.mockReset().mockResolvedValue({ content: [{ type: 'text', text: '[]' }] });
 });
 
@@ -63,6 +64,14 @@ describe('acceptableUsePolicySection', () => {
 });
 
 describe('anomaly detector instructions', () => {
+  it('ask for two patterns only: reach outside a person\'s other activity, and the Codex token multiple', async () => {
+    const prompt = await ai.buildAnomalySystemPrompt();
+    const patterns = prompt.slice(prompt.indexOf('Flag the following'), prompt.indexOf('Do NOT flag:')).split('\n').filter(l => l.startsWith('- '));
+    expect(patterns).toHaveLength(2);
+    expect(patterns[0]).toContain('files or connectors significantly outside');
+    expect(patterns[1]).toContain('codex_tokens_times_usual');
+  });
+
   it('carry the acceptable use policy when one is set, and not otherwise', async () => {
     expect(await ai.buildAnomalySystemPrompt()).not.toContain('ACCEPTABLE USE POLICY');
     await setConfigValue('acceptableUsePolicy', 'Never paste customer personal data into AI tools.');
@@ -98,7 +107,8 @@ describe('OpenAI activity in the anomaly payload', () => {
     const content = (mockCreate.mock.calls[0][0] as { messages: Array<{ content: string }> }).messages[0].content;
     expect(content).toContain('## OpenAI Activity per Person');
     const json = content.slice(content.indexOf('## OpenAI Activity per Person'));
-    const rows = JSON.parse(json.slice(json.indexOf('['), json.lastIndexOf(']') + 1)) as Array<Record<string, number | string>>;
+    const table = JSON.parse(json.slice(json.indexOf('{'), json.lastIndexOf('}') + 1)) as { columns: string[]; rows: Array<Array<number | string>> };
+    const rows = table.rows.map(r => Object.fromEntries(table.columns.map((c, i) => [c, r[i]])));
     const u1 = rows.find(r => r.user_id === 'user-1')!;
     expect(u1).toMatchObject({
       codex_turns_24h: 2, codex_turns_7d: 3,
@@ -119,11 +129,10 @@ describe('OpenAI activity in the anomaly payload', () => {
     expect(mockCreate).toHaveBeenCalledTimes(1);
   });
 
-  it('OpenAI activity older than the last alert does not trigger a run on its own', async () => {
+  it('OpenAI activity from before the last check does not trigger a run on its own', async () => {
     await sql.run(`INSERT INTO codex_turns (id, user_id, session_id, model, started_at, uncached_input_tokens, output_tokens)
       VALUES ('t1', 'user-1', 'codex:a', 'gpt-5.3-codex', ?, 10, 10)`, [NOW - 7200]);
-    await sql.run(`INSERT INTO alerts (id, user_id, alert_type, severity, title, explanation, raw_evidence, generated_at)
-      VALUES ('a1', 'user-1', 'anomaly', 'low', 't', 'e', '{}', ?)`, [NOW - 600]);
+    await setConfigValue('anomalyDetectionCheckedTo', String(NOW - 600));
     await ai.runAnomalyDetection();
     expect(mockCreate).not.toHaveBeenCalled();
   });

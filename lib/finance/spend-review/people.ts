@@ -5,6 +5,8 @@
 import { eq, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { loginOrder } from '@/lib/auth/colleague-department';
+import { personDepartment, readPersonDepartments } from '@/lib/pulse/department-members';
 import { bestRecordFirst } from '@/lib/db/user-by-email';
 import { type Client, inChunks, anyOf } from '@/lib/finance/spend-review/batches';
 
@@ -16,28 +18,30 @@ function filled(v: string | null | undefined): string | null {
 export async function resolvePerson(client: Client, userId: string): Promise<{ displayName: string; email: string | null; department: string | null }> {
   const u = schema.users;
   const au = schema.adminUsers;
-  const userRows = await client.select({ email: u.email, display_name: u.display_name, department: u.department }).from(u).where(eq(u.id, userId)).limit(1);
-  const adminRows = await client.select({ display_name: au.display_name, department: au.department }).from(au).where(eq(au.linked_cowork_user_id, userId)).limit(1);
+  const userRows = await client.select({ email: u.email, display_name: u.display_name }).from(u).where(eq(u.id, userId)).limit(1);
+  const adminRows = await client.select({ display_name: au.display_name }).from(au).where(eq(au.linked_cowork_user_id, userId)).orderBy(...loginOrder).limit(1);
   const email = userRows[0]?.email ?? null;
   return {
     displayName: filled(adminRows[0]?.display_name) ?? filled(userRows[0]?.display_name) ?? email ?? userId,
     email,
-    department: filled(adminRows[0]?.department) ?? filled(userRows[0]?.department),
+    department: filled(await personDepartment(client, userId)),
   };
 }
 
-/** Name, email and department for many users (admin_users wins, as elsewhere). */
+/** Name, email and department for many users: the login account's name, the oldest that names a department, and the one department each counts in. */
 export async function peopleById(client: Client, ids: string[]): Promise<Map<string, { displayName: string; email: string | null; department: string | null }>> {
   const out = new Map<string, { displayName: string; email: string | null; department: string | null }>();
   if (!ids.length) return out;
   const u = schema.users;
   const au = schema.adminUsers;
-  const userRows = await inChunks(ids, part => client.select({ id: u.id, email: u.email, display_name: u.display_name, department: u.department }).from(u).where(anyOf(u.id, part)));
-  const adminRows = await inChunks(ids, part => client.select({ linked: au.linked_cowork_user_id, display_name: au.display_name, department: au.department }).from(au).where(anyOf(au.linked_cowork_user_id, part)));
-  const admin = new Map(adminRows.filter(r => r.linked).map(r => [r.linked!, r]));
+  const userRows = await inChunks(ids, part => client.select({ id: u.id, email: u.email, display_name: u.display_name }).from(u).where(anyOf(u.id, part)));
+  const adminRows = await inChunks(ids, part => client.select({ linked: au.linked_cowork_user_id, display_name: au.display_name }).from(au).where(anyOf(au.linked_cowork_user_id, part)).orderBy(...loginOrder));
+  const departments = await readPersonDepartments(client, ids);
+  const admin = new Map<string, { display_name: string | null }>();
+  for (const r of adminRows) if (r.linked && !admin.has(r.linked)) admin.set(r.linked, r);
   for (const r of userRows) {
     const a = admin.get(r.id);
-    out.set(r.id, { displayName: filled(a?.display_name) ?? filled(r.display_name) ?? r.email ?? r.id, email: r.email ?? null, department: filled(a?.department) ?? filled(r.department) });
+    out.set(r.id, { displayName: filled(a?.display_name) ?? filled(r.display_name) ?? r.email ?? r.id, email: r.email ?? null, department: filled(departments.get(r.id)) });
   }
   return out;
 }

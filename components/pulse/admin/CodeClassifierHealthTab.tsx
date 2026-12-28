@@ -12,6 +12,8 @@ interface TierDistribution { tier1: number; tier2: number; tier3: number }
 interface FailureRow {
   session_id: string;
   user_id: string | null;
+  /** The person's name or email; null when nobody is on record. */
+  user: string | null;
   classifier_model: string | null;
   error: string | null;
   classified_at: number;
@@ -326,7 +328,7 @@ export default function CodeClassifierHealthTab({ readOnly = false }: { readOnly
                 {data.currentFailures.map(f => (
                   <tr key={f.session_id} className={T.row}>
                     <td className={cx(T.tdMute, 'font-mono text-[13px] max-w-[10rem] truncate')} title={f.session_id}>{f.session_id}</td>
-                    <td className={T.tdMute}>{f.user_id ?? 'not set'}</td>
+                    <td className={T.tdMute}>{f.user ?? (f.user_id ? 'Not on record' : 'Not set')}</td>
                     <td className={T.tdMute}>{f.classifier_model ?? 'none'}</td>
                     <td className={cx(T.td, 'text-[#B42318] max-w-xs')}>{(f.error ?? '').slice(0, 80)}</td>
                     <td className={cx(T.tdMute, 'whitespace-nowrap')}>{timeAgo(f.classified_at)}</td>

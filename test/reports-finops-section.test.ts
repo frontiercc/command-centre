@@ -148,7 +148,9 @@ describe('renderFinopsSection', () => {
     expect(md).toContain('no priced activity in this period');
   });
 
-  it('states no caveats apply when the data is clean', () => {
-    expect(render()).toContain('No pricing gaps or coverage caveats apply');
+  it('says Claude Code spend is an estimate even when nothing else needs saying', () => {
+    expect(render()).toContain('Claude Code spend is **estimated**: measured tokens at list price');
+    expect(render()).toContain('(partly estimated');
+    expect(render()).not.toContain('No pricing gaps or coverage caveats apply');
   });
 });

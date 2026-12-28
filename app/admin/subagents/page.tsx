@@ -242,7 +242,7 @@ export default function ClaudeSubagentsPage() {
                   </table>
                 </div>
                 <PanelFoot>
-                  Spend is measured: Claude Code at the model rates in Admin, Developer Pulse; Cowork as Claude reports it.
+                  Claude Code spend is measured tokens at list price, or at your own rate where one is set in Admin → Developer Pulse. Cowork spend is as Claude reports it.
                   {data.unpricedModels.length > 0 && ` Not priced, so left out of spend: ${data.unpricedModels.join(', ')}.`}
                   {' '}Custom subagents first seen in the last {data.newDays} days are marked New.
                 </PanelFoot>

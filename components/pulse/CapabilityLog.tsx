@@ -28,6 +28,8 @@ export { cleanTitle };
 
 interface CapabilityLogProps {
   events: CapabilityEvent[];
+  /** How many are confirmed in all: the list holds only the newest. */
+  total?: number | null;
   /** What this customer calls each tier, for stored text that names a tier by number. */
   names?: TierNames | null;
 }
@@ -39,17 +41,17 @@ function formatDate(ts: number | null): string {
   });
 }
 
-export default function CapabilityLog({ events, names }: CapabilityLogProps) {
+export default function CapabilityLog({ events, total, names }: CapabilityLogProps) {
   return (
     <Panel
-      title="Capability creation log"
-      subtitle={events.length > 0 ? `${events.length} confirmed` : undefined}
+      title="Confirmed new ways of working"
+      subtitle={events.length === 0 ? undefined : total != null && total > events.length ? `The newest ${events.length} of ${total.toLocaleString('en-GB')} confirmed` : `${events.length} confirmed`}
       flush={events.length > 0}
     >
       {events.length === 0 ? (
         <Muted>
-          No confirmed capability creation events yet. Candidates appear when the classifier detects novel work,
-          and are confirmed by an admin in the team view.
+          None confirmed yet. A candidate appears when the classifier finds a new way of working,
+          and the person or an admin confirms it.
         </Muted>
       ) : (
         <div className="overflow-x-auto">
@@ -57,9 +59,9 @@ export default function CapabilityLog({ events, names }: CapabilityLogProps) {
             <thead>
               <tr className={T.headRow}>
                 <th scope="col" className={T.th}>Date</th>
-                <th scope="col" className={T.th}>Capability</th>
+                <th scope="col" className={T.th}>What it is</th>
                 <th scope="col" className={T.th}>Person</th>
-                <th scope="col" className={T.th}>Team</th>
+                <th scope="col" className={T.th}>Department</th>
                 <th scope="col" className={T.thRight}>Tier</th>
               </tr>
             </thead>

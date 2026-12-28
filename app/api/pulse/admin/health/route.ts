@@ -124,6 +124,9 @@ export async function GET(request: NextRequest) {
     .where(eq(pc.classifier_status, 'failed'))
     .orderBy(desc(pc.classified_at))
     .limit(50);
+  // The list above holds the newest 50; the count is all of them, as Retry resets all of them.
+  const failedTotal = Number((await client.select({ n: sql<number | string>`count(*)` }).from(pc)
+    .where(eq(pc.classifier_status, 'failed')))[0]?.n ?? 0);
   // These show what people typed, so the read is on the record.
   if (failures.length > 0) await logPromptRead(request, session, 'pulse/admin/health');
 
@@ -147,7 +150,7 @@ export async function GET(request: NextRequest) {
     total_classified: Number(r.total_classified),
   }));
 
-  return NextResponse.json({ queueDepth, tierDist, confidenceHist, failures, modelLog, byProduct, classifyChatgpt, tierNames: await getTierNames() });
+  return NextResponse.json({ queueDepth, tierDist, confidenceHist, failures, failedTotal, modelLog, byProduct, classifyChatgpt, tierNames: await getTierNames() });
 }
 
 export async function POST(request: NextRequest) {
