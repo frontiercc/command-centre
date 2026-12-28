@@ -162,7 +162,7 @@ export async function GET(request: NextRequest) {
     .select({
       spend_usd: cm.spend_usd, autonomy_ratio: cm.autonomy_ratio, cache_hit_ratio: cm.cache_hit_ratio,
       session_count: cm.session_count, repo_count: cm.repo_count, commit_count: cm.commit_count,
-      active_time_user_s: cm.active_time_user_s, lines_added: cm.lines_added,
+      active_time_user_s: cm.active_time_user_s, active_time_cli_s: cm.active_time_cli_s, lines_added: cm.lines_added,
     })
     .from(cm)
     .where(and(
@@ -373,12 +373,12 @@ export async function GET(request: NextRequest) {
   const displayName = nameRow?.display_name ?? nameRow?.email ?? null;
 
   // Personal 8-week sparklines — Engaged Time and Code Output, user scope.
-  const personalTrend = async (column: 'active_time_user_s' | 'lines_added') => ({
+  const personalTrend = async (column: 'engaged_time_s' | 'lines_added') => ({
     series: await getWeeklySeries('code_metrics', 'user', userId!, column, 8, now, tv),
     delta: await getWeeklyDelta('code_metrics', 'user', userId!, column, 8, now, tv),
   });
   const trends = {
-    engagedTime: await personalTrend('active_time_user_s'),
+    engagedTime: await personalTrend('engaged_time_s'),
     codeOutput: await personalTrend('lines_added'),
   };
 

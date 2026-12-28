@@ -9,12 +9,13 @@
 // Chat and ChatGPT); there is no switch, so one team has one plan and one record.
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import TargetsBlock from '@/components/pulse/TargetsBlock';
 import type { TargetRow } from '@/lib/pulse/targets-core';
 import { useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
+import { useFigures } from '@/components/shared/useFigures';
 import { PageBody, Toolbar, Notice, B, cx, Muted } from '@/components/precision/ui';
 import { Frame, Track, linkCls } from '@/components/pulse/WorkPulseOverview';
 import CoachingDone from '@/components/pulse/CoachingDone';
@@ -106,7 +107,15 @@ function TeamCoaching() {
   const [note, setNote] = useState('');
   const [notSaved, setNotSaved] = useState<{ key: string; message: string } | null>(null);
 
+  // The team last asked for, and whether the plan held is that team's.
+  const last = useRef('');
+  const [wanted, setWanted] = useState('');
+  const [state, begin] = useFigures(wanted);
+
   const load = useCallback((dept: string) => {
+    last.current = dept;
+    setWanted(dept);
+    const request = begin(dept);
     setLoading(true);
     setNotSaved(null); // another team can have the same action
     setError(null);
@@ -116,10 +125,10 @@ function TeamCoaching() {
         if (!r.ok) throw new Error(body.error || "Couldn't load this page. Try again.");
         return body as Data;
       })
-      .then(d => { setData(d); setDepartment(d.department ?? ''); })
-      .catch(e => { setData(null); setError(e.message); })
-      .finally(() => setLoading(false));
-  }, []);
+      .then(d => { if (request.current()) { setData(d); setDepartment(d.department ?? ''); request.ready(); } })
+      .catch(e => { if (request.current()) { setData(null); setError(e.message); request.failed(); } })
+      .finally(() => { if (request.current()) setLoading(false); });
+  }, [begin]);
 
   // A link from elsewhere can name the team, so the plan opens on the team that was asked for.
   useEffect(() => { load(asked); }, [load, asked]);
@@ -136,10 +145,10 @@ function TeamCoaching() {
     if (message) { setNotSaved({ key: a.key, message }); return; }
     setNoteFor(null);
     setNote('');
-    load(data.department);
+    load(last.current); // the team may have changed while this saved
   };
 
-  const plan = data?.plan ?? null;
+  const plan = state === 'ready' ? data?.plan ?? null : null;
   const tiers = plan ? tierNamesOr(plan.tierNames) : null;
   // Every platform: Claude alone until ChatGPT is connected and shown.
   const chatgptShown = data?.openaiPresent ?? false;

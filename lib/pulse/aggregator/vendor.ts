@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The Work Pulse figures for one vendor, and the recount of past weeks for any view.
-import { and, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { collectAndSave } from '@/lib/db/save-in-batches';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
@@ -26,7 +26,8 @@ export async function aggregateVendor(
   vendor: SplitVendor,
   now: number,
   startDateMap: Map<string, number>,
-  departments: string[],
+  /** Each department and its people (lib/pulse/department-members.ts). */
+  departments: Map<string, string[]>,
 ): Promise<void> {
   const save = (rows: PulseMetric[]) => writeMetrics(client, rows);
   const SEVEN_DAYS = 7 * 24 * 60 * 60;
@@ -89,12 +90,7 @@ export async function aggregateVendor(
   });
 
   await collectAndSave(save, async (add) => {
-    for (const department of departments) {
-      const memberIds = (await client
-        .select({ id: schema.adminUsers.linked_cowork_user_id })
-        .from(schema.adminUsers)
-        .where(and(eq(schema.adminUsers.department, department), isNotNull(schema.adminUsers.linked_cowork_user_id))))
-        .map(r => r.id as string);
+    for (const [department, memberIds] of departments) {
       const orsDetail = await computeDeptOrsDetail(department, vendor);
       const counts = await getTierCountsForUsers(client, memberIds, periodStart, now + 1, vendor);
       await add({
@@ -152,8 +148,9 @@ const same = (a: Counts | undefined, b: Counts) => !!a && a.t1 === b.t1 && a.t2 
  * week just ended, to settle a move made in it. Every view given recounts the
  * same weeks, so All stays Claude and OpenAI together. `ruleSince`: rows saved
  * before then put past weeks in the department people had when it was saved.
+ * `recordsSince`: rows saved before then know login accounts' departments only.
  */
-export async function refreshPastWeeks(client: TypedClient, views: Array<SplitVendor | 'all'>, now: number, gradedSince: number, ruleSince = 0): Promise<void> {
+export async function refreshPastWeeks(client: TypedClient, views: Array<SplitVendor | 'all'>, now: number, gradedSince: number, ruleSince = 0, recordsSince = 0): Promise<void> {
   const current = weekStart(now);
   const from = weekStarts(current - 1, PAST_WEEKS)[0];
   const pc = schema.pulseClassifications;
@@ -166,8 +163,8 @@ export async function refreshPastWeeks(client: TypedClient, views: Array<SplitVe
     .map(r => Number(r.week)));
   if (gradedSince < current) weeks.add(current - WEEK);
   if (weeks.size === 0) return;
-  const past = await readPastDepartments(client, 'accounts');
-  for (const week of weeks) for (const view of views) await withTx(client, tx => recountWeek(tx, view, week, past, ruleSince));
+  const past = await readPastDepartments(client, 'one');
+  for (const week of weeks) for (const view of views) await withTx(client, tx => recountWeek(tx, view, week, past, { ruleSince, recordsSince }));
 }
 
 /**
@@ -183,7 +180,7 @@ export async function refreshPastWeeks(client: TypedClient, views: Array<SplitVe
  * accounts for (an account deleted since) keeps it and gains what its people
  * gained, with those put in it since added whole and those moved out taken out.
  */
-async function recountWeek(client: TypedClient, view: SplitVendor | 'all', week: number, past: PastDepartments, ruleSince: number): Promise<void> {
+async function recountWeek(client: TypedClient, view: SplitVendor | 'all', week: number, past: PastDepartments, saveRules: { ruleSince: number; recordsSince: number }): Promise<void> {
   const pc = schema.pulseClassifications;
   const cm = schema.coworkMessages;
   // What the week holds now, locked in the order rows are saved in. Both tables have these columns.
@@ -250,7 +247,7 @@ async function recountWeek(client: TypedClient, view: SplitVendor | 'all', week:
   // Judged on what people held before this recount, as the stored department rows were, so one
   // person's new work never hides that somebody else's has gone.
   const settled = past.settle({ start: week, end: week + WEEK }, new Map([...storedPeople].map(([id, c]) => [id, c.total])),
-    [...storedDepartments.values()].map(r => ({ id: r.id, department: r.scope_id, count: r.total, savedAt: r.savedAt })), { ruleSince });
+    [...storedDepartments.values()].map(r => ({ id: r.id, department: r.scope_id, count: r.total, savedAt: r.savedAt })), saveRules);
   const emptied = new Set(settled.remove);
   const none: Set<string> = new Set();
   for (const department of new Set([...settled.members.keys(), ...settled.keep])) {

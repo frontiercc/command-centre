@@ -173,6 +173,8 @@ describe('one clean-up at a time', () => {
         await new Promise(r => setTimeout(r, 400));
         expect(asked).toBeGreaterThan(before + 2);
         silent = true;
+        // An answer already on its way back when the line went quiet still counts; the next question gets none.
+        await stillHeld();
         expect(await stillHeld()).toBe(false);
         // Lost is lost, even if the network comes back.
         silent = false;

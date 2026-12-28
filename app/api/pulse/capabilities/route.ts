@@ -11,6 +11,7 @@ import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
 import { grantPage, sessionCanAny } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
+import { readPersonDepartments } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
 import { randomUUID } from 'crypto';
@@ -59,10 +60,10 @@ export async function GET(request: NextRequest) {
     ? and(eq(pe.event_type, 'capability_creation'), eq(pe.status, statusFilter), eq(pe.user_id, filterUserId), vendorCond)
     : and(eq(pe.event_type, 'capability_creation'), eq(pe.status, statusFilter), vendorCond);
 
-  const candidates = await client
+  const found = await client
     .select({
       id: pe.id, title: pe.title, body: pe.body, tier: pe.tier, detected_at: pe.detected_at, status: pe.status,
-      user_id: pe.user_id, display_name: u.display_name, email: u.email, department: u.department, task_type: pc.task_type,
+      user_id: pe.user_id, display_name: u.display_name, email: u.email, task_type: pc.task_type,
       // What the session did, in one sentence (the session description job), so an item is named by its
       // work, not its category. Visible here only to an admin (everyone) or the person (their own).
       description: sd.description,
@@ -74,6 +75,8 @@ export async function GET(request: NextRequest) {
     .where(whereClause)
     .orderBy(desc(pe.detected_at))
     .limit(100);
+  const departments = await readPersonDepartments(client, [...new Set(found.map(c => c.user_id))]);
+  const candidates = found.map(c => ({ ...c, department: departments.get(c.user_id) ?? null }));
 
   const descriptionsOn = (await getConfigValue('pulseSessionDescriptionsEnabled')) !== 'false';
   return NextResponse.json({

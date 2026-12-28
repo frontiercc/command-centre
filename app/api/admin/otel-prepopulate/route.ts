@@ -18,6 +18,7 @@ import { getAdminSession } from '@/lib/auth/admin-auth';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { userIdByEmail } from '@/lib/db/user-by-email';
+import { PREPOPULATED_USER_SOURCE } from '@/lib/sources/first-seen';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,7 +56,7 @@ export async function POST(request: NextRequest) {
       .insert(schema.users)
       .values({
         id, email, display_name: u.display_name ?? null, department: u.department ?? null,
-        source: 'otel', first_seen_at: now, last_seen_at: null,
+        source: PREPOPULATED_USER_SOURCE, first_seen_at: now, last_seen_at: null,
       })
       .onConflictDoNothing();
 

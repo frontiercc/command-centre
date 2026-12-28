@@ -12,6 +12,9 @@ import { getJson, LoadFailed } from '@/components/admin/load-settings';
 import { ToggleRow, Field, Modal } from '@/components/admin/precision-admin';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
+import { ArchiveActions } from '@/components/admin/ArchiveActions';
+import { cleanupLabel, retentionModeHint } from '@/components/admin/retention-wording';
+import { setDayRange } from '@/lib/ui/day-range';
 import SecretRemoveButton from '@/components/admin/SecretRemoveButton';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { isOpenAiOnly, openAiConnected } from '@/lib/sources/connected-shared';
@@ -53,6 +56,8 @@ export default function AdminDataPage() {
 
   // Archive state
   const [archiveEnabled, setArchiveEnabled] = useState(false);
+  // The switch as saved, which is what a clean-up follows.
+  const [archiveSaved, setArchiveSaved] = useState(false);
   const [archiveProvider, setArchiveProvider] = useState('');
   const [archiveBucket, setArchiveBucket] = useState('');
   const [archiveRegion, setArchiveRegion] = useState('');
@@ -93,6 +98,7 @@ export default function AdminDataPage() {
   const loadArchive = () => getJson<ArchiveSettings>('/api/archive/config')
     .then(archiveData => {
       setArchiveEnabled(archiveData.archiveEnabled || false);
+      setArchiveSaved(archiveData.archiveEnabled || false);
       setArchiveProvider(archiveData.archiveProvider || '');
       setArchiveBucket(archiveData.archiveBucket || '');
       setArchiveRegion(archiveData.archiveRegion || '');
@@ -145,6 +151,58 @@ export default function AdminDataPage() {
       showToast('Failed to save retention settings', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestArchive = async () => {
+    setArchiveTesting(true);
+    setArchiveTestResult(null);
+    try {
+      const res = await fetch('/api/archive/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: archiveProvider,
+          bucket: archiveBucket,
+          region: archiveRegion,
+          accessKeyId: archiveAccessKeyId,
+          secretAccessKey: archiveSecretAccessKey,
+        }),
+      });
+      const data = await res.json();
+      setArchiveTestResult(data);
+    } catch {
+      setArchiveTestResult({ ok: false, error: 'Connection failed' });
+    } finally {
+      setArchiveTesting(false);
+    }
+  };
+
+  const handleSaveArchive = async () => {
+    setArchiveSaving(true);
+    try {
+      const res = await fetch('/api/archive/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          archiveEnabled: String(archiveEnabled),
+          archiveProvider,
+          archiveBucket,
+          archiveRegion,
+          archiveAccessKeyId,
+          archiveSecretAccessKey,
+        }),
+      });
+      if (res.ok) {
+        setArchiveSaved(archiveEnabled);
+        showToast('Archive settings saved', 'success');
+      } else {
+        showToast("Couldn't save archive settings. Try again.", 'error');
+      }
+    } catch {
+      showToast("Couldn't save archive settings. Try again.", 'error');
+    } finally {
+      setArchiveSaving(false);
     }
   };
 
@@ -201,8 +259,7 @@ export default function AdminDataPage() {
                 setExporting(true);
                 try {
                   const p = new URLSearchParams(exportProduct === 'all' ? { surface: 'all' } : { product: exportProduct });
-                  if (exportDateFrom) p.set('dateFrom', String(Math.floor(new Date(exportDateFrom).getTime() / 1000)));
-                  if (exportDateTo) p.set('dateTo', String(Math.floor(new Date(exportDateTo + 'T23:59:59').getTime() / 1000)));
+                  setDayRange(p, exportDateFrom, exportDateTo);
                   const res = await fetch(`/api/admin/export?${p}`);
                   if (!res.ok) { showToast('Export failed', 'error'); return; }
                   const blob = await res.blob();
@@ -375,6 +432,7 @@ export default function AdminDataPage() {
                 Full purge (delete rows)
               </label>
             </div>
+            <p className="mt-2 mb-0 text-[13px] text-[#8F8F8F] leading-5">{retentionModeHint(openaiConnected, openaiOnly)}</p>
           </fieldset>
 
           <div className="px-4 py-3 border-t border-[#F2F2F2] flex items-center gap-2 flex-wrap">
@@ -408,9 +466,7 @@ export default function AdminDataPage() {
               disabled={cleanupRunning}
               className={B.danger}
             >
-              {cleanupRunning
-                ? (archiveEnabled ? 'Archiving and cleaning up...' : 'Running...')
-                : archiveEnabled ? 'Archive and clean up now' : 'Run cleanup now'}
+              {cleanupLabel(archiveSaved, cleanupRunning)}
             </button>
             )}
           </div>
@@ -472,154 +528,90 @@ export default function AdminDataPage() {
           />
 
           {archiveEnabled && (
-            <>
-              <div className="px-4 py-3 border-t border-[#F2F2F2] grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
-                <Field label="Provider">
-                  <select
-                    value={archiveProvider}
-                    onChange={(e) => setArchiveProvider(e.target.value)}
-                    className={cx(B.select, 'w-full text-[14px]')}
-                  >
-                    <option value="">Select provider...</option>
-                    <option value="s3">Amazon S3</option>
-                  </select>
-                </Field>
-
-                {archiveProvider === 's3' && (
-                  <>
-                    <Field label="Bucket">
-                      <input
-                        type="text"
-                        value={archiveBucket}
-                        onChange={(e) => setArchiveBucket(e.target.value)}
-                        placeholder="my-ccc-archive-bucket"
-                        className={cx(B.input, 'w-full')}
-                      />
-                    </Field>
-                    <Field label="Region">
-                      <input
-                        type="text"
-                        value={archiveRegion}
-                        onChange={(e) => setArchiveRegion(e.target.value)}
-                        placeholder="us-east-1"
-                        className={cx(B.input, 'w-full')}
-                      />
-                    </Field>
-                    {/* Secret fields: a plain div (not Field's wrapping <label>) so the Remove button is not inside the label. */}
-                    <div className="flex flex-col gap-1.5 min-w-0 md:col-start-1">
-                      <label htmlFor="archive-access-key-id" className="text-[14px] font-medium text-[#0A0A0A]">Access key ID</label>
-                      <div className="flex gap-2">
-                        <input
-                          id="archive-access-key-id"
-                          type="text"
-                          value={archiveAccessKeyId}
-                          onChange={(e) => setArchiveAccessKeyId(e.target.value)}
-                          className={cx(B.input, 'w-full min-w-0 font-mono')}
-                        />
-                        <SecretRemoveButton
-                          configKey="archiveAccessKeyId"
-                          label="Archive access key ID"
-                          hasValue={archiveAccessKeyId.length > 0}
-                          onRemoved={() => setArchiveAccessKeyId('')}
-                        />
-                      </div>
-                    </div>
-                    <div className="flex flex-col gap-1.5 min-w-0">
-                      <label htmlFor="archive-secret-access-key" className="text-[14px] font-medium text-[#0A0A0A]">Secret access key</label>
-                      <div className="flex gap-2">
-                        <input
-                          id="archive-secret-access-key"
-                          type="password"
-                          autoComplete="new-password"
-                          value={archiveSecretAccessKey}
-                          onChange={(e) => setArchiveSecretAccessKey(e.target.value)}
-                          className={cx(B.input, 'w-full min-w-0 font-mono')}
-                        />
-                        <SecretRemoveButton
-                          configKey="archiveSecretAccessKey"
-                          label="Archive secret access key"
-                          hasValue={archiveSecretAccessKey.length > 0}
-                          onRemoved={() => setArchiveSecretAccessKey('')}
-                        />
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div className="px-4 py-3 border-t border-[#F2F2F2] flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setArchiveTesting(true);
-                    setArchiveTestResult(null);
-                    try {
-                      const res = await fetch('/api/archive/test', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          provider: archiveProvider,
-                          bucket: archiveBucket,
-                          region: archiveRegion,
-                          accessKeyId: archiveAccessKeyId,
-                          secretAccessKey: archiveSecretAccessKey,
-                        }),
-                      });
-                      const data = await res.json();
-                      setArchiveTestResult(data);
-                    } catch {
-                      setArchiveTestResult({ ok: false, error: 'Connection failed' });
-                    } finally {
-                      setArchiveTesting(false);
-                    }
-                  }}
-                  disabled={archiveTesting || !archiveProvider}
-                  className={B.secondary}
+            <div className="px-4 py-3 border-t border-[#F2F2F2] grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
+              <Field label="Provider">
+                <select
+                  value={archiveProvider}
+                  onChange={(e) => setArchiveProvider(e.target.value)}
+                  className={cx(B.select, 'w-full text-[14px]')}
                 >
-                  {archiveTesting ? 'Testing...' : 'Test connection'}
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setArchiveSaving(true);
-                    try {
-                      const res = await fetch('/api/archive/config', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          archiveEnabled: String(archiveEnabled),
-                          archiveProvider,
-                          archiveBucket,
-                          archiveRegion,
-                          archiveAccessKeyId,
-                          archiveSecretAccessKey,
-                        }),
-                      });
-                      if (res.ok) {
-                        showToast('Archive settings saved', 'success');
-                      } else {
-                        showToast("Couldn't save archive settings. Try again.", 'error');
-                      }
-                    } catch {
-                      showToast("Couldn't save archive settings. Try again.", 'error');
-                    } finally {
-                      setArchiveSaving(false);
-                    }
-                  }}
-                  disabled={archiveSaving}
-                  className={B.primary}
-                >
-                  {archiveSaving ? 'Saving...' : 'Save archive settings'}
-                </button>
+                  <option value="">Select provider...</option>
+                  <option value="s3">Amazon S3</option>
+                </select>
+              </Field>
 
-                {archiveTestResult && (
-                  <span className={cx('text-[13px]', archiveTestResult.ok ? 'text-[#1A7F37]' : 'text-[#B42318]')}>
-                    {archiveTestResult.ok ? 'Connection successful' : `Error: ${archiveTestResult.error}`}
-                  </span>
-                )}
-              </div>
-            </>
+              {archiveProvider === 's3' && (
+                <>
+                  <Field label="Bucket">
+                    <input
+                      type="text"
+                      value={archiveBucket}
+                      onChange={(e) => setArchiveBucket(e.target.value)}
+                      placeholder="my-ccc-archive-bucket"
+                      className={cx(B.input, 'w-full')}
+                    />
+                  </Field>
+                  <Field label="Region">
+                    <input
+                      type="text"
+                      value={archiveRegion}
+                      onChange={(e) => setArchiveRegion(e.target.value)}
+                      placeholder="us-east-1"
+                      className={cx(B.input, 'w-full')}
+                    />
+                  </Field>
+                  {/* Secret fields: a plain div (not Field's wrapping <label>) so the Remove button is not inside the label. */}
+                  <div className="flex flex-col gap-1.5 min-w-0 md:col-start-1">
+                    <label htmlFor="archive-access-key-id" className="text-[14px] font-medium text-[#0A0A0A]">Access key ID</label>
+                    <div className="flex gap-2">
+                      <input
+                        id="archive-access-key-id"
+                        type="text"
+                        value={archiveAccessKeyId}
+                        onChange={(e) => setArchiveAccessKeyId(e.target.value)}
+                        className={cx(B.input, 'w-full min-w-0 font-mono')}
+                      />
+                      <SecretRemoveButton
+                        configKey="archiveAccessKeyId"
+                        label="Archive access key ID"
+                        hasValue={archiveAccessKeyId.length > 0}
+                        onRemoved={() => setArchiveAccessKeyId('')}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5 min-w-0">
+                    <label htmlFor="archive-secret-access-key" className="text-[14px] font-medium text-[#0A0A0A]">Secret access key</label>
+                    <div className="flex gap-2">
+                      <input
+                        id="archive-secret-access-key"
+                        type="password"
+                        autoComplete="new-password"
+                        value={archiveSecretAccessKey}
+                        onChange={(e) => setArchiveSecretAccessKey(e.target.value)}
+                        className={cx(B.input, 'w-full min-w-0 font-mono')}
+                      />
+                      <SecretRemoveButton
+                        configKey="archiveSecretAccessKey"
+                        label="Archive secret access key"
+                        hasValue={archiveSecretAccessKey.length > 0}
+                        onRemoved={() => setArchiveSecretAccessKey('')}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
           )}
+
+          <ArchiveActions
+            archiveEnabled={archiveEnabled}
+            canTest={Boolean(archiveProvider)}
+            testing={archiveTesting}
+            saving={archiveSaving}
+            testResult={archiveTestResult}
+            onTest={handleTestArchive}
+            onSave={handleSaveArchive}
+          />
         </Panel>
         )}
 

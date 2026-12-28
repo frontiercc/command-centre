@@ -10,6 +10,7 @@
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { rawAll } from '@/lib/db/raw';
 import { getConfigValue } from '@/lib/config';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
@@ -75,7 +76,7 @@ export async function departmentsBelowFloor(since: number, until: number, names:
     FROM pulse_classifications pc
     ${PC_MESSAGE}
     LEFT JOIN users u ON u.id = pc.user_id
-    LEFT JOIN admin_users au ON au.linked_cowork_user_id = pc.user_id
+    ${loginJoinSql(sql`pc.user_id`)}
     WHERE pc.classifier_status = 'classified'
       AND ${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(vendor, 'cm.'))}
       AND cm.occurred_at >= ${since} AND cm.occurred_at < ${until}

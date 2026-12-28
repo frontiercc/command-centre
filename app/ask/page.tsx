@@ -22,7 +22,7 @@ function AskPage() {
       <PageBody>
         {state === 'off' && (
           <Empty title="Ask the data isn't available">
-            It&apos;s for admins, and an admin turns it on in <Link href="/admin/ask" className="text-[#1F6F8B] hover:underline">Admin, Ask the data</Link>. It also needs an AI API key.
+            It&apos;s for admins, and an admin turns it on in <Link href="/admin/ask" className="text-[#1F6F8B] hover:underline">Admin, Ask the data</Link>. It also needs Claude connected.
           </Empty>
         )}
         {state === 'ok' && (

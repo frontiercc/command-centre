@@ -17,7 +17,8 @@ import DiagnosticsPanel from '@/components/admin/system/DiagnosticsPanel';
 import DigestPanel from '@/components/admin/system/DigestPanel';
 import FinOpsPanel from '@/components/admin/system/FinOpsPanel';
 import GeneralPanel from '@/components/admin/system/GeneralPanel';
-import MetricsConnectorPanel, { type ConnectorEndpoints, type ConnectorToken } from '@/components/admin/system/MetricsConnectorPanel';
+import MetricsConnectorPanel, { type ConnectorToken } from '@/components/admin/system/MetricsConnectorPanel';
+import { endpointsAt, type ConnectorEndpoints } from '@/components/admin/system/connector-endpoints';
 import SupportPanel from '@/components/admin/system/SupportPanel';
 import { useDigestSettings } from '@/components/admin/system/useDigestSettings';
 import type { LoadedConfig } from '@/components/admin/security/parts';
@@ -46,7 +47,7 @@ export default function SystemPage() {
     getJson<{ tokens: ConnectorToken[]; endpoints: ConnectorEndpoints }>('/api/admin/connector-tokens')
       .then(data => {
         setConnectorTokens(data.tokens || []);
-        setConnectorEndpoints(data.endpoints || null);
+        setConnectorEndpoints(data.endpoints ? endpointsAt(data.endpoints, window.location.origin) : null);
         setConnectorFailed(false);
       })
       .catch(() => setConnectorFailed(true))

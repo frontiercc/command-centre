@@ -51,7 +51,7 @@ describe('See the work behind this', () => {
     expect(rarelyUsedCard({ people: 5, costAMonth: null, days: 90 }, undefined, NOW).link).toBeNull();
     expect(expandCard([{ month: '2023-10', people: 6, reached: 4, weeksToHalf: 3 }], undefined, NOW)!.link).toBeNull();
     expect(standardJobCard({
-      workType: 'debugging', label: 'Debugging', people: 8, deepPeople: 4, shallowPeople: 4, deepMinutes: 10, shallowMinutes: 20, hoursAMonth: 5,
+      workType: 'debugging', label: 'Debugging', people: 8, deepPeople: 4, shallowPeople: 4, deepMinutes: 10, shallowMinutes: 20, hoursAMonth: 5, compared: ['claude_code'], onlyIn: null, shallowByTool: {}, shallowOverall: 20,
     } as Parameters<typeof standardJobCard>[0], undefined, NOW).link).toBeNull();
   });
 });
@@ -258,14 +258,14 @@ describe('the follow-up sentence', () => {
 describe('the cards the page finds on its own', () => {
   const job = {
     workType: 'feature', label: 'New functionality', people: 40, deepPeople: 12, deepMinutes: 40,
-    shallowPeople: 28, shallowSessions: 200, shallowMinutes: 180, hoursAMonth: 466.7,
+    shallowPeople: 28, shallowSessions: 200, shallowMinutes: 180, hoursAMonth: 466.7, compared: ['claude_code'], onlyIn: null, shallowByTool: { claude_code: { sessions: 200, minutes: 36000 } }, shallowOverall: 180,
   };
   const wave = { month: '2026-09', people: 400, reached: 220, weeksToHalf: 9 };
 
   it('prices a standard job in hours a month, from measured time on both sides', () => {
     const c = standardJobCard(job, undefined, NOW);
     expect(c.headline).toBe('Make new functionality a standard skill.');
-    expect(c.body.join(' ')).toContain('The 12 who do it as Delegated work or Frontier delegation spend 40 minutes on it');
+    expect(c.body.join(' ')).toContain('The 12 who mostly do Delegated work or Frontier delegation spend 40 minutes on it');
     expect(c.body.join(' ')).toContain('The other 28 spend 3 hours');
     expect(c.body.join(' ')).toContain('frees about 467 hours a month');
     // Everyone doing this coding work, in any department: people, not engineers.
@@ -328,7 +328,7 @@ describe('the cards the page finds on its own', () => {
 describe('a decided found card keeps its follow-up', () => {
   const job = {
     workType: 'feature', label: 'New functionality', people: 40, deepPeople: 12, deepMinutes: 40,
-    shallowPeople: 28, shallowSessions: 200, shallowMinutes: 180, hoursAMonth: 466.7,
+    shallowPeople: 28, shallowSessions: 200, shallowMinutes: 180, hoursAMonth: 466.7, compared: ['claude_code'], onlyIn: null, shallowByTool: { claude_code: { sessions: 200, minutes: 36000 } }, shallowOverall: 180,
   };
   const decided = (card: string, department = 'Everyone'): DecisionRecord => ({
     card, department, recommended: 'go', chosen: 'go', headline: 'x',
@@ -355,17 +355,78 @@ describe('a decided found card keeps its follow-up', () => {
     const { standardJobs, keyPeople } = await import('@/lib/pulse/code/so-what-finds');
     // Too few sessions on each side to be a find on its own.
     const rows = [
-      { user_id: 'a', department: 'Eng', work_type: 'feature', tier: 3, sessions: 1, timed: 1, active_secs: 600 },
-      { user_id: 'b', department: 'Eng', work_type: 'feature', tier: 1, sessions: 1, timed: 1, active_secs: 1800 },
+      { user_id: 'a', department: 'Eng', tool: 'claude_code' as const, work_type: 'feature', tier: 3, sessions: 1, timed: 1, active_secs: 600 },
+      { user_id: 'b', department: 'Eng', tool: 'claude_code' as const, work_type: 'feature', tier: 1, sessions: 1, timed: 1, active_secs: 1800 },
     ];
     const deep = new Set(['a']);
     expect(standardJobs(rows, deep, new Map())).toHaveLength(0);
     const kept = standardJobs(rows, deep, new Map(), card => card === 'standard_job:feature');
     expect(kept.map(j => j.workType)).toEqual(['feature']);
     // A team whose top-tier work is spread out is not a key-person find, unless it was decided.
-    const teamRows = ['a', 'b', 'c', 'd', 'e'].map(u => ({ user_id: u, department: 'Eng', work_type: 'feature', tier: 3, sessions: 1, timed: 1, active_secs: 60 }));
+    const teamRows = ['a', 'b', 'c', 'd', 'e'].map(u => ({ user_id: u, department: 'Eng', tool: 'claude_code' as const, work_type: 'feature', tier: 3, sessions: 1, timed: 1, active_secs: 60 }));
     expect(keyPeople(teamRows)).toHaveLength(0);
     expect(keyPeople(teamRows, (card, d) => card === 'key_people' && d === 'Eng')[0]).toMatchObject({ department: 'Eng', holders: 2 });
+  });
+});
+
+describe('a standard job, tool by tool', () => {
+  const deep = new Set(['d1', 'd2', 'd3']);
+  // Three people a side; [sessions each, minutes a session].
+  const use = (tool: 'claude_code' | 'codex', side: 'd' | 's', sessions: number, minutes: number) =>
+    [1, 2, 3].map(i => ({ user_id: `${side}${i}`, department: 'Eng', tool, work_type: 'feature', tier: side === 'd' ? 3 : 1, sessions, timed: sessions, active_secs: sessions * minutes * 60 }));
+  const jobs = async (rows: ReturnType<typeof use>, kept?: () => boolean) =>
+    (await import('@/lib/pulse/code/so-what-finds')).standardJobs(rows, deep, new Map(), kept);
+
+  it('never reads a gap between the tools as a gap between ways of working', async () => {
+    // Each tool takes both groups the same time; the first group just uses the quicker tool more.
+    expect(await jobs([...use('claude_code', 'd', 4, 60), ...use('codex', 'd', 40, 10), ...use('claude_code', 's', 40, 60), ...use('codex', 's', 4, 10)])).toEqual([]);
+    // Nor when the groups share no tool at all.
+    const apart = [...use('codex', 'd', 10, 10), ...use('claude_code', 's', 10, 60)];
+    expect(await jobs(apart)).toEqual([]);
+    const [kept] = await jobs(apart, () => true);
+    expect(standardJobCard(kept, undefined, NOW).body[0]).toBe('6 people do this work. The two groups did not use the same tool for it, so their times cannot be compared.');
+  });
+  it('adds up the hours each tool would free', async () => {
+    const [j] = await jobs([...use('claude_code', 'd', 4, 30), ...use('codex', 'd', 4, 5), ...use('claude_code', 's', 5, 60), ...use('codex', 's', 10, 10)]);
+    expect(j.hoursAMonth).toBeCloseTo((15 * 30 + 30 * 5) / 60);
+    expect(j).toMatchObject({ compared: ['claude_code', 'codex'], onlyIn: null, people: 6 });
+    expect(standardJobCard(j, undefined, NOW).caption).toContain('Each tool is compared with itself.');
+  });
+  it('names the tool when only one can be compared', async () => {
+    const [j] = await jobs([...use('claude_code', 'd', 4, 30), ...use('claude_code', 's', 4, 60), ...use('codex', 's', 1, 5)]);
+    expect(standardJobCard(j, undefined, NOW).body[0]).toBe('6 people do this work in Claude Code. The 3 who mostly do Delegated work or Frontier delegation spend 30 minutes on it. The other 3 spend 60 minutes.');
+  });
+  it('never follows a decision up from too few sessions or people', async () => {
+    const saved = { label: 'x', value: 30, unit: ' minutes', lowerIsBetter: true, byTool: { claude_code: { sessions: 30, minutes: 900 } } };
+    const said = async (rows: ReturnType<typeof use>, m: unknown) =>
+      standardJobCard((await jobs(rows, () => true))[0], { chosen: 'go', recommended: 'go', decidedBy: 'a', decidedAt: 1, note: null, lookAgainAt: NOW - 1, figures: { measure: m } } as never, NOW).decided!.followUp!.sentence;
+    const none = 'No one tool was used enough for it both then and now to compare.';
+    const one = [...use('claude_code', 'd', 4, 30), use('claude_code', 's', 1, 3)[0]];
+    expect(await said(one, saved)).toBe(none);
+    // The same for a decision saved before the tools were kept.
+    expect(await said(one, { ...saved, byTool: undefined })).toBe(none);
+    // Ten sessions from two people is still too few people.
+    expect(await said([...use('claude_code', 'd', 4, 30), ...use('claude_code', 's', 8, 3).slice(0, 2)], saved)).toBe(none);
+    expect(await said([...use('claude_code', 'd', 4, 30), ...use('claude_code', 's', 4, 15)], saved)).toContain('from 30 minutes to 15 minutes');
+  });
+  it('reads properly on a decided card with one person a side, and frees nothing when the first group is slower', async () => {
+    const body = async (deepMins: number, otherMins: number) =>
+      standardJobCard((await jobs([use('codex', 'd', 1, deepMins)[0], use('codex', 's', 1, otherMins)[0]], () => true))[0], undefined, NOW).body;
+    expect(await body(5, 1)).toEqual([
+      '2 people do this work. The one person who mostly does Delegated work or Frontier delegation spends 5 minutes on it. The other person spends 1 minute.',
+      'Moving the rest across would not free any time now.',
+    ]);
+    expect((await body(5, 5))[1]).toBe('Moving the rest across would not free any time now.');
+    expect((await body(1, 5))[1]).toBe('Moving them across frees under an hour a month.');
+  });
+  it('follows a decision up in the tools it was made on', async () => {
+    const [then] = await jobs([...use('claude_code', 'd', 4, 30), ...use('claude_code', 's', 4, 60)]);
+    const measure = JSON.parse(JSON.stringify(standardJobCard(then, undefined, NOW).measure));
+    const [now] = await jobs([...use('claude_code', 'd', 4, 30), ...use('claude_code', 's', 4, 60), ...use('codex', 's', 40, 5)]);
+    const decided = (m: unknown) => standardJobCard(now, { chosen: 'go', recommended: 'go', decidedBy: 'a', decidedAt: 1, note: null, lookAgainAt: NOW - 1, figures: { measure: m } } as never, NOW).decided!.followUp!.sentence;
+    expect(decided(measure)).toContain('is about where it was: 60 minutes then, 60 minutes now');
+    // Saved before the tools were kept: the average over both, as it was saved.
+    expect(decided({ ...measure, byTool: undefined })).toContain('from 60 minutes to 10 minutes');
   });
 });
 
@@ -436,4 +497,10 @@ describe('the refusal reads properly', () => {
     expect(refusalFor(team({ deep: 2 }))).toContain('2 people mostly do Delegated work or Frontier delegation');
     expect(refusalFor(team({ shallow: 1 }))).toContain('1 person mostly does Single-step / conversational');
   });
+});
+
+it('says one minute, not one minutes, in a follow-up', () => {
+  const m = (value: number) => ({ label: 'The time', value, unit: ' minutes', lowerIsBetter: true });
+  expect(measureSentence(m(5), m(1))).toContain('from 5 minutes to 1 minute, which');
+  expect(measureSentence(m(1), m(1.02))).toContain('1 minute then, 1 minute now.');
 });

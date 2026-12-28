@@ -16,8 +16,6 @@ export async function buildAnomalySystemPrompt(): Promise<string> {
   const mult = SENSITIVITY_MULTIPLIERS[config.riskSensitivity] ?? 1.0;
 
   const tokenMult = Math.max(1, Math.round(config.riskTokenMultiplier * mult));
-  const fileLimit = Math.max(1, Math.round(config.riskFileAccessLimit * mult));
-  const inactivityDays = Math.max(1, Math.round(config.riskInactivityDays * mult));
 
   const enabledTypes: string[] = [];
   if (config.riskAlertAnomalyEnabled) enabledTypes.push('anomaly');
@@ -55,11 +53,9 @@ You have data from these products (each captured event names its product):
 
 Flag the following behavioural patterns:
 - A user accessing files or connectors significantly outside their usual scope
-- Token consumption ${tokenMult}x or more above a user's 7-day average in a single session
+- A person whose codex_tokens_times_usual is ${tokenMult} or more: their Codex tokens in the last 24 hours against their average for the days they used Codex in the six days before. Null means there is nothing to compare with, so skip them
 - MCP tool calls to endpoints that have not previously been seen in this organisation
 - Prompt patterns that suggest bulk data extraction rather than productive work
-- Users who have been completely inactive for more than ${inactivityDays} days after onboarding
-- Any Cowork session accessing more than ${fileLimit} files in a single session (if OTel data available)
 - Unusually long prompts in Chat or Code (potential credential/data dumps)
 
 ${policySection}Do NOT flag:

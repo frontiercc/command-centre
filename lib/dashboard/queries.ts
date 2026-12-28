@@ -9,6 +9,9 @@
 // where a reader prefers them, they stand in for the Claude part alone and
 // OpenAI figures are always read live from cowork_messages.
 //
+// A session counts only when somebody typed a prompt in it: Claude sends model
+// calls and tool results as rows too, and a session can hold nothing else.
+//
 // People counts list each person once per group in a GROUP BY first and then
 // count rows, rather than COUNT(DISTINCT user_id) over every prompt: same
 // figures, without sorting every prompt in the window.
@@ -16,7 +19,7 @@ import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
-import { kindExpr, vendorClause, vendorExpr, codeSessionVendorClause, productExpr } from './product-sql';
+import { kindExpr, promptClause, vendorClause, vendorExpr, codeSessionVendorClause, productExpr } from './product-sql';
 import { zeroCounts, sumShown, type Product, type ProductCounts, type ProductId, type Vendor, type VendorSplit, type WorkKind } from './vendor';
 import { rawAll as rawAllOn } from '@/lib/db/raw';
 
@@ -111,8 +114,8 @@ export async function getActiveUsersForVendor(vendor: Vendor, endS = nowS()): Pr
  * window divided by the weeks since that kind's first activity from that
  * vendor (at most 4). The total is the two vendors' figures added, so the
  * split under each box adds up to it.
- *   Chat, Work → distinct conversations and sessions in cowork_messages
- *   Code       → code_session_stats rows (one per session; Codex ids start 'codex:')
+ *   Chat, Work → distinct conversations and sessions with a prompt in cowork_messages
+ *   Code       → code_session_stats rows with a prompt (one per session; Codex ids start 'codex:')
  */
 export async function getSessionsPerWeekByProduct(now = nowS()): Promise<Record<WorkKind, VendorSplit>> {
   const windowStart = now - 28 * DAY;
@@ -132,7 +135,7 @@ export async function getSessionsPerWeekByProduct(now = nowS()): Promise<Record<
                MIN(occurred_at) AS first_at,
                bool_or(occurred_at >= ${windowStart}) AS in_window
         FROM cowork_messages
-        WHERE session_id <> '' AND surface IS DISTINCT FROM 'code'
+        WHERE session_id <> '' AND surface IS DISTINCT FROM 'code' AND ${sql.raw(promptClause())}
         GROUP BY 1, 2, 3
       )
       SELECT kind, vendor,
@@ -146,6 +149,7 @@ export async function getSessionsPerWeekByProduct(now = nowS()): Promise<Record<
              COUNT(CASE WHEN last_at >= ${windowStart} THEN 1 END) AS sessions,
              MIN(first_at) AS first_at
       FROM code_session_stats
+      WHERE user_msg_count > 0
       GROUP BY 1
     `),
   ]);
@@ -162,18 +166,19 @@ export async function getSessionsPerWeekByProduct(now = nowS()): Promise<Record<
 
 /**
  * The automated runs inside the Code box's figure: sessions a script started (labelled by the rule in
- * lib/pulse/code/automated-runs.ts), averaged a week the same way, so the box can say how many of its
- * sessions were not typed by a person.
+ * lib/pulse/code/automated-runs.ts), with a prompt, averaged over the same weeks as the box, so they
+ * are always a part of it.
  */
 export async function getAutomatedCodeRunsPerWeek(now = nowS()): Promise<VendorSplit> {
   const windowStart = now - 28 * DAY;
   const WEEK = 7 * DAY;
   const rows = await rawAll<{ vendor: string; runs: number | string; first_at: number | string | null }>(sql`
     SELECT CASE WHEN ${sql.raw(codeSessionVendorClause('openai', 'css.'))} THEN 'openai' ELSE 'claude' END AS vendor,
-           COUNT(CASE WHEN css.last_at >= ${windowStart} THEN 1 END) AS runs,
+           COUNT(CASE WHEN css.last_at >= ${windowStart} AND c.work_type = ${AUTOMATED_WORK_TYPE} THEN 1 END) AS runs,
            MIN(css.first_at) AS first_at
     FROM code_session_stats css
-    JOIN code_session_classifications c ON c.session_id = css.session_id AND c.work_type = ${AUTOMATED_WORK_TYPE}
+    LEFT JOIN code_session_classifications c ON c.session_id = css.session_id
+    WHERE css.user_msg_count > 0
     GROUP BY 1
   `);
   const out: VendorSplit = { total: 0, claude: 0, openai: 0 };
@@ -212,130 +217,10 @@ export async function getFlaggedByProduct(now = nowS()): Promise<Record<WorkKind
   return out;
 }
 
-export interface TrendDay { date: string; products: ProductCounts }
-
-/** The adoption trend's window: from `days` days ago (to the second) to today (UTC). */
-function trendWindow(days: number): { cutoffS: number; cutoffStr: string; todayStr: string } {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - days);
-  return {
-    cutoffS: Math.floor(cutoff.getTime() / 1000),
-    cutoffStr: cutoff.toISOString().split('T')[0],
-    todayStr: new Date().toISOString().split('T')[0],
-  };
-}
-
 /** The "Who is using it each day?" window: the last `days` whole UTC days, today included. */
 function panelWindow(days: number, endS: number): { startS: number; endS: number } {
   const todayStart = Math.floor(endS / DAY) * DAY;
   return { startS: todayStart - (days - 1) * DAY, endS };
-}
-
-interface DailyActivityRow {
-  date: string;
-  product: string;
-  /** Prompts on or after the trend's cutoff, and the people who sent them. */
-  trend_prompts: number | string;
-  trend_people: number | string;
-  /** People with a prompt inside the panel window. */
-  panel_people: number | string;
-}
-
-/**
- * Both daily readers' live figures in one pass: for each UTC day and product,
- * the adoption trend's prompts and people (prompts on or after `trendFromS`)
- * and the daily panel's people (prompts in [panelFromS, panelToS)). Each
- * person is listed once per day and product first; their row carries what
- * each reader needs.
- */
-async function readDailyActivity(trendFromS: number, panelFromS: number, panelToS: number): Promise<DailyActivityRow[]> {
-  return rawAll<DailyActivityRow>(sql`
-    WITH person_days AS (
-      SELECT occurred_at / 86400 AS day, ${sql.raw(productExpr())} AS product, user_id,
-             COUNT(*) FILTER (WHERE occurred_at >= ${trendFromS}) AS trend_prompts,
-             bool_or(occurred_at >= ${panelFromS} AND occurred_at < ${panelToS}) AS in_panel
-      FROM cowork_messages
-      WHERE occurred_at >= ${Math.min(trendFromS, panelFromS)}
-      GROUP BY 1, 2, 3
-    )
-    SELECT ${sql.raw(DAY_LABEL)} AS date, product,
-           SUM(trend_prompts) AS trend_prompts,
-           COUNT(user_id) FILTER (WHERE trend_prompts > 0) AS trend_people,
-           COUNT(user_id) FILTER (WHERE in_panel) AS panel_people
-    FROM person_days
-    GROUP BY day, product
-  `);
-}
-
-/** Claude's daily figures from analytics_snapshots, for the adoption trend. */
-function readTrendSnapshots(cutoffStr: string, todayStr: string) {
-  return rawAll<{ date: string; chat: number | string; code: number | string; cowork: number | string }>(sql`
-    SELECT snapshot_date AS date, SUM(surface_chat) AS chat, SUM(surface_code) AS code, SUM(surface_cowork) AS cowork
-    FROM analytics_snapshots
-    WHERE snapshot_date >= ${cutoffStr} AND snapshot_date <= ${todayStr}
-    GROUP BY snapshot_date
-  `);
-}
-
-/** The adoption trend from the live rows and the snapshots. */
-function buildAdoptionTrend(
-  live: DailyActivityRow[],
-  snaps: Awaited<ReturnType<typeof readTrendSnapshots>>,
-  todayStr: string,
-): TrendDay[] {
-  const byDate = new Map<string, ProductCounts>();
-  const day = (date: string) => {
-    let c = byDate.get(date);
-    if (!c) { c = zeroCounts(); byDate.set(date, c); }
-    return c;
-  };
-  const isWork = (id: ProductId) => id === 'claude_cowork' || id === 'chatgpt_work';
-  for (const r of live) {
-    // A day and product with prompts only before the cutoff is not in the trend.
-    if (Number(r.trend_prompts) === 0) continue;
-    const id = r.product as ProductId;
-    day(r.date)[id] = Number(isWork(id) ? r.trend_people : r.trend_prompts);
-  }
-  for (const s of snaps) {
-    const c = day(s.date);
-    c.claude_chat = Number(s.chat);
-    c.claude_code = Number(s.code);
-    c.claude_cowork = Number(s.cowork);
-  }
-  return Array.from(byDate.entries())
-    .filter(([date]) => date <= todayStr)
-    .map(([date, products]) => ({ date, products }))
-    .sort((a, b) => a.date.localeCompare(b.date));
-}
-
-/** The daily panel from the live rows: every day of the window, a day with no activity at 0. */
-function buildPeopleByDay(live: DailyActivityRow[], days: number, startS: number): Array<{ date: string; products: ProductCounts }> {
-  const out = Array.from({ length: days }, (_, i) => ({
-    date: new Date((startS + i * DAY) * 1000).toISOString().slice(0, 10),
-    products: zeroCounts(),
-  }));
-  const byDate = new Map(out.map(d => [d.date, d.products]));
-  for (const r of live) {
-    const c = byDate.get(r.date);
-    if (c && r.product in c) c[r.product as ProductId] = Number(r.panel_people);
-  }
-  return out;
-}
-
-/**
- * Daily activity for each product over the last `days` days. Chat and Code
- * products count prompts a day, Work products count people a day (the
- * measures the trend has always used). Claude's three products prefer
- * analytics_snapshots on the days they cover, as getAdoptionTrend does; the
- * OpenAI products are always read live.
- */
-export async function getAdoptionTrendByProduct(days: number): Promise<TrendDay[]> {
-  const { cutoffS, cutoffStr, todayStr } = trendWindow(days);
-  const [live, snaps] = await Promise.all([
-    readDailyActivity(cutoffS, cutoffS, cutoffS),
-    readTrendSnapshots(cutoffStr, todayStr),
-  ]);
-  return buildAdoptionTrend(live, snaps, todayStr);
 }
 
 /**
@@ -345,30 +230,28 @@ export async function getAdoptionTrendByProduct(days: number): Promise<TrendDay[
  */
 export async function getPeopleByDayByProduct(days: number, endS = nowS()): Promise<Array<{ date: string; products: ProductCounts }>> {
   const panel = panelWindow(days, endS);
-  const live = await readDailyActivity(panel.startS, panel.startS, panel.endS);
-  return buildPeopleByDay(live, days, panel.startS);
-}
-
-/**
- * The adoption trend over the last `trendDays` days and the people-a-day panel
- * over the last `panelDays` UTC days, from one read of the prompts (plus the
- * snapshots), for the dashboard, which shows both. Same figures as
- * getAdoptionTrendByProduct and getPeopleByDayByProduct.
- */
-export async function getDailyPanelsByProduct(trendDays: number, panelDays: number, endS = nowS()): Promise<{
-  adoptionTrend: TrendDay[];
-  peopleByDay: Array<{ date: string; products: ProductCounts }>;
-}> {
-  const trend = trendWindow(trendDays);
-  const panel = panelWindow(panelDays, endS);
-  const [live, snaps] = await Promise.all([
-    readDailyActivity(trend.cutoffS, panel.startS, panel.endS),
-    readTrendSnapshots(trend.cutoffStr, trend.todayStr),
-  ]);
-  return {
-    adoptionTrend: buildAdoptionTrend(live, snaps, trend.todayStr),
-    peopleByDay: buildPeopleByDay(live, panelDays, panel.startS),
-  };
+  // Each person listed once per day and product first, then counted.
+  const live = await rawAll<{ date: string; product: string; people: number | string }>(sql`
+    WITH person_days AS (
+      SELECT occurred_at / 86400 AS day, ${sql.raw(productExpr())} AS product, user_id
+      FROM cowork_messages
+      WHERE occurred_at >= ${panel.startS} AND occurred_at < ${panel.endS}
+      GROUP BY 1, 2, 3
+    )
+    SELECT ${sql.raw(DAY_LABEL)} AS date, product, COUNT(user_id) AS people
+    FROM person_days
+    GROUP BY day, product
+  `);
+  const out = Array.from({ length: days }, (_, i) => ({
+    date: new Date((panel.startS + i * DAY) * 1000).toISOString().slice(0, 10),
+    products: zeroCounts(),
+  }));
+  const byDate = new Map(out.map(d => [d.date, d.products]));
+  for (const r of live) {
+    const c = byDate.get(r.date);
+    if (c && r.product in c) c[r.product as ProductId] = Number(r.people);
+  }
+  return out;
 }
 
 export interface DepartmentRow {
@@ -443,7 +326,7 @@ interface Person { display_name: string | null; email: string; department: strin
 
 /**
  * Prompts per person and product in the last 7 days. Claude's three products
- * prefer analytics_snapshots when any exist for the week, as getTopUsers does;
+ * prefer analytics_snapshots when any exist for the week;
  * the OpenAI products are always read live.
  */
 async function userProductCounts(): Promise<Map<string, Person>> {
@@ -457,7 +340,7 @@ async function userProductCounts(): Promise<Map<string, Person>> {
       WITH person_products AS (
         SELECT user_id, ${sql.raw(productExpr())} AS product, COUNT(*) AS n
         FROM cowork_messages
-        WHERE user_id IS NOT NULL AND occurred_at >= ${weekAgo}
+        WHERE user_id IS NOT NULL AND occurred_at >= ${weekAgo} AND ${sql.raw(promptClause())}
         GROUP BY 1, 2
       )
       SELECT u.id, u.display_name, u.email, u.department, pp.product, pp.n
@@ -508,9 +391,9 @@ export interface ProductSessions {
 }
 
 /**
- * Sessions in the 7 days ending at `endS`, for each product: conversations and
- * sessions in cowork_messages for Chat and Work, code_session_stats rows
- * active in the window for Code (as code_metrics counts them).
+ * Sessions with a prompt in the 7 days ending at `endS`, for each product:
+ * conversations and sessions in cowork_messages for Chat and Work,
+ * code_session_stats rows active in the window for Code.
  */
 export async function getSessionsThisWeekByProduct(endS = nowS()): Promise<ProductSessions> {
   const startS = endS - 7 * DAY;
@@ -518,12 +401,12 @@ export async function getSessionsThisWeekByProduct(endS = nowS()): Promise<Produ
     rawAll<{ kind: string; vendor: string; n: number | string }>(sql`
       SELECT ${sql.raw(kindExpr())} AS kind, ${sql.raw(vendorExpr())} AS vendor, COUNT(DISTINCT session_id) AS n
       FROM cowork_messages
-      WHERE session_id <> '' AND surface IS DISTINCT FROM 'code' AND occurred_at >= ${startS} AND occurred_at < ${endS}
+      WHERE session_id <> '' AND surface IS DISTINCT FROM 'code' AND ${sql.raw(promptClause())} AND occurred_at >= ${startS} AND occurred_at < ${endS}
       GROUP BY 1, 2
     `),
     rawAll<{ vendor: string; n: number | string }>(sql`
       SELECT CASE WHEN ${sql.raw(codeSessionVendorClause('openai'))} THEN 'openai' ELSE 'claude' END AS vendor, COUNT(*) AS n
-      FROM code_session_stats WHERE last_at >= ${startS} AND first_at < ${endS}
+      FROM code_session_stats WHERE user_msg_count > 0 AND last_at >= ${startS} AND first_at < ${endS}
       GROUP BY 1
     `),
   ]);

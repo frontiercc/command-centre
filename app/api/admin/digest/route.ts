@@ -86,7 +86,7 @@ export async function GET(request: NextRequest) {
       digestRecipients: recipients,
       digestSlackWebhookUrl: maskValue(webhookUrl),
       digestTeamsWebhookUrl: maskValue(teamsUrl),
-      digestHubUrl: (await getConfigValue('digestHubUrl')) || 'http://localhost:3001',
+      digestHubUrl: (await getConfigValue('digestHubUrl')) || '',
       digestLastSentWeek: (await getConfigValue('digestLastSentWeek')) || null,
       nextSendPreview: await nextSendPreview(now),
       channels: {

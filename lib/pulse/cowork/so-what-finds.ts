@@ -21,6 +21,7 @@
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { rawAll } from '@/lib/db/raw';
 import { getConfigValue } from '@/lib/config';
 import { vendorClause } from '@/lib/dashboard/product-sql';
@@ -33,11 +34,12 @@ import {
   HARDLY_USED_SESSIONS, REPEAT_MIN_PEOPLE, REPEAT_MIN_PROMPTS,
 } from '@/lib/pulse/cowork/coaching-figures';
 import { NO_DEPARTMENT, departmentSql, judgedPrompts, notMechanism } from '@/lib/pulse/cowork/judged-prompts';
-import { MIN_GROUP, WINDOW_DAYS, readSessionTotals, type KindTime, type PromptRow, type WorkData } from '@/lib/pulse/cowork/work-groups';
+import { MIN_GROUP, WINDOW_DAYS, readSessionTotals, type KindTime, type PromptRow, type WorkData, type WorkTool } from '@/lib/pulse/cowork/work-groups';
+import { likeForLike, overallAverage, pickTools, type ByTool } from '@/lib/pulse/like-for-like';
 import type { Vendor } from '@/lib/dashboard/vendor';
 
 const DAY = 86400;
-/** Each side of a job's time split needs this many measured sessions before it is shown. */
+/** Each side of a job's time split needs this many measured sessions in a tool before that tool is compared. */
 export const JOB_MIN_SESSIONS = 5;
 /** How far back a person counts as having been given it and hardly used it since. */
 export const RARELY_USED_DAYS = 90;
@@ -47,7 +49,7 @@ export const KEY_PERSON_SHARE = 0.6;
 export const WAVE_MIN_PEOPLE = 5;
 /** Time freed compares the last WINDOW_DAYS with the WINDOW_DAYS that ended this many days ago. */
 export const EARLIER_ENDS_DAYS = 60;
-/** Each window needs this many measured sessions of the kind of work before they are compared. */
+/** Each window needs this many measured sessions of the kind of work in a tool before that tool is compared. */
 export const FREED_MIN_SESSIONS = 5;
 /** A session of it has to take at least this much less time now to count as time freed... */
 export const FREED_MIN_DROP = 0.2;
@@ -72,10 +74,13 @@ export interface StandardJob {
   sessions: number;
   /** Measured time across the job's sessions. Null when none was measured. */
   measuredHours: number | null;
-  /** Measured minutes a session, in sessions that were meaningful work and in the rest. Each is
-   *  null unless that side has JOB_MIN_SESSIONS measured sessions. */
+  /** Measured minutes a session, in sessions that were meaningful work and in the rest, each tool
+   *  compared with itself. Both null unless a tool has JOB_MIN_SESSIONS measured sessions of each. */
   deepMinutes: number | null;
   otherMinutes: number | null;
+  /** The tools compared, and the one tool's name when others did this work too. */
+  compared: string[];
+  onlyIn: string | null;
   /** Share of the job's sessions that used a skill: the figure its follow-up reads. */
   skillShare: number;
 }
@@ -108,14 +113,21 @@ export interface TimeFreed {
   label: string;
   /** People in the team doing this work in the last WINDOW_DAYS. */
   people: number;
-  /** Measured minutes a session, in the earlier window and now. */
-  beforeMinutes: number;
-  nowMinutes: number;
+  /** Measured minutes a session, in the earlier window and now, each tool compared with itself.
+   *  Null only on a decided card whose tools can no longer be compared. */
+  beforeMinutes: number | null;
+  nowMinutes: number | null;
   /** The earlier window's first day, for the card to name the month. */
   beforeFrom: number;
-  /** Sessions of it in the last WINDOW_DAYS, and the hours a month the quicker time frees at that rate. */
+  /** Sessions of it in the compared tools in the last WINDOW_DAYS, and the hours a month the quicker time frees at that rate. */
   sessions: number;
   hoursAMonth: number;
+  /** The tools compared, and the one tool's name when others did this work too. */
+  compared: string[];
+  onlyIn: string | null;
+  /** The last WINDOW_DAYS by tool, and every tool together: what a decision's follow-up reads. */
+  nowByTool: ByTool;
+  nowOverall: number;
 }
 
 export interface Evenings {
@@ -198,18 +210,33 @@ export async function readJobs(vendor: Vendor, since: number): Promise<JobRow[]>
   `);
 }
 
+const TOOL_NAME: Record<WorkTool, string> = {
+  cowork: 'Claude Cowork', office: 'Claude in Office and Google', claude_chat: 'Claude Chat', chatgpt: 'ChatGPT',
+};
+/** The one tool compared, by name, when the work was done in others too. */
+const onlyTool = (compared: string[] | undefined, used: ByTool): string | null =>
+  (compared?.length === 1 && Object.keys(used).length > 1 ? TOOL_NAME[compared[0] as WorkTool] : null);
+
 /** Work several people in a team repeat with no skill behind it, with the measured time it took. */
 export function standardJobs(rows: JobRow[], times: KindTime[], kept: Kept = keepNone): StandardJob[] {
   // The job's sessions are the ones whose main kind of work it was, where their time was measured.
-  const none = { sessions: 0, minutes: 0 };
-  const timeOf = (e: JobRow, deep: boolean) => times.find(t => t.department === e.department && t.taskType === e.task_type && t.deep === deep) ?? none;
+  const timeOf = (e: JobRow, deep: boolean) => times
+    .filter(t => t.department === e.department && t.taskType === e.task_type && t.deep === deep)
+    .reduce<ByTool>((a, t) => {
+      const tool = (a[t.tool] ??= { sessions: 0, minutes: 0 });
+      tool.sessions += t.sessions;
+      tool.minutes += t.minutes;
+      return a;
+    }, {});
+  const enough = (side: ByTool) => pickTools(side, (_, t) => t.sessions >= JOB_MIN_SESSIONS);
   return rows
     .filter(e => (n(e.prompts) >= REPEAT_MIN_PROMPTS && n(e.people) >= REPEAT_MIN_PEOPLE && n(e.prompts_with_skill) === 0)
       || kept(`standard_job:${e.task_type}`, e.department))
     .map(e => {
       const deep = timeOf(e, true);
       const other = timeOf(e, false);
-      const bothSides = deep.sessions >= JOB_MIN_SESSIONS && other.sessions >= JOB_MIN_SESSIONS;
+      const pair = likeForLike(enough(deep), enough(other), enough(other));
+      const timed = [...Object.values(deep), ...Object.values(other)];
       return {
         department: e.department,
         taskType: e.task_type,
@@ -217,9 +244,11 @@ export function standardJobs(rows: JobRow[], times: KindTime[], kept: Kept = kee
         people: n(e.people),
         prompts: n(e.prompts),
         sessions: n(e.sessions),
-        measuredHours: deep.sessions + other.sessions > 0 ? (deep.minutes + other.minutes) / 60 : null,
-        deepMinutes: bothSides ? deep.minutes / deep.sessions : null,
-        otherMinutes: bothSides ? other.minutes / other.sessions : null,
+        measuredHours: timed.length > 0 ? timed.reduce((a, t) => a + t.minutes, 0) / 60 : null,
+        deepMinutes: pair?.a ?? null,
+        otherMinutes: pair?.b ?? null,
+        compared: pair?.tools ?? [],
+        onlyIn: onlyTool(pair?.tools, { ...deep, ...other }),
         skillShare: n(e.sessions) > 0 ? n(e.sessions_with_skill) / n(e.sessions) : 0,
       };
     })
@@ -280,6 +309,8 @@ export function keyPeople(rows: PromptRow[], kept: Kept = keepNone): KeyPeople[]
  * Kinds of work a team now does far quicker than it did: measured minutes a session in the last
  * WINDOW_DAYS against the WINDOW_DAYS that ended EARLIER_ENDS_DAYS ago, in sessions whose main kind
  * of work it was. Time in the tool, so it says the work got quicker, not that less of it was done.
+ * Each tool is compared with itself and the hours added up: work that only moved to a tool with
+ * shorter sessions has freed nothing.
  */
 export function timeFreed(
   now: { rows: PromptRow[]; times: KindTime[] },
@@ -287,37 +318,46 @@ export function timeFreed(
   kept: Kept = keepNone,
 ): TimeFreed[] {
   const timed = (times: KindTime[]) => {
-    const by = new Map<string, { sessions: number; minutes: number }>();
+    const by = new Map<string, ByTool>();
     for (const t of times) {
       const key = `${t.department}\u0000${t.taskType}`;
-      const e = by.get(key) ?? { sessions: 0, minutes: 0 };
+      const tools = by.get(key) ?? {};
+      const e = (tools[t.tool] ??= { sessions: 0, minutes: 0 });
       e.sessions += t.sessions;
       e.minutes += t.minutes;
-      by.set(key, e);
+      by.set(key, tools);
     }
     return by;
   };
+  const enough = (times: ByTool) => pickTools(times, (_, t) => t.sessions >= FREED_MIN_SESSIONS);
+  const sessionsIn = (times: ByTool) => Object.values(times).reduce((a, t) => a + t.sessions, 0);
   const beforeBy = timed(before.times);
   const out: TimeFreed[] = [];
-  for (const [key, mins] of timed(now.times)) {
+  for (const [key, all] of timed(now.times)) {
     const earlier = beforeBy.get(key);
-    if (!earlier || earlier.sessions < FREED_MIN_SESSIONS || mins.sessions < FREED_MIN_SESSIONS) continue;
+    if (!earlier) continue;
     const [department, taskType] = key.split('\u0000');
-    const beforeMinutes = earlier.minutes / earlier.sessions;
-    const nowMinutes = mins.minutes / mins.sessions;
-    const hoursAMonth = (mins.sessions * (beforeMinutes - nowMinutes)) / 60;
-    const qualifies = nowMinutes <= beforeMinutes * (1 - FREED_MIN_DROP) && hoursAMonth >= FREED_MIN_HOURS;
-    if (!qualifies && !kept(`time_freed:${taskType}`, department)) continue;
+    const isKept = kept(`time_freed:${taskType}`, department);
+    const nowByTool = enough(all);
+    const pair = likeForLike(enough(earlier), nowByTool, nowByTool);
+    const hoursAMonth = pair ? (pair.sessions * (pair.a - pair.b)) / 60 : 0;
+    const qualifies = !!pair && pair.b <= pair.a * (1 - FREED_MIN_DROP) && hoursAMonth >= FREED_MIN_HOURS;
+    // A decided card stays while the work is still timed, even where no one tool can be compared.
+    if (!qualifies && !(isKept && (pair || (sessionsIn(earlier) >= FREED_MIN_SESSIONS && sessionsIn(all) >= FREED_MIN_SESSIONS)))) continue;
     out.push({
       department,
       taskType,
       label: kindLabel(taskType),
       people: new Set(now.rows.filter(r => dept(r) === department && r.task_type === taskType).map(r => r.user_id)).size,
-      beforeMinutes,
-      nowMinutes,
+      beforeMinutes: pair?.a ?? null,
+      nowMinutes: pair?.b ?? null,
       beforeFrom: before.from,
-      sessions: mins.sessions,
+      sessions: pair?.sessions ?? 0,
       hoursAMonth: Math.max(0, hoursAMonth),
+      compared: pair?.tools ?? [],
+      onlyIn: onlyTool(pair?.tools, { ...earlier, ...all }),
+      nowByTool,
+      nowOverall: overallAverage(all)!,
     });
   }
   return out.sort((a, b) => b.hoursAMonth - a.hoursAMonth || a.department.localeCompare(b.department) || a.taskType.localeCompare(b.taskType));
@@ -522,7 +562,7 @@ export async function getWorkFinds(vendor: Vendor, data: WorkData, kept: Kept = 
     JOIN cowork_messages cm ON cm.id = pe.cowork_message_id
     JOIN pulse_classifications pc ON pc.cowork_message_id = pe.cowork_message_id
     LEFT JOIN users u ON u.id = pe.user_id
-    LEFT JOIN admin_users au ON au.linked_cowork_user_id = pe.user_id
+    ${loginJoinSql(sql`pe.user_id`)}
     WHERE pe.event_type = 'capability_creation' AND pe.status = 'confirmed' AND pe.confirmed_at IS NOT NULL
       AND ${onWorkPulse}
     ORDER BY pe.confirmed_at DESC

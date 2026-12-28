@@ -306,7 +306,7 @@ describe('POST /api/admin/otel-prepopulate', () => {
 
     const newUserRows = await client.select().from(schema.users).where(eq(schema.users.email, 'new1@test.com'));
     expect(newUserRows).toHaveLength(1);
-    expect(newUserRows[0].source).toBe('otel');
+    expect(newUserRows[0].source).toBe('prepopulated'); // theirs until something arrives from them
 
     const adminRows = await client.select().from(schema.adminUsers).where(eq(schema.adminUsers.email, 'new1@test.com'));
     expect(adminRows).toHaveLength(1);

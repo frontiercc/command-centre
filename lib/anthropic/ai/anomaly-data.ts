@@ -5,6 +5,17 @@
 import type { ComplianceEvent, OtelEvent, AnalyticsSnapshot } from '@/lib/db/queries';
 import type { OpenAiPersonActivity } from '@/lib/openai/activity-by-person';
 
+/**
+ * A person's Codex tokens (new input and output) in the last 24 hours, as a multiple of their usual
+ * day: the average of the days they used Codex among the six before. Days off are left out, or anyone
+ * who uses it a few days a week would look unusual. Null with none: there is nothing to compare with.
+ */
+export function codexTokensTimesUsual(a: OpenAiPersonActivity): number | null {
+  const last = a.codex_input_tokens_24h + a.codex_output_tokens_24h;
+  const before = a.codex_input_tokens_7d + a.codex_output_tokens_7d - last;
+  return before > 0 && a.codex_days_before > 0 ? Math.round((last / (before / a.codex_days_before)) * 10) / 10 : null;
+}
+
 export function formatDataForAnalysis(
   complianceEvents: ComplianceEvent[],
   otelEvents: OtelEvent[],
@@ -111,6 +122,7 @@ export function formatDataForAnalysis(
         codex_cached_input_tokens_7d: a.codex_cached_input_tokens_7d,
         codex_output_tokens_24h: a.codex_output_tokens_24h,
         codex_output_tokens_7d: a.codex_output_tokens_7d,
+        codex_tokens_times_usual: codexTokensTimesUsual(a),
         chatgpt_chat_replies_24h: a.chatgpt_chat_replies_24h,
         chatgpt_chat_replies_7d: a.chatgpt_chat_replies_7d,
         chatgpt_work_replies_24h: a.chatgpt_work_replies_24h,

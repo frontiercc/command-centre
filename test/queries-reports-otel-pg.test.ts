@@ -217,8 +217,7 @@ async function runSpec(): Promise<void> {
     expect(combined).toBe(5);
     expect(typeof combined).toBe('number');
 
-    // ── getCoworkSessionCountThisWeek: primary cowork_messages, fallback
-    //    to otel_events when cowork has no recent sessions ───────────────
+    // ── getCoworkSessionCountThisWeek: sessions with a typed prompt ─────
     // cm-1 (sess-x, -10s) is within the week; cm-2 (sess-y) is 2 days old but
     // still within 7 days — both sess-x and sess-y count. Claude Chat
     // conversations (chatconv-1/2, surface 'chat') and the Claude Code

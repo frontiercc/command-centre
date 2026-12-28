@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.4 (2026-12-28)
+
+- Bug fixes. Some figures will change, because they now count more accurately.
+- Migrations 0080 and 0081.
+
 ## 1.10.3 (2026-12-28)
 
 - Bug fixes. Claude Chat now counts in Use Cases.

@@ -105,12 +105,12 @@ function JobRow({ j, now }: { j: JobHealth; now: number }) {
   );
 }
 
-function IntegrationRow({ i, now }: { i: IntegrationHealth; now: number }) {
+export function IntegrationRow({ i, now }: { i: IntegrationHealth; now: number }) {
   const text =
     i.status === 'untracked' ? 'Configured · not tracked yet'
       : i.status === 'not_run' ? 'Configured · not yet used'
-        : i.status === 'failing' ? `Last call failed · ${ago(i.lastFailedAt, now)}`
-          : `Last call succeeded · ${ago(i.lastSucceededAt, now)}`;
+        : i.status === 'failing' ? `Last run failed · ${ago(i.lastFailedAt, now)}`
+          : `Last run succeeded · ${ago(i.lastSucceededAt, now)}`;
   const color = i.status === 'failing' ? C.high : i.status === 'untracked' || i.status === 'not_run' ? NOT_RUN_GREY : C.good;
   return (
     <li className="py-2 text-[14px]">

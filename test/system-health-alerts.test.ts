@@ -43,6 +43,16 @@ describe('planSystemHealthAlerts', () => {
     expect(p).toEqual([expect.objectContaining({ rule: 'key_rejected', subject: 'pulse_classifier', title: 'Anthropic API key rejected' })]);
   });
 
+  it('names Amazon Bedrock when Claude is reached through it, and leaves the other keys alone', () => {
+    const p = planSystemHealthAlerts([
+      row({ job_name: 'pulse_classifier', consecutive_failures: 1, last_error: '403 bad token' }),
+      row({ job_name: 'compliance_sync', consecutive_failures: 1, last_error: 'HTTP 401' }),
+    ], NOW, { viaBedrock: true });
+    expect(p.map(x => x.title)).toEqual(['Amazon Bedrock key rejected', 'Anthropic Compliance API key rejected']);
+    expect(p[0].explanation).toContain('because Amazon Bedrock rejected its credentials');
+    expect(p[0].explanation).not.toContain('Anthropic');
+  });
+
   it('a 401 on a job that uses no key is just a failing job', () => {
     const p = planSystemHealthAlerts([row({ job_name: 'use_case_tracker', consecutive_failures: 2, last_error: 'HTTP 401' })], NOW);
     expect(p.map(x => x.rule)).toEqual(['job_failing']);

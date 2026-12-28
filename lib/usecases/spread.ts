@@ -21,6 +21,7 @@
  */
 import { and, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { readPersonDepartments } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
 import { weekStart } from '@/lib/pulse/period';
@@ -119,15 +120,15 @@ export function buildCoachingPrompts(
 interface UserMeta { displayName: string; dept: string | null }
 
 /** Display-name + dept resolution for a set of user ids (admin_users wins for
- * display name ONLY; dept is users-table only, matching /pulse/dept membership). */
-async function getUserMeta(userIds: string[]): Promise<Map<string, UserMeta>> {
+ * display name; the department is the one /pulse/dept counts them in). */
+async function getUserMeta(userIds: string[], departments: Map<string, string>): Promise<Map<string, UserMeta>> {
   if (userIds.length === 0) return new Map();
   const client = await getTypedClient();
   const u = schema.users;
   const au = schema.adminUsers;
   const rows = await client
     .select({
-      id: u.id, display_name: u.display_name, email: u.email, department: u.department,
+      id: u.id, display_name: u.display_name, email: u.email,
       admin_name: au.display_name,
     })
     .from(u)
@@ -135,7 +136,7 @@ async function getUserMeta(userIds: string[]): Promise<Map<string, UserMeta>> {
     .where(and(inArray(u.id, userIds), isNull(u.deactivated_at)));
   return new Map(rows.map(r => [r.id, {
     displayName: r.admin_name ?? r.display_name ?? r.email ?? r.id,
-    dept: r.department ?? null,
+    dept: departments.get(r.id) ?? null,
   }]));
 }
 
@@ -154,7 +155,7 @@ async function readCodifiedSkill(ucId: string): Promise<string | null> {
  * is left out too: its export does not say which skills ran, so someone
  * already using the skill there would be told to start.
  */
-async function readWorkActivity(ucId: string, nowS: number): Promise<ActivityRow[]> {
+async function readWorkActivity(ucId: string, nowS: number, departments: Map<string, string>): Promise<ActivityRow[]> {
   const client = await getTypedClient();
   const wm = schema.useCaseWeekMatches;
   const end = weekStart(nowS);
@@ -165,7 +166,7 @@ async function readWorkActivity(ucId: string, nowS: number): Promise<ActivityRow
     .where(and(eq(wm.use_case_id, ucId), gte(wm.week_start, start), lt(wm.week_start, end),
       sql`${wm.session_id} NOT LIKE 'chatgpt:%'`, sql`${wm.session_id} NOT LIKE 'codex:%'`, sql`${wm.product} IS DISTINCT FROM 'chat'`))
     .groupBy(wm.user_id);
-  const meta = await getUserMeta(rows.map(r => r.user_id));
+  const meta = await getUserMeta(rows.map(r => r.user_id), departments);
   return rows.flatMap(r => {
     const m = meta.get(r.user_id);
     if (!m) return []; // deactivated or unknown
@@ -178,7 +179,7 @@ async function readWorkActivity(ucId: string, nowS: number): Promise<ActivityRow
  * The skill is the use case's own Claude skill, so a ChatGPT skill that happens
  * to share its name does not count as having used it.
  */
-async function readSkillUsers(skillName: string): Promise<{ users: Set<string>; adoptersByDept: Map<string, number> }> {
+async function readSkillUsers(skillName: string, departments: Map<string, string>): Promise<{ users: Set<string>; adoptersByDept: Map<string, number> }> {
   const client = await getTypedClient();
   const si = schema.coworkSkillInvocations;
   const lc = skillName.toLowerCase();
@@ -193,7 +194,7 @@ async function readSkillUsers(skillName: string): Promise<{ users: Set<string>; 
   const users = new Set(
     rows.filter(r => r.user_id && signalMatches(new Set([skillName]), r.name)).map(r => r.user_id as string),
   );
-  const meta = await getUserMeta([...users]);
+  const meta = await getUserMeta([...users], departments);
   const adoptersByDept = new Map<string, number>();
   for (const id of users) {
     const m = meta.get(id);
@@ -234,14 +235,18 @@ export async function unacknowledgeCoachingPrompt(userId: string, useCaseId: str
   await client.delete(ca).where(and(eq(ca.user_id, userId), eq(ca.use_case_id, useCaseId)));
 }
 
-/** The Spread panel for one use case ("already uses it" = has run its skill, so there is no quiet window). */
-export async function findSpreadCandidates(uc: UseCase, nowS: number): Promise<SpreadResult> {
+/**
+ * The Spread panel for one use case ("already uses it" = has run its skill, so there is no quiet window).
+ * `people` is everyone's department, passed in by a caller going through several use cases.
+ */
+export async function findSpreadCandidates(uc: UseCase, nowS: number, people?: Map<string, string>): Promise<SpreadResult> {
   if (uc.status !== 'confirmed') return null;
   const skillName = await readCodifiedSkill(uc.id);
   if (!skillName) return { unsupported: 'no_skill' };
+  const departments = people ?? await readPersonDepartments(await getTypedClient());
   const [activity, { users: skillUsers, adoptersByDept }, acked] = await Promise.all([
-    readWorkActivity(uc.id, nowS),
-    readSkillUsers(skillName),
+    readWorkActivity(uc.id, nowS, departments),
+    readSkillUsers(skillName, departments),
     readAcked(uc.id),
   ]);
   return assembleSpread(uc, skillName, activity, new Set([...skillUsers, ...acked]), adoptersByDept);
@@ -254,8 +259,9 @@ export async function getDeptCoachingPrompts(dept: string, nowS: number): Promis
   const confirmed = (await listUseCases({ status: 'confirmed' }))
     .filter(uc => uc.departments.length === 0 || uc.departments.includes(dept));
   const perUseCase = [];
+  const people = confirmed.length === 0 ? undefined : await readPersonDepartments(await getTypedClient());
   for (const uc of confirmed) {
-    const res = await findSpreadCandidates(uc, nowS);
+    const res = await findSpreadCandidates(uc, nowS, people);
     if (res === null || 'unsupported' in res) continue;
     const deptBlock = res.departments.find(d => d.dept === dept);
     if (deptBlock && deptBlock.users.length > 0) {
@@ -271,8 +277,9 @@ export async function getCoachingCountsByDept(nowS: number): Promise<Array<{ dep
   const { listUseCases } = await import('@/lib/usecases/queries');
   const confirmed = await listUseCases({ status: 'confirmed' });
   const promptCountByDept = new Map<string, Set<string>>();
+  const people = confirmed.length === 0 ? undefined : await readPersonDepartments(await getTypedClient());
   for (const uc of confirmed) {
-    const res = await findSpreadCandidates(uc, nowS);
+    const res = await findSpreadCandidates(uc, nowS, people);
     if (res === null || 'unsupported' in res) continue;
     for (const d of res.departments) {
       if (d.dept === NO_DEPT) continue; // prompts are dept-scoped; no-dept users have no manager page

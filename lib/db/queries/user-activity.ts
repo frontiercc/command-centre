@@ -2,16 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Each person's products, message counts, adoption health and alerts, one at a time or for everyone.
-import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, sql } from 'drizzle-orm';
 import { getTypedClient } from '../client';
 import { schema } from '../schema';
 import { jsonToText } from '../json';
-import { productExpr } from '@/lib/dashboard/product-sql';
+import { productExpr, promptClause } from '@/lib/dashboard/product-sql';
 import { PRODUCTS, zeroCounts, type ProductCounts, type ProductId } from '@/lib/dashboard/vendor';
-import { OPENAI_SOURCES } from '@/lib/openai/sources';
 import { rawAll } from '@/lib/db/raw';
 import { getSnapshotsForUser } from './snapshots';
-import { excludeClaudeChat } from './shared';
 import type { Alert } from './alerts';
 
 // ─── Per-person products (User Insights) ──────────────────────────────────
@@ -21,10 +19,13 @@ const MAIN_PRODUCT_ORDER: ProductId[] = ['claude_code', 'claude_cowork', 'claude
 const OPENAI_PRODUCT_IDS = new Set<ProductId>(['chatgpt_chat', 'chatgpt_work', 'codex']);
 
 /**
- * Per person, events per product over the last `days`: Claude's three from
- * the Analytics API snapshots where a person has them, otherwise from the
- * events; OpenAI's three always from the events (the Analytics API reports
- * Claude only).
+ * Per person, prompts per product over the last `days`: Claude's three from
+ * the Analytics API snapshots where a person has them (Chat and Cowork
+ * messages, Claude Code sessions), otherwise from the stored prompts; OpenAI's
+ * three always from the stored prompts (the Analytics API reports Claude only).
+ * Messages (7d), the main product and adoption health all read this one count,
+ * Claude Chat included, so a person reads the same whichever way Claude Chat
+ * reaches the Hub.
  */
 async function productCountsByUser(days: number, userId?: string): Promise<Map<string, ProductCounts>> {
   const db = await getTypedClient();
@@ -69,7 +70,7 @@ async function productCountsByUser(days: number, userId?: string): Promise<Map<s
     const rows = await rawAll<{ user_id: string; product: ProductId; n: number | string }>(db, sql`
       SELECT user_id, ${sql.raw(productExpr())} AS product, COUNT(*) AS n
       FROM cowork_messages
-      WHERE occurred_at >= ${cutoffTs} AND user_id IS NOT NULL ${userId ? sql`AND user_id = ${userId}` : sql``}
+      WHERE occurred_at >= ${cutoffTs} AND ${sql.raw(promptClause())} AND user_id IS NOT NULL ${userId ? sql`AND user_id = ${userId}` : sql``}
       GROUP BY 1, 2`);
     for (const r of rows) {
       if (fromSnapshots.has(r.user_id) && !OPENAI_PRODUCT_IDS.has(r.product)) continue;
@@ -87,7 +88,7 @@ function mainProductLabel(c: ProductCounts): string | null {
 }
 
 /**
- * One person's events per product per UTC day over the last `days`, on the
+ * One person's prompts per product per UTC day over the last `days`, on the
  * same rule as productCountsByUser.
  */
 export async function getUserProductDays(userId: string, days: number = 30): Promise<Array<{ date: string; total: number; counts: ProductCounts }>> {
@@ -99,11 +100,12 @@ export async function getUserProductDays(userId: string, days: number = 30): Pro
     return c;
   };
   const snaps = await getSnapshotsForUser(userId, days);
-  // getSnapshotsForUser falls back to the events; only real snapshot rows carry conversations or commits.
+  // getSnapshotsForUser falls back to the stored prompts, so whether there are real rows is asked here.
+  // As in productCountsByUser, rows with nothing in them leave the stored prompts to stand.
   const asnap = schema.analyticsSnapshots;
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - days);
-  const real = await db.select({ n: sql<number | string>`count(*)` }).from(asnap)
+  const real = await db.select({ n: sql<number | string>`coalesce(sum(${asnap.surface_chat} + ${asnap.surface_code} + ${asnap.surface_cowork}), 0)` }).from(asnap)
     .where(and(eq(asnap.user_id, userId), gte(asnap.snapshot_date, cutoff.toISOString().split('T')[0])));
   const hasSnapshots = Number(real[0]?.n ?? 0) > 0;
   if (hasSnapshots) {
@@ -120,7 +122,7 @@ export async function getUserProductDays(userId: string, days: number = 30): Pro
       SELECT to_char(to_timestamp(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
              ${sql.raw(productExpr())} AS product, COUNT(*) AS n
       FROM cowork_messages
-      WHERE user_id = ${userId} AND occurred_at >= ${cutoffTs}
+      WHERE user_id = ${userId} AND occurred_at >= ${cutoffTs} AND ${sql.raw(promptClause())}
       GROUP BY 1, 2`);
     for (const r of rows) {
       if (hasSnapshots && !OPENAI_PRODUCT_IDS.has(r.product)) continue;
@@ -134,30 +136,18 @@ export async function getUserProductDays(userId: string, days: number = 30): Pro
 
 // ─── User detail enrichment ───────────────────────────────────────────────
 
-export async function getUserAdoptionHealth(userId: string): Promise<'active' | 'shallow' | 'inactive'> {
-  const snapshots = await getSnapshotsForUser(userId, 14);
-  if (snapshots.length > 0) {
-    const totalMessages = snapshots.reduce((sum, s) => sum + s.messages_sent, 0);
-    const usesMultipleSurfaces = snapshots.some(s => s.surface_code > 0) || snapshots.some(s => s.surface_cowork > 0);
-    if (totalMessages < 5) return 'inactive';
-    if (!usesMultipleSurfaces) return 'shallow';
-    return 'active';
-  }
+export type AdoptionHealth = 'active' | 'shallow' | 'inactive';
 
-  // Fallback: check cowork_messages for agent-sourced data
-  try {
-    const db = await getTypedClient();
-    const cm = schema.coworkMessages;
-    const weekAgo = Math.floor(Date.now() / 1000) - 14 * 86400;
-    const rows = await db
-      .select({ count: sql<number | string>`count(*)` })
-      .from(cm)
-      .where(and(eq(cm.user_id, userId), gte(cm.occurred_at, weekAgo), excludeClaudeChat(cm)));
-    const count = Number(rows[0]?.count ?? 0);
-    if (count >= 5) return 'active';
-    if (count > 0) return 'shallow';
-  } catch { /* table might not exist */ }
-  return 'inactive';
+/** How active somebody is, from their prompts in the last 14 days in any product: active from 5, 1 to 4 shallow, none inactive. */
+function adoptionHealth(prompts: number): AdoptionHealth {
+  if (prompts >= 5) return 'active';
+  return prompts > 0 ? 'shallow' : 'inactive';
+}
+
+const totalOf = (c: ProductCounts | undefined): number => (c ? Object.values(c).reduce((t, n) => t + n, 0) : 0);
+
+export async function getUserAdoptionHealth(userId: string): Promise<AdoptionHealth> {
+  return adoptionHealth(totalOf((await productCountsByUser(14, userId)).get(userId)));
 }
 
 export async function getUserPrimarySurface(userId: string): Promise<string> {
@@ -166,32 +156,7 @@ export async function getUserPrimarySurface(userId: string): Promise<string> {
 }
 
 export async function getUserMessageCount7d(userId: string): Promise<number> {
-  const db = await getTypedClient();
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - 7);
-  const cutoffStr = cutoff.toISOString().split('T')[0];
-
-  const asnap = schema.analyticsSnapshots;
-  const rows = await db
-    .select({ total: sql<number | string>`coalesce(sum(${asnap.messages_sent}), 0)` })
-    .from(asnap)
-    .where(and(eq(asnap.user_id, userId), gte(asnap.snapshot_date, cutoffStr)));
-  const total = Number(rows[0]?.total ?? 0);
-
-  // Fallback: count from cowork_messages. The snapshots report Claude only,
-  // so a person who has them still gets their ChatGPT and Codex events.
-  try {
-    const weekAgo = Math.floor(Date.now() / 1000) - 7 * 86400;
-    const cm = schema.coworkMessages;
-    const coworkRows = await db
-      .select({
-        count: sql<number | string>`count(*)`,
-        openai: sql<number | string>`count(*) FILTER (WHERE ${inArray(cm.source, [...OPENAI_SOURCES])})`,
-      })
-      .from(cm)
-      .where(and(eq(cm.user_id, userId), gte(cm.occurred_at, weekAgo), excludeClaudeChat(cm)));
-    return total > 0 ? total + Number(coworkRows[0]?.openai ?? 0) : Number(coworkRows[0]?.count ?? 0);
-  } catch { return total; }
+  return totalOf((await productCountsByUser(7, userId)).get(userId));
 }
 
 export async function getUserAlerts(userId: string): Promise<Alert[]> {
@@ -204,50 +169,7 @@ export async function getUserAlerts(userId: string): Promise<Alert[]> {
 // ─── Batch user helpers (avoid N+1 on users list) ─────────────────────────
 
 export async function getAllUserMessageCounts7d(): Promise<Map<string, number>> {
-  const db = await getTypedClient();
-  const result = new Map<string, number>();
-  // App-clock cutoff string, 7 days back.
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - 7);
-  const cutoffStr = cutoff.toISOString().split('T')[0];
-
-  // Enterprise path. GROUP BY user_id — the only non-aggregated SELECT
-  // column IS the group key itself, so no strictness fix needed.
-  const asnap = schema.analyticsSnapshots;
-  const rows = await db
-    .select({ user_id: asnap.user_id, total: sql<number | string>`coalesce(sum(${asnap.messages_sent}), 0)` })
-    .from(asnap)
-    .where(gte(asnap.snapshot_date, cutoffStr))
-    .groupBy(asnap.user_id);
-  for (const row of rows) {
-    const total = Number(row.total);
-    if (total > 0) result.set(row.user_id as string, total);
-  }
-
-  // Fallback: cowork_messages for users not in analytics. The snapshots
-  // report Claude only, so a person who has them still gets their ChatGPT and
-  // Codex events.
-  try {
-    const weekAgo = Math.floor(Date.now() / 1000) - 7 * 86400;
-    const cm = schema.coworkMessages;
-    const coworkRows = await db
-      .select({
-        user_id: cm.user_id,
-        count: sql<number | string>`count(*)`,
-        openai: sql<number | string>`count(*) FILTER (WHERE ${inArray(cm.source, [...OPENAI_SOURCES])})`,
-      })
-      .from(cm)
-      .where(and(gte(cm.occurred_at, weekAgo), excludeClaudeChat(cm)))
-      .groupBy(cm.user_id);
-    for (const row of coworkRows) {
-      const uid = row.user_id as string;
-      const fromSnapshots = result.get(uid);
-      if (fromSnapshots === undefined) result.set(uid, Number(row.count));
-      else result.set(uid, fromSnapshots + Number(row.openai));
-    }
-  } catch { /* table might not exist */ }
-
-  return result;
+  return new Map([...await productCountsByUser(7)].map(([uid, c]) => [uid, totalOf(c)]));
 }
 
 export async function getAllUserOpenAlertCounts(): Promise<Map<string, number>> {
@@ -274,54 +196,6 @@ export async function getAllUserPrimarySurfaces(): Promise<Map<string, string>> 
   return result;
 }
 
-export async function getAllUserAdoptionHealth(): Promise<Map<string, 'active' | 'shallow' | 'inactive'>> {
-  const db = await getTypedClient();
-  const result = new Map<string, 'active' | 'shallow' | 'inactive'>();
-  // App-clock cutoff string, 14 days back.
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - 14);
-  const cutoffStr = cutoff.toISOString().split('T')[0];
-
-  // GROUP BY user_id — the only non-aggregated SELECT column IS the group key.
-  const asnap = schema.analyticsSnapshots;
-  const rows = await db
-    .select({
-      user_id: asnap.user_id,
-      total_messages: sql<number | string>`sum(${asnap.messages_sent})`,
-      uses_code: sql<number | string>`max(case when ${asnap.surface_code} > 0 then 1 else 0 end)`,
-      uses_cowork: sql<number | string>`max(case when ${asnap.surface_cowork} > 0 then 1 else 0 end)`,
-    })
-    .from(asnap)
-    .where(gte(asnap.snapshot_date, cutoffStr))
-    .groupBy(asnap.user_id);
-
-  for (const row of rows) {
-    const totalMessages = Number(row.total_messages ?? 0);
-    const usesCode = Number(row.uses_code ?? 0);
-    const usesCowork = Number(row.uses_cowork ?? 0);
-    const uid = row.user_id as string;
-    if (totalMessages < 5) result.set(uid, 'inactive');
-    else if (!usesCode && !usesCowork) result.set(uid, 'shallow');
-    else result.set(uid, 'active');
-  }
-
-  // Fallback: cowork_messages for users not in analytics
-  try {
-    const twoWeeksAgo = Math.floor(Date.now() / 1000) - 14 * 86400;
-    const cm = schema.coworkMessages;
-    const coworkRows = await db
-      .select({ user_id: cm.user_id, count: sql<number | string>`count(*)` })
-      .from(cm)
-      .where(and(gte(cm.occurred_at, twoWeeksAgo), excludeClaudeChat(cm)))
-      .groupBy(cm.user_id);
-    for (const row of coworkRows) {
-      const uid = row.user_id as string;
-      if (!result.has(uid)) {
-        const count = Number(row.count);
-        result.set(uid, count >= 5 ? 'active' : count > 0 ? 'shallow' : 'inactive');
-      }
-    }
-  } catch { /* table might not exist */ }
-
-  return result;
+export async function getAllUserAdoptionHealth(): Promise<Map<string, AdoptionHealth>> {
+  return new Map([...await productCountsByUser(14)].map(([uid, c]) => [uid, adoptionHealth(totalOf(c))]));
 }

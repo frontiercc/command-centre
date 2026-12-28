@@ -11,6 +11,7 @@
  */
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { personDepartment } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { getWeeklySeries, type WeeklyPoint } from '@/lib/pulse/trends';
 import { getCoworkCostUsd } from '@/lib/pulse/aggregator';
@@ -60,14 +61,14 @@ export async function getPerson360(userId: string): Promise<Person360> {
 
   const u = schema.users;
   const userRows = await client
-    .select({ display_name: u.display_name, department: u.department })
+    .select({ display_name: u.display_name })
     .from(u)
     .where(eq(u.id, userId))
     .limit(1);
   const userRow = userRows[0];
 
   const displayName = userRow?.display_name ?? null;
-  const department = userRow?.department ?? null;
+  const department = await personDepartment(client, userId);
 
   // Cowork — latest user-scope rolling pulse_metrics row.
   const pm = schema.pulseMetrics;

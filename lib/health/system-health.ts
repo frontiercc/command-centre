@@ -180,15 +180,16 @@ export async function getSystemHealth(nowS: number = Math.floor(Date.now() / 100
   // rather than let it drop off the list as "not configured".
   const unreadable = new Set<string>(await getUnreadableSecretKeys());
   for (const i of INTEGRATIONS) {
-    if (unreadable.has(i.key)) {
-      integrations.push({ key: i.key, label: i.label, status: 'failing', lastSucceededAt: null, lastFailedAt: null, lastError: "The stored key cannot be decrypted with this server's encryption key. Re-enter it, or restore the key it was saved with." });
-      continue;
-    }
     // Through Amazon Bedrock there is no Anthropic key: the AI features row
     // still shows, named for Bedrock, and follows the same jobs.
     const viaBedrock = i.key === 'anthropicAiApiKey' && isBedrockProvider(await getConfigValue('aiProvider'));
-    if (viaBedrock ? !(await getConfigValue('bedrockApiKey')) : !(await getConfigValue(i.key))) continue;
+    const keyInUse = viaBedrock ? 'bedrockApiKey' : i.key;
     const label = viaBedrock ? 'Amazon Bedrock (AI features)' : i.label;
+    if (unreadable.has(keyInUse)) {
+      integrations.push({ key: i.key, label, status: 'failing', lastSucceededAt: null, lastFailedAt: null, lastError: "The stored key cannot be decrypted with this server's encryption key. Re-enter it, or restore the key it was saved with." });
+      continue;
+    }
+    if (!(await getConfigValue(keyInUse))) continue;
     const used = jobs.filter(x => i.jobs.includes(x.name));
     if (used.length === 0) {
       integrations.push({ key: i.key, label, status: 'untracked', lastSucceededAt: null, lastFailedAt: null, lastError: null });

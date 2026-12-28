@@ -119,11 +119,11 @@ export async function GET(request: NextRequest) {
 
   // Files by category describes the file estate, so it sits beside the file
   // list it summarises. Reuses the existing engine rather than a second query,
-  // and honours the page's own day filter. Its own try/catch: a failure
+  // and honours the page's own day, product and search filters. Its own try/catch: a failure
   // hides one card rather than emptying the file list.
   let fileCategoryMix: Awaited<ReturnType<typeof getFileCategoryMix>> = [];
   try {
-    fileCategoryMix = await getFileCategoryMix(days);
+    fileCategoryMix = await getFileCategoryMix(days, { product, search });
   } catch (e) {
     console.error('[admin/files] file category mix failed', e);
   }

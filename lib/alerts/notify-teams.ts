@@ -8,6 +8,7 @@
  * nulls raw_evidence first. Never throws.
  */
 import { getConfigValue } from '@/lib/config';
+import { messageHubUrl } from '@/lib/hub-url';
 import type { Alert } from '@/lib/db/queries';
 import { severityAtLeast } from '@/lib/alerts/severity';
 import { renderAlertTeams } from '@/lib/teams/cards';
@@ -20,7 +21,7 @@ export async function notifyAlertTeams(alert: Alert): Promise<string | null> {
     if ((await getConfigValue('alertsTeamsEnabled')) !== 'true') return null;
     const webhookUrl = (await getConfigValue('alertsTeamsWebhookUrl')) || '';
     if (!webhookUrl) return null;
-    const hubUrl = (await getConfigValue('digestHubUrl')) || 'http://localhost:3001';
+    const hubUrl = await messageHubUrl();
     const result = await postToTeamsWebhook(webhookUrl, renderAlertTeams(alert, hubUrl));
     if (!result.ok) {
       console.error(`[alerts-teams] failed to notify Teams for alert ${alert.id}: ${result.error}`);

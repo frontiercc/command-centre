@@ -32,11 +32,11 @@ async function runSpec(): Promise<void> {
       await sql.run(`INSERT INTO users (id, email, display_name, department, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)`,
         [u.id, `${u.id}@example.com`, u.id, u.department, since, nowS]);
     }
-    // u0 has two login accounts, in different teams: their prompts count in both.
-    const accounts = new Map<string, string[]>([['u0', ['Finance', 'Sales']]]);
+    // u0 has two login accounts, in different teams: their prompts count once, in the older login's team.
+    const accounts = new Map<string, string[]>([['u0', ['Finance']]]);
     for (const [i, department] of ['Finance', 'Sales'].entries()) {
       await sql.run(`INSERT INTO admin_users (id, email, password_hash, role, department, linked_cowork_user_id, created_at) VALUES (?, ?, 'x', 'pulse', ?, 'u0', ?)`,
-        [`a${i}`, `a${i}@example.com`, department, since]);
+        [`a${i}`, `a${i}@example.com`, department, since + i]);
     }
 
     // Added a few hundred at a time: one by one, the inserts are most of this test's time.

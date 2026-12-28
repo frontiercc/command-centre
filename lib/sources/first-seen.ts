@@ -12,7 +12,11 @@ const ARRIVAL_LABEL: Record<string, string> = {
   otel: 'Claude telemetry',
   compliance: 'Anthropic Compliance API',
   openai: 'OpenAI Compliance API',
+  analytics: 'Anthropic Analytics API',
 };
+
+/** `users.source` for a person an admin loaded ahead of time and nothing has been heard from yet: not seen, so not listed. */
+export const PREPOPULATED_USER_SOURCE = 'prepopulated';
 
 /** The `users.source` values the Recent users list covers. */
 export const FIRST_SEEN_USER_SOURCES = Object.keys(ARRIVAL_LABEL);

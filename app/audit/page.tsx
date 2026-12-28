@@ -5,13 +5,15 @@
 
 // The Audit Log. Owns the filters and loading; the filters, table and detail pane are in
 // components/audit.
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useCorePlatformGuard } from '@/components/shared/useCorePlatformGuard';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
+import { useFigures } from '@/components/shared/useFigures';
+import { setDayRange } from '@/lib/ui/day-range';
 import { sharedGet } from '@/components/shared/shared-get';
 import { PageBody, Notice, Empty, B, Tabs } from '@/components/precision/ui';
 import AgentActions from '@/components/audit/AgentActions';
@@ -119,10 +121,11 @@ export default function AuditPage() {
     [users],
   );
 
-  const fetchEvents = useCallback((resetOffset = true) => {
-    const currentOffset = resetOffset ? 0 : offset;
-    if (resetOffset) setOffset(0);
-
+  // Only the newest request may answer: a filter changed quickly must not show the last one's events.
+  const [, begin] = useFigures('events');
+  // From the first event (0), or from the one after those listed (Load more).
+  const fetchEvents = useCallback((from = 0) => {
+    const request = begin('events');
     const params = new URLSearchParams();
     // One Product list: a Work Pulse app choice (Cowork alone, Claude in Office,
     // Claude in Google, or one app) goes as ?app=, every other product as ?product=.
@@ -131,50 +134,53 @@ export default function AuditPage() {
     if (userFilter) params.set('userId', userFilter);
     if (departmentFilter) params.set('department', departmentFilter);
     if (flaggedOnly) params.set('flagged', 'true');
-    if (dateFrom) params.set('dateFrom', String(Math.floor(new Date(dateFrom).getTime() / 1000)));
-    if (dateTo) params.set('dateTo', String(Math.floor(new Date(dateTo).getTime() / 1000)));
+    setDayRange(params, dateFrom, dateTo);
     if (searchDebounced) params.set('search', searchDebounced);
     params.set('limit', String(PAGE_SIZE + 1)); // fetch one extra to detect more
-    params.set('offset', String(currentOffset));
+    params.set('offset', String(from));
 
     setLoading(true);
     fetch(`/api/events?${params}`)
       .then(async r => {
         if (r.status === 401 || r.status === 403) {
           const body = await r.json().catch(() => null);
+          if (!request.current()) return [];
           if (body?.error === 'no_department') setNoDepartment(true);
           setNoAccess(true);
           return [];
         }
         if (!r.ok) throw new Error(String(r.status));
-        setFailed(false);
         return r.json();
       })
       .then((data: unknown) => {
+        if (!request.current()) return;
+        setFailed(false);
         const rows: AuditEvent[] = Array.isArray(data) ? data : [];
         const hasMoreRows = rows.length > PAGE_SIZE;
         const page = rows.slice(0, PAGE_SIZE);
-        if (resetOffset) {
-          setEvents(page);
-        } else {
-          setEvents(prev => [...prev, ...page]);
-        }
+        setEvents(prev => (from === 0 ? page : [...prev, ...page]));
+        setOffset(from);
         setHasMore(hasMoreRows);
       })
-      .catch(e => { console.error(e); setFailed(true); })
-      .finally(() => setLoading(false));
-  }, [product, sourceFilter, userFilter, departmentFilter, flaggedOnly, dateFrom, dateTo, searchDebounced, offset]);
+      .catch(e => { if (request.current()) { console.error(e); setFailed(true); } })
+      .finally(() => { if (request.current()) setLoading(false); });
+  }, [begin, product, sourceFilter, userFilter, departmentFilter, flaggedOnly, dateFrom, dateTo, searchDebounced]);
 
-  // Refetch on filter changes only; fetchEvents also changes with offset, which must not refetch page one.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { fetchEvents(true); }, [product, sourceFilter, userFilter, departmentFilter, flaggedOnly, dateFrom, dateTo, searchDebounced]);
+  // The list under the filters as they are now, for an open event whose conversation loads later.
+  const refreshList = useRef(fetchEvents);
+  useEffect(() => { refreshList.current = fetchEvents; fetchEvents(); }, [fetchEvents]);
 
-  // When a cowork/code/chat event is selected, fetch the full conversation thread
+  // When a cowork/code/chat event is selected, fetch the full conversation thread. Only the event
+  // opened last may answer, so one person's conversation never shows in another event's pane.
+  const [, beginEvent] = useFigures('event');
   const handleEventClick = useCallback((event: AuditEvent) => {
+    const request = beginEvent('event');
     setSelectedEvent(event);
     setCoworkMessages([]);
     setChatThreadMessages([]);
     setSessionSpend(null);
+    setCoworkLoading(false);
+    setChatThreadLoading(false);
 
     const sessionId = event.session_id || (event.metadata ? JSON.parse(event.metadata)?.session_id : null);
 
@@ -185,12 +191,13 @@ export default function AuditPage() {
       if (promptId) spendQs.set('promptId', promptId);
       fetch(`/api/audit/session-spend?${spendQs}`)
         .then(r => (r.ok ? r.json() : null))
-        .then(d => { if (d?.conversation) setSessionSpend({ conversation: d.conversation, prompt: d.prompt ?? null }); })
+        .then(d => { if (request.current() && d?.conversation) setSessionSpend({ conversation: d.conversation, prompt: d.prompt ?? null }); })
         .catch(() => {});
       setCoworkLoading(true);
       fetch(`/api/cowork/messages?sessionId=${sessionId}`)
         .then(r => r.json())
         .then(data => {
+          if (!request.current()) return;
           const msgs = data.messages || [];
           setCoworkMessages(msgs);
           // Sync selected event's flagged status with fresh DB data
@@ -199,11 +206,11 @@ export default function AuditPage() {
           if (thisMsg && thisMsg.flagged !== event.flagged) {
             setSelectedEvent(prev => prev ? { ...prev, flagged: thisMsg.flagged, flag_reason: thisMsg.flag_reason } : prev);
             // Refresh the list so the table row status matches
-            fetchEvents();
+            refreshList.current();
           }
         })
         .catch(console.error)
-        .finally(() => setCoworkLoading(false));
+        .finally(() => { if (request.current()) setCoworkLoading(false); });
     } else if (event.surface === 'chat') {
       // Chat's session_id IS the conversation_id (see app/api/events/route.ts's
       // getChatEventsForAudit: session_id = r.conversation_id); metadata carries
@@ -216,12 +223,12 @@ export default function AuditPage() {
         setChatThreadLoading(true);
         fetch(`/api/chat/thread?conversationId=${conversationId}`)
           .then(r => r.json())
-          .then(data => setChatThreadMessages(data.messages || []))
+          .then(data => { if (request.current()) setChatThreadMessages(data.messages || []); })
           .catch(console.error)
-          .finally(() => setChatThreadLoading(false));
+          .finally(() => { if (request.current()) setChatThreadLoading(false); });
       }
     }
-  }, [fetchEvents]);
+  }, [beginEvent]);
 
   const filtersActive = Boolean(searchDebounced || product || sourceFilter || userFilter || departmentFilter || flaggedOnly || dateFrom || dateTo);
 
@@ -293,7 +300,7 @@ export default function AuditPage() {
           openaiConnected={openaiConnected}
           sortedUsers={sortedUsers}
           departments={departments}
-          fetchEvents={fetchEvents}
+          onRefresh={() => fetchEvents()}
         />
 
         {loading ? (
@@ -321,11 +328,7 @@ export default function AuditPage() {
             handleEventClick={handleEventClick}
             hasMore={hasMore}
             loading={loading}
-            onLoadMore={() => {
-              const next = offset + PAGE_SIZE;
-              setOffset(next);
-              fetchEvents(false);
-            }}
+            onLoadMore={() => fetchEvents(offset + PAGE_SIZE)}
           />
         )}
       </PageBody>

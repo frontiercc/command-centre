@@ -71,13 +71,17 @@ interface MeData {
   userId: string | null;
   metrics: CodeMetricsRow | null;
   /** The 30 days before the headline window; null when nothing happened in them. */
-  priorMetrics?: { active_time_user_s: number; lines_added: number } | null;
+  priorMetrics?: { active_time_user_s: number; active_time_cli_s: number; lines_added: number } | null;
   trends: { engagedTime: WeeklyTrend; codeOutput: WeeklyTrend } | null;
   sessions: SessionRow[];
   modelMix: ModelMixItem[];
   journeyGrid: Array<{ week: number; tier: number; count: number; provisionalCount?: number }>;
   githubRepos: { count30d: number; names30d: string[] } | null;
 }
+
+/** Engaged time as the strip counts it: the person's time plus Claude working. */
+const engagedSecs = (m: { active_time_user_s?: number; active_time_cli_s?: number } | null | undefined) =>
+  (m ? (m.active_time_user_s ?? 0) + (m.active_time_cli_s ?? 0) : null);
 
 /** `change`: the last 30 days on the 30 days before, as a fraction (null: nothing to compare with). */
 function TrendCard({ label, trend, change }: { label: string; trend?: WeeklyTrend; change: number | null }) {
@@ -271,7 +275,7 @@ function MyCodePulseContent() {
 
             {data.trends && !openaiOnly && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <TrendCard label="Engaged time" trend={data.trends.engagedTime} change={priorPeriodChange(data.metrics?.active_time_user_s, data.priorMetrics?.active_time_user_s)} />
+                <TrendCard label="Engaged time" trend={data.trends.engagedTime} change={priorPeriodChange(engagedSecs(data.metrics), engagedSecs(data.priorMetrics))} />
                 <TrendCard label="Code output" trend={data.trends.codeOutput} change={priorPeriodChange(data.metrics?.lines_added, data.priorMetrics?.lines_added)} />
               </div>
             )}

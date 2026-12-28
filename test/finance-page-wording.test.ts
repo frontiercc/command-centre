@@ -103,6 +103,19 @@ describe('a product that could not be read', () => {
   });
 });
 
+describe('Claude Chat on Where it goes', () => {
+  const none = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+  const surfaces = {
+    chat: { usd: null, tokens: none, basis: 'dormant' }, code: { usd: 5, tokens: none, basis: 'estimate' }, cowork: { usd: 1, tokens: none, basis: 'actual' },
+    chatgpt: { usd: 1, tokens: none, basis: 'openai_rates' }, codex: { usd: 1, tokens: none, basis: 'openai_rates' }, total: { usd: 8, tokens: none },
+  };
+  it('is said to be left out only when told so, and never on an OpenAI-only hub', () => {
+    expect(html(WhereItGoes, { surfaces, chatNotIncluded: true })).toContain("Claude Chat isn't included.");
+    expect(html(WhereItGoes, { surfaces })).not.toContain('Claude Chat');
+    expect(html(WhereItGoes, { surfaces, chatNotIncluded: true, openaiOnly: true })).not.toContain('Claude Chat');
+  });
+});
+
 describe('spend with no person on it, on FinOps', () => {
   const user = (userId: string, totalUsd: number) => ({ userId, displayName: userId, codeUsd: totalUsd, coworkUsd: 0, totalUsd });
   const report = (users: ReturnType<typeof user>[]) => ({

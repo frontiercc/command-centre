@@ -89,8 +89,13 @@ export interface PromptRow {
   prompts: number | string;
 }
 
-/** The measured time of a team's sessions whose main kind of work this was, meaningful or not. */
-export interface KindTime { department: string; taskType: string; deep: boolean; sessions: number; minutes: number }
+/** The tools whose session times are only ever compared with their own. */
+export type WorkTool = 'cowork' | 'office' | 'claude_chat' | 'chatgpt';
+export const workTool = (s: Pick<WorkSession, 'platform' | 'product'>): WorkTool =>
+  (s.platform !== 'claude_work' ? s.platform : s.product ? 'office' : 'cowork');
+
+/** The measured time of a team's sessions in one tool whose main kind of work this was, meaningful or not. */
+export interface KindTime { department: string; taskType: string; tool: WorkTool; deep: boolean; sessions: number; minutes: number }
 
 /** What So What needs of the window's sessions: small totals, never the sessions themselves. */
 export interface SessionTotals {
@@ -174,8 +179,9 @@ export function totalSessions(sessions: WorkSession[], kinds: Map<string, Sessio
     if (!k || s.activeSecs === null || s.activeSecs <= 0 || timed.has(s.sessionId)) continue;
     timed.add(s.sessionId);
     for (const department of k.departments) {
-      const key = `${department}\u0000${k.taskType}\u0000${k.deep}`;
-      const t = times.get(key) ?? { department, taskType: k.taskType, deep: k.deep, sessions: 0, minutes: 0 };
+      const tool = workTool(s);
+      const key = `${department}\u0000${k.taskType}\u0000${tool}\u0000${k.deep}`;
+      const t = times.get(key) ?? { department, taskType: k.taskType, tool, deep: k.deep, sessions: 0, minutes: 0 };
       t.sessions++;
       t.minutes += s.activeSecs / 60;
       times.set(key, t);

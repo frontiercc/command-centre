@@ -8,13 +8,18 @@
 // partial match, so it uses ILIKE (Postgres LIKE is case-sensitive).
 import { NextRequest, NextResponse } from 'next/server';
 import { csvCell } from '@/lib/csv';
-import { and, desc, eq, gte, ilike, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, lt, lte, or } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { getAuditClient } from '@/lib/db/client';
 import { auditSchema as schema, auditPgSchema } from '@/lib/db/schema-audit';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 
 export const dynamic = 'force-dynamic';
+
+/** The most entries the page lists. */
+const LIST_LIMIT = 500;
+/** Entries read at a time for the CSV, which has no limit. */
+const CSV_PAGE = 1000;
 
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);
@@ -62,24 +67,39 @@ export async function GET(request: NextRequest) {
   if (dateTo)     conditions.push(lte(t.occurred_at, dateTo));
   const where = conditions.length > 0 ? and(...conditions) : undefined;
 
-  const rows = await client
+  // Newest first; the id keeps entries written in the same second in one order.
+  type Row = typeof t.$inferSelect;
+  const read = (limit: number, after?: Row): Promise<Row[]> => client
     .select()
     .from(t)
-    .where(where)
-    .orderBy(desc(t.occurred_at))
-    .limit(500);
+    .where(after
+      ? and(where, or(lt(t.occurred_at, after.occurred_at), and(eq(t.occurred_at, after.occurred_at), lt(t.id, after.id))))
+      : where)
+    .orderBy(desc(t.occurred_at), desc(t.id))
+    .limit(limit);
 
   if (format === 'csv') {
-    const header = 'id,actor_id,actor_email,actor_ip,resource,action,outcome,detail,occurred_at\n';
-    const csv = header + rows.map(r =>
+    const line = (r: Row) =>
       [
         r.id, r.actor_id, r.actor_email, r.actor_ip,
         r.resource, r.action, r.outcome,
         r.detail,
         r.occurred_at,
-      ].map(csvCell).join(',')
-    ).join('\n');
-    return new NextResponse(csv, {
+      ].map(csvCell).join(',') + '\n';
+    // The first page is read before answering, so a failure there is an error, not a broken file.
+    let page = await read(CSV_PAGE);
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('id,actor_id,actor_email,actor_ip,resource,action,outcome,detail,occurred_at\n'));
+      },
+      async pull(controller) {
+        if (page.length > 0) controller.enqueue(encoder.encode(page.map(line).join('')));
+        if (page.length < CSV_PAGE) { controller.close(); return; }
+        page = await read(CSV_PAGE, page[page.length - 1]);
+      },
+    });
+    return new NextResponse(body, {
       headers: {
         'Content-Type': 'text/csv',
         'Content-Disposition': 'attachment; filename="access-audit.csv"',
@@ -87,5 +107,5 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  return NextResponse.json(rows);
+  return NextResponse.json(await read(LIST_LIMIT));
 }

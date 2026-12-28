@@ -173,11 +173,11 @@ export function teamParts(t: CoworkTeamFigures, f: CoworkCoachingFigures): { whe
 
   // Sessions that ended with nothing saved, sent or published.
   if (t.producedNothing && t.producedNothing.share >= PRODUCED_NOTHING_SHARE) {
-    workOn.push(`${t.producedNothing.sessions.toLocaleString('en-GB')} of ${t.producedNothing.measured.toLocaleString('en-GB')} sessions ended with nothing saved, sent or published.`);
+    workOn.push(`${t.producedNothing.sessions.toLocaleString('en-GB')} of the ${t.producedNothing.measured.toLocaleString('en-GB')} sessions that could be checked ended with nothing saved, sent or published.`);
     actions.push({
       key: 'produced_nothing',
       text: 'Take a session that ended with nothing saved, and ask for the finished document, not the answer to a question.',
-      because: `${pct(t.producedNothing.share)} of the team's sessions produced nothing.`,
+      because: `${pct(t.producedNothing.share)} of the sessions that could be checked produced nothing.`,
       metric: 'produced_nothing_share',
     });
   }

@@ -31,6 +31,7 @@ import { schema } from '@/lib/db/schema';
 import { userIdByEmail } from '@/lib/db/user-by-email';
 import { insertAlert } from '@/lib/db/queries';
 import { STALE_OTEL_AUTO_REASON } from '@/lib/jobs/user-cleanup';
+import { PREPOPULATED_USER_SOURCE } from '@/lib/sources/first-seen';
 
 type Client = Awaited<ReturnType<typeof getTypedClient>>;
 
@@ -114,6 +115,17 @@ async function reactivateIfAutoDeactivated(client: Client, userId: string): Prom
     ));
 }
 
+/**
+ * A person loaded ahead of time has arrived: they are now `source`'s, first
+ * seen now. Does nothing for anyone else.
+ */
+export async function prepopulatedArrived(client: Client, userId: string, source: string, nowS: number): Promise<void> {
+  await client
+    .update(schema.users)
+    .set({ source, first_seen_at: sql`CASE WHEN ${schema.users.last_seen_at} IS NULL THEN ${nowS} ELSE ${schema.users.first_seen_at} END` })
+    .where(and(eq(schema.users.id, userId), eq(schema.users.source, PREPOPULATED_USER_SOURCE)));
+}
+
 export async function resolveOtelUser(client: Client, input: ResolveInput): Promise<ResolveResult> {
   // Telemetry decides who a person is, so only a single plain address may
   // create or find an account; anything else skips the resource (the caller
@@ -124,12 +136,14 @@ export async function resolveOtelUser(client: Client, input: ResolveInput): Prom
   const alias = await aliasUserId(client, lowerEmail);
   if (alias) {
     await reactivateIfAutoDeactivated(client, alias);
+    await prepopulatedArrived(client, alias, input.userSource ?? 'otel', input.nowS);
     return { userId: alias, existing: true, created: false };
   }
 
   const existing = await userIdByEmail(client, lowerEmail);
   if (existing) {
     await reactivateIfAutoDeactivated(client, existing);
+    await prepopulatedArrived(client, existing, input.userSource ?? 'otel', input.nowS);
     // Keep an open conflict's "last seen / events" current while it waits for a decision.
     if (input.installationId && input.installationId !== existing) {
       await client

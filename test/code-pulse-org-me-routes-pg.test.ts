@@ -316,6 +316,15 @@ async function runSpec(): Promise<void> {
     expect(me.journeyGrid).toEqual([{ week: 0, tier: 3, count: 1, provisionalCount: 0 }]);
 
     expect(me.trends.engagedTime.series).toHaveLength(8);
+    // Engaged time is the person's time plus Claude working, in the trend as in the strip.
+    const { weekStart } = await import('@/lib/pulse/period');
+    const lastWeek = weekStart(NOW) - 7 * DAY;
+    await client.insert(schema.codeMetrics).values({
+      scope_type: 'user', scope_id: 'u1', period_start: lastWeek, period_end: lastWeek + 7 * DAY, granularity: 'week',
+      active_time_user_s: 600, active_time_cli_s: 900, session_count: 1, computed_at: NOW,
+    });
+    const again = await (await meGET(makeRequest('/api/pulse/code/me?userId=u1'))).json();
+    expect(again.trends.engagedTime.series.at(-2)).toMatchObject({ weekStart: lastWeek, value: 1500 });
 
     // ═══════════════════════ /api/pulse/code/users (A2 — PR#6 regression guard) ═══════════════════════
     // PR #6 fixed a PG-only 500 in these two routes: the pre-#6 dept filter was

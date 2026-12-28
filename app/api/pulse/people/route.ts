@@ -23,6 +23,8 @@ import { sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/admin-auth';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
+import { ownUserId } from '@/lib/auth/own-user';
+import { personDepartmentsSql, unnamedToColleagues } from '@/lib/pulse/department-members';
 import { rawAll } from '@/lib/db/raw';
 import { visibleOpenAi, visibleVendor } from '@/lib/sources/openai-visibility';
 import { hasOpenAiData } from '@/lib/dashboard/queries';
@@ -77,8 +79,8 @@ export async function GET(request: NextRequest) {
     const { start, end } = orgSummaryWindow(now, quarterly);
     const vend = sql.raw(vendorClause(vendor, 'cm.'));
     const prod = sql.raw(vendorExpr('cm.'));
-    const person = sql`LEFT JOIN users u ON u.id = cm.user_id`;
-    const dept = deptOnly ? sql`AND u.department = ${deptOnly}` : sql``;
+    const person = sql`LEFT JOIN users u ON u.id = cm.user_id LEFT JOIN (${personDepartmentsSql()}) pd ON pd.id = cm.user_id`;
+    const dept = deptOnly ? sql`AND pd.department = ${deptOnly}` : sql``;
 
     let people: PersonRow[];
     if (list === 'admin-only') {
@@ -86,7 +88,7 @@ export async function GET(request: NextRequest) {
       // meaningful or frontier work, as its deepPeople30d; each counted once per product.
       const active = await rows(sql`
         SELECT cm.user_id, ${prod} AS v, COUNT(pc.id) FILTER (WHERE pc.classifier_status = 'classified') AS n,
-               MAX(u.display_name) AS name, MAX(u.email) AS email, MAX(u.department) AS department
+               MAX(u.display_name) AS name, MAX(u.email) AS email, MAX(pd.department) AS department
         FROM cowork_messages cm ${person}
         LEFT JOIN pulse_classifications pc ON pc.cowork_message_id = cm.id
         WHERE cm.user_id IS NOT NULL AND cm.occurred_at >= ${start} AND cm.occurred_at < ${end}
@@ -108,7 +110,7 @@ export async function GET(request: NextRequest) {
     } else {
       const frontier = (await rows(sql`
         SELECT cm.user_id, ${prod} AS v, COUNT(*) AS n,
-               MAX(u.display_name) AS name, MAX(u.email) AS email, MAX(u.department) AS department
+               MAX(u.display_name) AS name, MAX(u.email) AS email, MAX(pd.department) AS department
         FROM pulse_classifications pc ${PC_MESSAGE} ${person}
         WHERE pc.classifier_status = 'classified' AND pc.tier = 3 AND cm.occurred_at >= ${start} AND cm.occurred_at < ${end}
           AND cm.user_id IS NOT NULL AND ${vend} ${dept}
@@ -124,6 +126,11 @@ export async function GET(request: NextRequest) {
         const total = g.reduce((a, r) => a + r.tasks, 0);
         return half(g).map(r => ({ ...r, share: total > 0 ? r.tasks / total : null }));
       });
+    }
+
+    if (deptOnly) {
+      const unnamed = await unnamedToColleagues(await getTypedClient(), deptOnly, await ownUserId(session));
+      people = people.filter(p => !unnamed.has(p.userId));
     }
 
     return NextResponse.json({ list, window: quarterly ? 'quarter' : 'month', vendor, openaiPresent: await visibleOpenAi(hasOpenAiData()), start, end, people, departmentOnly: deptOnly, tierNames: await getTierNames() });

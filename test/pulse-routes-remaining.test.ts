@@ -224,11 +224,9 @@ describe('GET /api/pulse/skill-exchange', () => {
     expect(brandReview.adopter_count).toBe(1);
     expect(brandReview.concentration_risk).toBe(true);
     expect(brandReview.tier_at_use).toBe(3); // MAX(tier) across cm1(tier2)/cm2(tier3) — both share session_id 's1', so the JOIN matches both
-    // dept resolution here is admin_users.department -> linked_cowork_user_id
-    // (only admin1/u1 is linked with department=Engineering — u2 has no
-    // admin_users row so is NOT a dept member for this route), so only u1's
-    // 'brand-review' invocations count.
-    expect(body.summary.total_distinct_skills).toBe(1);
+    // Both people count: u1 by their login account's department, u2 by their
+    // activity record's (they have no login account), as in every department figure.
+    expect(body.summary.total_distinct_skills).toBe(2);
   });
 });
 

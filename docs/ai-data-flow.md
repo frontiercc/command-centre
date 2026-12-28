@@ -255,7 +255,7 @@ The finished report is stored in the Hub and its generation is recorded in the a
 
 ### Anomaly and adoption analysis
 
-Once a day, while a Claude API key is set and at least one of its alert types is on under **Admin → Risk Scoring**, a model is asked to identify unusual usage patterns. A second call, which suggests adoption nudges, has no button in the app. It runs only if an administrator, manager or viewer calls `/api/ai/analyze` directly. Both calls send:
+Once a day, while Claude is connected, by API key or through Amazon Bedrock, and at least one of its alert types is on under **Admin → Risk Scoring**, a model is asked to identify unusual usage patterns. A second call, which suggests adoption nudges, has no button in the app. It runs only if an administrator, manager or viewer calls `/api/ai/analyze` directly. Both calls send:
 
 - event metadata, such as pseudonymous user and session identifiers, event types, tool names, timings and flag reasons (which name the pattern or intent category and carry no content);
 - per-person daily activity counts;
@@ -384,8 +384,8 @@ ChatGPT prompts are part of Work Pulse and Codex sessions part of Developer Puls
 | Process mining | Prompts, cleaned | Prompts, cleaned | Use Cases content off |
 | Skill drafting | Prompts, cleaned | No | Use Cases content off |
 | Weekly Highlights | Tier 3 prompts, masked | No | Highlights off |
-| Intent severity assessment | The matched prompt as written | The matched prompt as written | Remove the Claude API key |
-| Personal-data confirmation | The matched prompt or reply opening as written | The matched prompt or reply opening as written | Remove the Claude API key |
+| Intent severity assessment | The matched prompt as written | The matched prompt as written | Remove the Claude API key, or the Bedrock API key |
+| Personal-data confirmation | The matched prompt or reply opening as written | The matched prompt or reply opening as written | Remove the Claude API key, or the Bedrock API key |
 | Governance reports | Alert evidence, up to 200 characters of a prompt | Alert evidence, up to 200 characters of a prompt | Do not generate |
 
 Switching off **Classify ChatGPT prompts** also keeps new ChatGPT work out of session descriptions, human time estimates and Highlights, because those use the classifier's tiers. It does not stop use case judging, process mining, skill drafting, the intent assessment or the personal-data check. To stop new ChatGPT and Codex prompts reaching Anthropic altogether, remove the OpenAI Admin API key: no new activity then arrives. Prompts already stored can still be read by the features in the table until retention removes them, unless you switch those features off.
@@ -451,11 +451,11 @@ These statements describe alignment only; certification applies to an organisati
 
 ## Running with AI features off
 
-Every model call depends on the Claude API key. Without a key, no model call is made. For a clean configuration, also switch off the AI-dependent features, so that scheduled jobs do not attempt calls. [Content and AI switches](configure-command-centre.md#content-and-ai-switches) in Configure Command Centre says where each switch is. The main switches are these.
+Every model call depends on the Claude API key, or the Bedrock API key when Claude is reached through Amazon Bedrock. Without that key, no model call is made. For a clean configuration, also switch off the AI-dependent features, so that scheduled jobs do not attempt calls. [Content and AI switches](configure-command-centre.md#content-and-ai-switches) in Configure Command Centre says where each switch is. The main switches are these.
 
 | Switch | Effect |
 |---|---|
-| Claude API key removed | No model call of any kind |
+| Claude API key, or Bedrock API key, removed | No model call of any kind |
 | Use Cases content switch off | No session judging, process mining or skill drafting; no prompt text sent to Anthropic by any Use Cases feature |
 | Code classifier prompt option off | Code session classifier sends metadata only |
 | Session descriptions off | No descriptions written; existing ones hidden |

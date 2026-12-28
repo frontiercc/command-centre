@@ -76,7 +76,7 @@ describe('Developer Pulse So What reads plainly', () => {
     const page = Code.buildSoWhat({
       groups: [], decisions: [], asked: null, nowS: NOW,
       finds: {
-        jobs: [{ workType: 'feature', label: 'New functionality', people: 40, deepPeople: 12, deepMinutes: 40, shallowPeople: 28, shallowSessions: 200, shallowMinutes: 180, hoursAMonth: 466.7 }],
+        jobs: [{ workType: 'feature', label: 'New functionality', people: 40, deepPeople: 12, deepMinutes: 40, shallowPeople: 28, shallowSessions: 200, shallowMinutes: 180, hoursAMonth: 466.7, compared: ['claude_code'], onlyIn: null, shallowByTool: {}, shallowOverall: 180 }],
         waves: [{ month: '2026-09', people: 40, reached: 22, weeksToHalf: 3 }, { month: '2026-08', people: 30, reached: 30, weeksToHalf: 5 }],
         rarelyUsed: { people: 12, costAMonth: 360, days: 30 },
         keyPeople: [{ department: 'Legal', people: 6, holders: 2, share: 0.82 }],
@@ -151,12 +151,12 @@ describe('Work Pulse So What reads plainly', () => {
     const page = Work.buildSoWhat({
       groups: [], decisions: [], asked: null, nowS: NOW,
       finds: {
-        jobs: [{ department: 'Finance', taskType: 'structured_report', label: 'structured report', people: 5, prompts: 40, sessions: 12, measuredHours: 6, deepMinutes: 20, otherMinutes: 35, skillShare: 0 }],
+        jobs: [{ department: 'Finance', taskType: 'structured_report', label: 'structured report', people: 5, prompts: 40, sessions: 12, measuredHours: 6, deepMinutes: 20, otherMinutes: 35, skillShare: 0, compared: ['cowork'], onlyIn: null }],
         waves: [{ month: '2026-09', people: 18, reached: 13, weeksToHalf: 0.6 }, { month: '2026-08', people: 12, reached: 12, weeksToHalf: 7.6 }],
         rarelyUsed: { people: 9, costAMonth: 270, days: 30 },
         keyPeople: [{ department: 'Legal', people: 6, holders: 2, share: 0.82, soloKinds: 1 }],
         rollouts: [{ eventId: 1, title: 'Month-end variance commentary', department: 'Finance', confirmedAt: NOW - 30 * 86400, taskType: 'structured_report', label: 'structured report', teams: 7, people: 57, teamsWithOne: 1 }],
-        timeFreed: [{ department: 'HR', taskType: 'summarisation', label: 'summarisation', people: 8, beforeMinutes: 16, nowMinutes: 9, beforeFrom: NOW - 90 * 86400, sessions: 38, hoursAMonth: 4.4 }],
+        timeFreed: [{ department: 'HR', taskType: 'summarisation', label: 'summarisation', people: 8, beforeMinutes: 16, nowMinutes: 9, beforeFrom: NOW - 90 * 86400, sessions: 38, hoursAMonth: 4.4, compared: ['cowork'], onlyIn: null, nowByTool: {}, nowOverall: 9 }],
         evenings: [{ department: 'Sales', people: 12, peopleOutOfHours: 7, share: 0.31, orgShare: 0.12, timezone: 'Europe/London' }],
       },
     });

@@ -48,7 +48,10 @@ export interface DigestData {
     unpricedModelCount: number;
     commits: number;
     prs: number;
+    /** The person's time plus Claude working, as Developer Pulse counts engaged time. */
     engagedHours: number | null;
+    /** The person's own time alone: what the Metrics Connector's engagedHours has always meant. */
+    keyboardHours?: number | null;
     activeUsers: number;
     /**
      * Each tool's share of spendUsd, set only when Codex is shown and both
@@ -96,6 +99,9 @@ async function codexWeekShown(periodStart: number): Promise<boolean> {
   return rows.length > 0;
 }
 
+/** Seconds as hours, to one decimal. */
+const hours = (secs: number) => Math.round((secs / 3600) * 10) / 10;
+
 async function buildCode(periodStart: number, periodEnd: number, now: number): Promise<DigestData['code']> {
   const db = await getTypedClient();
   // With Codex shown, the block reads the all-tools figures (Claude Code plus
@@ -112,10 +118,11 @@ async function buildCode(periodStart: number, periodEnd: number, now: number): P
     commit_count: number | string;
     pr_count: number | string;
     active_time_user_s: number | string;
+    active_time_cli_s: number | string;
     session_count: number | string;
   }>(
     db,
-    sql`SELECT spend_usd, commit_count, pr_count, active_time_user_s, session_count
+    sql`SELECT spend_usd, commit_count, pr_count, active_time_user_s, active_time_cli_s, session_count
      FROM ${table}
      WHERE scope_type = 'organisation' AND scope_id = ${ORG_SCOPE_ID} AND granularity = 'week' AND period_start = ${periodStart} ${vendorAll}`
   );
@@ -180,10 +187,11 @@ async function buildCode(periodStart: number, periodEnd: number, now: number): P
     unpricedModelCount,
     commits: Number(row.commit_count),
     prs: Number(row.pr_count),
-    // active_time_user_s is NOT NULL DEFAULT 0 on code_metrics, so this is
-    // always a number — never null in practice, but the interface allows it
+    // The active-time columns are NOT NULL DEFAULT 0 on code_metrics, so these are
+    // always numbers — never null in practice, but the interface allows it
     // for symmetry with the other "no data" fields.
-    engagedHours: Math.round((Number(row.active_time_user_s) / 3600) * 10) / 10,
+    engagedHours: hours(Number(row.active_time_user_s) + Number(row.active_time_cli_s)),
+    keyboardHours: hours(Number(row.active_time_user_s)),
     activeUsers: activeUsersC,
   };
 }

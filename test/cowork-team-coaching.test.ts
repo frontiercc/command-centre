@@ -99,8 +99,9 @@ describe('what the plan says', () => {
   it('asks for the finished document when most sessions produced nothing', () => {
     const t = team({ producedNothing: { sessions: 18, measured: 20, share: 0.9 } });
     const { workOn, actions } = teamParts(t, figures(t));
-    expect(workOn.join(' ')).toContain('18 of 20 sessions ended with nothing saved');
+    expect(workOn.join(' ')).toContain('18 of the 20 sessions that could be checked ended with nothing saved, sent or published.');
     expect(actions.find(a => a.key === 'produced_nothing')!.metric).toBe('produced_nothing_share');
+    expect(actions.find(a => a.key === 'produced_nothing')!.because).toBe('90% of the sessions that could be checked produced nothing.');
     // The action stands on its own, without pointing at another panel.
     expect(actions.find(a => a.key === 'produced_nothing')!.text).toBe('Take a session that ended with nothing saved, and ask for the finished document, not the answer to a question.');
   });

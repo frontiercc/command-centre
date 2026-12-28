@@ -11,7 +11,7 @@ import { FAMILY_LABEL, FAMILY_ORDER, productFullName, productsIn } from '@/lib/p
 export default function AuditFilters({
   searchQuery, setSearchQuery, promptsHidden, product, setProduct, sourceFilter, setSourceFilter, userFilter, setUserFilter,
   departmentFilter, setDepartmentFilter, flaggedOnly, setFlaggedOnly, dateFrom, setDateFrom, dateTo, setDateTo,
-  openaiOnly, openaiConnected, sortedUsers, departments, fetchEvents,
+  openaiOnly, openaiConnected, sortedUsers, departments, onRefresh,
 }: {
   /** Prompt text is switched off for the viewer's role: the search matches message IDs only. */
   promptsHidden: boolean;
@@ -35,7 +35,7 @@ export default function AuditFilters({
   openaiConnected: boolean;
   sortedUsers: Array<{ id: string; display_name: string | null; email: string }>;
   departments: string[];
-  fetchEvents: (resetOffset?: boolean) => void;
+  onRefresh: () => void;
 }) {
   return (
     <div className="flex flex-wrap gap-2 items-center">
@@ -118,7 +118,7 @@ export default function AuditFilters({
         className={`${B.input} !text-[13px] !py-1`}
         aria-label="To date"
       />
-      <button type="button" onClick={() => fetchEvents(true)} className={B.primary}>
+      <button type="button" onClick={onRefresh} className={B.primary}>
         Refresh
       </button>
     </div>

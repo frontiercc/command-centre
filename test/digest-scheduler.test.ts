@@ -199,7 +199,7 @@ describe('runDigestJob', () => {
     expect(sendDigestMock).toHaveBeenCalledTimes(1);
     sendDigestMock.mockResolvedValueOnce({ email: 'skipped', slack: 'skipped', teams: 'sent', errors: [] } as DeliveryResult);
     await runDigestJob(MONDAY_0800 + 3600);
-    expect(sendDigestMock).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), ['slack']);
+    expect(sendDigestMock).toHaveBeenLastCalledWith(expect.anything(), null, ['slack']);
     expect(configStore.digestLastSentWeek).toBe(String(weekStart(MONDAY_0800)));
   });
 
@@ -261,7 +261,7 @@ describe('runDigestJob', () => {
     expect(sendDigestMock).not.toHaveBeenCalled();
   });
 
-  it('uses the default hub URL when digestHubUrl is unset', async () => {
+  it('sends no hub address when digestHubUrl is unset', async () => {
     enable();
     configureSlack();
     buildDigestMock.mockReturnValue(fullData());
@@ -269,7 +269,7 @@ describe('runDigestJob', () => {
 
     await runDigestJob(MONDAY_0800);
 
-    expect(sendDigestMock).toHaveBeenCalledWith(expect.anything(), 'http://localhost:3001', []);
+    expect(sendDigestMock).toHaveBeenCalledWith(expect.anything(), null, []);
   });
 
   it('uses digestHubUrl when configured', async () => {

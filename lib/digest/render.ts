@@ -220,14 +220,21 @@ function renderCoachingHtml(coaching: DigestData['coaching']): string {
     </tr>`;
 }
 
-export function renderDigestHtml(data: DigestData, hubUrl: string): string {
+/** `hubUrl` is the saved Hub address; with none the message has no button. */
+export function renderDigestHtml(data: DigestData, hubUrl: string | null): string {
   const dateRange = formatDateRange(data.weekStart, data.weekEnd);
-  const hubLink = `${hubUrl}/pulse/code`;
-
   const caveatLines = data.code ? estimateCaveatLines(data.code) : [];
   const caveatHtml = caveatLines.length > 0
     ? `<p style="margin:8px 0 0 0;font-size:12px;color:${COLOR_MUTED};">${caveatLines.map(escapeHtml).join('<br />')}</p>`
     : '';
+
+  const buttonHtml = hubUrl ? `<table role="presentation" cellpadding="0" cellspacing="0">
+              <tr>
+                <td style="background-color:${COLOR_BLUE};border-radius:6px;">
+                  <a href="${hubUrl}/pulse/code" style="display:inline-block;padding:10px 20px;font-size:14px;font-weight:bold;color:#FFFFFF;text-decoration:none;">Open Command Centre</a>
+                </td>
+              </tr>
+            </table>` : '';
 
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#F3F4F6;padding:24px 0;">
   <tr>
@@ -248,13 +255,7 @@ export function renderDigestHtml(data: DigestData, hubUrl: string): string {
         ${renderBriefingHtml(data.briefingExcerpt)}
         <tr>
           <td style="padding:20px 24px;">
-            <table role="presentation" cellpadding="0" cellspacing="0">
-              <tr>
-                <td style="background-color:${COLOR_BLUE};border-radius:6px;">
-                  <a href="${hubLink}" style="display:inline-block;padding:10px 20px;font-size:14px;font-weight:bold;color:#FFFFFF;text-decoration:none;">Open Command Centre</a>
-                </td>
-              </tr>
-            </table>
+            ${buttonHtml}
             ${caveatHtml}
           </td>
         </tr>
@@ -408,9 +409,8 @@ function slackBriefingBlock(briefingExcerpt: string | null): SlackBlock[] {
   ];
 }
 
-export function renderDigestSlack(data: DigestData, hubUrl: string): object {
+export function renderDigestSlack(data: DigestData, hubUrl: string | null): object {
   const dateRange = formatDateRange(data.weekStart, data.weekEnd);
-  const hubLink = `${hubUrl}/pulse/code`;
 
   const caveatLines = data.code ? estimateCaveatLines(data.code) : [];
 
@@ -424,17 +424,19 @@ export function renderDigestSlack(data: DigestData, hubUrl: string): object {
     ...slackCoachingBlock(data.coaching),
     ...slackAnomalyBlock(data.anomaly),
     ...slackBriefingBlock(data.briefingExcerpt),
-    { type: 'divider' },
-    {
-      type: 'actions',
-      elements: [
-        {
-          type: 'button',
-          text: { type: 'plain_text', text: 'Open Command Centre', emoji: true },
-          url: hubLink,
-        },
-      ],
-    },
+    ...(hubUrl ? [
+      { type: 'divider' },
+      {
+        type: 'actions',
+        elements: [
+          {
+            type: 'button',
+            text: { type: 'plain_text', text: 'Open Command Centre', emoji: true },
+            url: `${hubUrl}/pulse/code`,
+          },
+        ],
+      },
+    ] : []),
   ];
 
   if (caveatLines.length > 0) {

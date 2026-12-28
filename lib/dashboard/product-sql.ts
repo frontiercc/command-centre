@@ -37,6 +37,15 @@ export function workPulseToolClause(vendor: Vendor, p = ''): string {
   return notCode;
 }
 
+/**
+ * cowork_messages rows that are a prompt somebody typed. Claude's model calls,
+ * tool results and errors are rows too; every product stores its prompts under
+ * one of these two types.
+ */
+export function promptClause(p = ''): string {
+  return `${p}message_type IN ('cowork_user_message', 'code_user_message')`;
+}
+
 /** cowork_messages rows of one kind of work. */
 export function kindClause(kind: WorkKind, p = ''): string {
   if (kind === 'chat') return `(${p}surface = 'chat' OR ${p}source = 'chatgpt_chat')`;

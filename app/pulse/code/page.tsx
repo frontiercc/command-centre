@@ -18,7 +18,7 @@ import ShippingAlignmentChart from '@/components/pulse/code/ShippingAlignmentCha
 import GithubRepoCards from '@/components/pulse/code/GithubRepoCards';
 import PrAssistPanel from '@/components/pulse/code/PrAssistPanel';
 import Sparkline from '@/components/pulse/Sparkline';
-import PriorPeriodBadge, { priorPeriodChange } from '@/components/pulse/code/PriorPeriodBadge';
+import PriorPeriodBadge, { priorPeriodChange, priorPeriodWords } from '@/components/pulse/code/PriorPeriodBadge';
 import HumanTimeCard, { type HumanTimeSummary } from '@/components/pulse/HumanTimeCard';
 import ReplyOutcomesPanel from '@/components/pulse/ReplyOutcomesPanel';
 import { displayDefinition } from '@/lib/pulse/code/work-type-labels';
@@ -144,7 +144,7 @@ function buildVerdicts(d: OrgSummary, vendor: Vendor): Verdict[] {
   // had no figure, in which case trend language is left out entirely.
   const p = d.priorMetrics;
   const spendPct = priorPeriodChange(m?.spend_usd, p?.spend_usd);
-  const spendTrend = spendPct == null ? null : spendPct >= 0.20 ? 'rising' : spendPct <= -0.20 ? 'falling' : 'steady';
+  const spendTrend = priorPeriodWords(spendPct);
 
   const autonomy = m?.autonomy_ratio ?? null;
   const subagentPct = d.subagentShare != null ? Math.round(d.subagentShare * 100) : null;
@@ -170,7 +170,7 @@ function buildVerdicts(d: OrgSummary, vendor: Vendor): Verdict[] {
         ? 'No priced activity in the window yet.'
         : `${formatCurrency(m.spend_usd)} in the last 30 days across ${fmtN(m.session_count)} ${m.session_count === 1 ? 'session' : 'sessions'}` +
           (spendPerSession !== null ? ` (${formatCurrency(spendPerSession)} per session)` : '') +
-          (spendTrend ? `, ${spendTrend} against the 30 days before` : '') +
+          (spendTrend ? `, ${spendTrend}` : '') +
           '.',
       trend: d.trends?.spend,
       change: spendPct,

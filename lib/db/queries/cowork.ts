@@ -23,21 +23,13 @@ export async function getCoworkSessionCountThisWeek(): Promise<number> {
 
   // Work sessions: Cowork and Claude in Office (both surface 'cowork'; Office
   // rows carry `product`). Claude Code shares this table (surface 'code') and is
-  // counted on its own card, so it is left out here.
+  // counted on its own card, so it is left out here. Only sessions with a typed
+  // prompt count, as on every sessions card (lib/dashboard/queries.ts).
   const coworkRows = await db
     .select({ count: sql<number | string>`count(distinct ${cm.session_id})` })
     .from(cm)
-    .where(and(gte(cm.occurred_at, weekAgo), sql`${cm.session_id} != ''`, sql`COALESCE(${cm.surface}, 'cowork') = 'cowork'`));
-  const coworkCount = Number(coworkRows[0]?.count ?? 0);
-  if (coworkCount > 0) return coworkCount;
-
-  // Fallback: otel_events if no cowork data
-  const oe = schema.otelEvents;
-  const otelRows = await db
-    .select({ count: sql<number | string>`count(distinct ${oe.session_id})` })
-    .from(oe)
-    .where(and(gte(oe.occurred_at, weekAgo), isNotNull(oe.session_id), sql`${oe.session_id} != ''`));
-  return Number(otelRows[0]?.count ?? 0);
+    .where(and(gte(cm.occurred_at, weekAgo), sql`${cm.session_id} != ''`, sql`COALESCE(${cm.surface}, 'cowork') = 'cowork'`, eq(cm.message_type, 'cowork_user_message')));
+  return Number(coworkRows[0]?.count ?? 0);
 }
 
 // ─── Cowork Messages ─────────────────────────────────────────────────────

@@ -31,6 +31,7 @@ import { createAnthropicClient, LONG_AI_CALL_TIMEOUT_MS } from '@/lib/anthropic/
 import { extractText } from '@/lib/anthropic/constants';
 import { getAllConfig, getConfigValue, setConfigValue } from '@/lib/config';
 import { getTypedClient } from '@/lib/db/client';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { BULK_CALL_OPTIONS, countsAsTry, inTurn, READERS, runBulkCalls, runError } from '@/lib/anthropic/bulk-calls';
@@ -274,9 +275,8 @@ export async function loadWaitingSessions(nowS: number, sets: ReturnType<typeof 
     people AS MATERIALIZED (
       -- One department a person, also when two accounts are linked to them:
       -- two would have the session judged against each in turn, for ever.
-      SELECT u.id, COALESCE(MIN(NULLIF(TRIM(au.department), '')), NULLIF(TRIM(MIN(u.department)), '')) AS dept
-        FROM users u LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id
-       GROUP BY u.id
+      SELECT u.id, COALESCE(NULLIF(TRIM(au.department), ''), NULLIF(TRIM(u.department), '')) AS dept
+        FROM users u ${loginJoinSql(sql`u.id`)}
     ),
     placed AS (
       SELECT s.surface, s.session_id, s.user_id, s.first_at, s.last_at, p.dept,

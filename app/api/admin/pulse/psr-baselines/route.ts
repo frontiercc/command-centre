@@ -10,9 +10,10 @@
 // withTx. `onConflictDoNothing()` / `onConflictDoUpdate()` carry the
 // insert-or-ignore and ON CONFLICT(team_id) DO UPDATE clauses.
 import { NextRequest, NextResponse } from 'next/server';
-import { and, asc, eq, isNotNull, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 import { getTypedClient } from '@/lib/db/client';
+import { readDepartmentMembers } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { userIdByEmail } from '@/lib/db/user-by-email';
 import { suggestBaselineProcessCountForDept } from '@/lib/pulse/metrics/psr';
@@ -51,11 +52,12 @@ export async function GET(request: NextRequest) {
   const deptRows = await client
     .selectDistinct({ department: au.department })
     .from(au)
-    .where(and(isNotNull(au.department), ne(au.department, '')))
-    .orderBy(asc(au.department));
+    .where(and(isNotNull(au.department), ne(au.department, '')));
+  // Who counts in each: lib/pulse/department-members.ts. A login account's department is listed even with nobody in it.
+  const members = await readDepartmentMembers(client);
+  const departments = [...new Set([...deptRows.map(r => r.department as string), ...members.keys()])].sort((a, b) => a.localeCompare(b));
 
-  const teams: TeamBaselineRow[] = await Promise.all(deptRows.map(async ({ department }) => {
-    const dept = department as string;
+  const teams: TeamBaselineRow[] = await Promise.all(departments.map(async (dept) => {
     const baselineRows = await client
       .select({ baseline_process_count: pb.baseline_process_count })
       .from(pb)
@@ -65,8 +67,7 @@ export async function GET(request: NextRequest) {
     const confirmedRows = await client
       .select({ cnt: schema.pulseEvents.id })
       .from(pe)
-      .innerJoin(au, eq(au.linked_cowork_user_id, pe.user_id))
-      .where(and(eq(pe.event_type, 'capability_creation'), eq(pe.status, 'confirmed'), eq(au.department, dept)));
+      .where(and(eq(pe.event_type, 'capability_creation'), eq(pe.status, 'confirmed'), inArray(pe.user_id, members.get(dept) ?? [])));
 
     return {
       teamId: dept,

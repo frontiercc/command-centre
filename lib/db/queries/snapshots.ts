@@ -6,6 +6,7 @@ import { and, asc, eq, gte, lte, sql } from 'drizzle-orm';
 import { getTypedClient } from '../client';
 import { schema } from '../schema';
 import { rawAll } from '@/lib/db/raw';
+import { promptClause } from '@/lib/dashboard/product-sql';
 
 export interface AnalyticsSnapshot {
   id: string;
@@ -42,7 +43,7 @@ export async function getSnapshotsForUser(userId: string, days: number = 30): Pr
     .orderBy(asc(asnap.snapshot_date));
   if (rows.length > 0) return rows as AnalyticsSnapshot[];
 
-  // Fallback: synthesise daily snapshots from cowork_messages (Claude Chat is surface 'chat').
+  // Fallback: synthesise daily snapshots from the prompts in cowork_messages (Claude Chat is surface 'chat').
   // The UTC date-bucket fragment is reused across all three UNION
   // ALL branches + the outer GROUP BY; the derived table in FROM is aliased
   // (`AS daily`) — Postgres (ANSI-strict) rejects an unaliased FROM subquery.
@@ -65,13 +66,13 @@ export async function getSnapshotsForUser(userId: string, days: number = 30): Pr
         SUM(cowork) as surface_cowork
       FROM (
         SELECT ${dateExpr} as day, COUNT(*) as chat, 0 as code, 0 as cowork
-        FROM cowork_messages WHERE user_id = ${userId} AND surface = 'chat' AND occurred_at >= ${cutoffTs} GROUP BY day
+        FROM cowork_messages WHERE user_id = ${userId} AND surface = 'chat' AND occurred_at >= ${cutoffTs} AND ${sql.raw(promptClause())} GROUP BY day
         UNION ALL
         SELECT ${dateExpr} as day, 0 as chat, COUNT(*) as code, 0 as cowork
-        FROM cowork_messages WHERE user_id = ${userId} AND surface = 'code' AND occurred_at >= ${cutoffTs} GROUP BY day
+        FROM cowork_messages WHERE user_id = ${userId} AND surface = 'code' AND occurred_at >= ${cutoffTs} AND ${sql.raw(promptClause())} GROUP BY day
         UNION ALL
         SELECT ${dateExpr} as day, 0 as chat, 0 as code, COUNT(*) as cowork
-        FROM cowork_messages WHERE user_id = ${userId} AND surface = 'cowork' AND occurred_at >= ${cutoffTs} GROUP BY day
+        FROM cowork_messages WHERE user_id = ${userId} AND surface = 'cowork' AND occurred_at >= ${cutoffTs} AND ${sql.raw(promptClause())} GROUP BY day
       ) AS daily
       GROUP BY day
       ORDER BY snapshot_date ASC

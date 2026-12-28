@@ -96,7 +96,7 @@ export default function ModelMixBar({ items, title = 'Model mix' }: { items: Mod
                       {totalCache > 0 && (
                         <td
                           className={cx(T.tdRight, 'text-[#8F8F8F]')}
-                          title="Cache tokens for this model: billed (at a discount), not counted in the % or bar above"
+                          title="Cache tokens for this model: billed, not counted in the % or bar above. Reading back costs less than fresh input; for Claude, storing costs 25% more."
                         >
                           {modelCache > 0 ? formatTokens(modelCache) : 'none'}
                         </td>
@@ -110,7 +110,7 @@ export default function ModelMixBar({ items, title = 'Model mix' }: { items: Mod
           {totalCache > 0 && (
             <PanelFoot>
               Plus {formatTokens(totalCache)} cached tokens: earlier conversation Claude stored ({formatTokens(cacheCreation)}) and read back ({formatTokens(cacheRead)}).
-              They are billed at a discount and left out of the mix above.
+              Reading back costs less than fresh input; for Claude, storing costs 25% more. Both are left out of the mix above.
             </PanelFoot>
           )}
         </>

@@ -77,10 +77,10 @@ describe('GET /api/admin/connector-tokens', () => {
     });
   });
 
-  it('builds endpoint URLs from digestHubUrl config, defaulting to localhost:3001', async () => {
+  it('builds endpoint URLs from digestHubUrl config, sending paths alone when none is saved', async () => {
     const resDefault = await route.GET(makeRequest('GET'));
     const dataDefault = await resDefault.json();
-    expect(dataDefault.endpoints.mcp).toBe('http://localhost:3001/api/mcp');
+    expect(dataDefault.endpoints.mcp).toBe('/api/mcp');
 
     configStore['digestHubUrl'] = 'https://hub.example.com';
     const res = await route.GET(makeRequest('GET'));

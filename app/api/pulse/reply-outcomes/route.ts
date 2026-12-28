@@ -9,14 +9,13 @@
 // Prompt text in the missed answers goes to the person themselves and to whoever may read it in
 // the Audit Log (promptTextVisibleFor), and those reads are access-logged.
 import { NextRequest, NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
 import { getAdminSession, canAccessOrgOverview, isDeptScoped } from '@/lib/auth/admin-auth';
 import { grantPage, personPage } from '@/lib/auth/nav-access';
 import { logPromptRead, promptTextVisibleFor } from '@/lib/auth/content-access';
 import { ownUserId } from '@/lib/auth/own-user';
 import { getConfigValue } from '@/lib/config';
 import { getTypedClient } from '@/lib/db/client';
-import { schema } from '@/lib/db/schema';
+import { isDepartmentColleague } from '@/lib/auth/colleague-department';
 import { errorResponse } from '@/lib/api/errors';
 import { getPersonMisses, getReplyOutcomes, type OutcomeVendor } from '@/lib/pulse/reply-outcomes-summary';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
@@ -59,17 +58,13 @@ export async function GET(request: NextRequest) {
     }
 
     const client = await getTypedClient();
-    const au = schema.adminUsers;
-    const u = schema.users;
     let userId = mine;
     if (asked && asked !== mine) {
       if (session.role === 'admin' || session.role === 'manager') {
         userId = asked;
       } else if (isDeptScoped(session.role) && session.department) {
         // Same rule as the My Pulse pages: the sign-in account's department, else the person's own record's.
-        const target = await client.select({ department: au.department }).from(au).where(eq(au.linked_cowork_user_id, asked)).limit(1);
-        const own = target[0] ? [] : await client.select({ department: u.department }).from(u).where(eq(u.id, asked)).limit(1);
-        if ((target[0]?.department ?? own[0]?.department ?? null) !== session.department) {
+        if (!(await isDepartmentColleague(client, asked, session.department, 'no-login'))) {
           return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
         userId = asked;

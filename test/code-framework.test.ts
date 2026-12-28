@@ -29,6 +29,13 @@ describe('buildCrosswalk', () => {
     expect(spend.fit).toBe('ai_specific');
   });
 
+  it('says on All which signals are Claude Code only, and only there', () => {
+    const only = (vendor: CodeSignals['vendor']) => buildCrosswalk({ ...full, vendor }).flatMap(b => b.cells).filter(c => c.note?.startsWith('Claude Code only.')).map(c => c.label);
+    expect(only('all')).toEqual(['Pull requests opened (30d)', 'Code output (lines ±)', 'Edit acceptance rate', 'Engaged AI time (hrs, 30d)']);
+    expect(only('claude')).toEqual([]);
+    expect(only('openai')).toEqual([]);
+  });
+
   it('renders null signals as null or "not measured" and never as 0', () => {
     const empty: CodeSignals = {
       spendUsd: null, autonomyRatio: null, commitCount: null, prCount: null,

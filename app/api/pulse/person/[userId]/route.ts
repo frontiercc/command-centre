@@ -6,13 +6,12 @@
 // rawAll is needed.
 import { NextRequest, NextResponse } from 'next/server';
 import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
-import { eq } from 'drizzle-orm';
 import { getAdminSession, isDeptScoped, canAccessCoworkPulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { canViewSpendReview } from '@/lib/finance/spend-review-access';
 import { ownUserId } from '@/lib/auth/own-user';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
-import { schema } from '@/lib/db/schema';
+import { isDepartmentColleague } from '@/lib/auth/colleague-department';
 import { getPerson360, type Person360 } from '@/lib/pulse/person';
 import { readHumanTime } from '@/lib/pulse/human-time-summary';
 import { getAllConfig } from '@/lib/config';
@@ -63,18 +62,7 @@ export async function GET(
       );
     }
     const client = await getTypedClient();
-    const targetAdminRows = await client
-      .select({ department: schema.adminUsers.department })
-      .from(schema.adminUsers)
-      .where(eq(schema.adminUsers.linked_cowork_user_id, userId))
-      .limit(1);
-    const targetUserRows = await client
-      .select({ department: schema.users.department })
-      .from(schema.users)
-      .where(eq(schema.users.id, userId))
-      .limit(1);
-    const targetDept = targetAdminRows[0]?.department ?? targetUserRows[0]?.department ?? null;
-    if (targetDept !== session.department) {
+    if (!(await isDepartmentColleague(client, userId, session.department, 'login-unset'))) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
   }

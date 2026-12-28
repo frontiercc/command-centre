@@ -9,11 +9,12 @@ import { buildChargeback, type ChargebackReport, type ChargebackShared } from '@
 import { monthToCompare, wholeMonths } from '@/lib/finance/months';
 import { monthBounds } from '@/lib/finance/period';
 import { officeSpendByUser, summariseOfficeSpend } from '@/lib/finance/office-spend';
-import { buildFinopsProjection } from '@/lib/finance/finops-projection';
+import { buildFinopsProjection, monthShareElapsed } from '@/lib/finance/finops-projection';
 import { buildInsightFacts, composeInsightNarrative, type InsightFacts } from '@/lib/finance/insights';
 import { getSeatsSummary, getChatgptSeatsSummary } from '@/lib/finance/seats';
 import { logError } from '@/lib/api/errors';
 import { getEnterpriseCost } from '@/lib/finance/enterprise-cost';
+import { chatLeftOut } from '@/lib/finance/chat-use';
 
 /** The FinOps report for a 'YYYY-MM' month, the same for every viewer allowed in. */
 export async function buildChargebackView(period: string) {
@@ -52,7 +53,7 @@ export async function buildChargebackView(period: string) {
   let insight: { facts: InsightFacts; narrative: string | null } | null;
   if (!whole) insight = null;
   else try {
-    const facts = buildInsightFacts(current, prior, projection);
+    const facts = buildInsightFacts(current, prior, projection, monthShareElapsed(nowS));
     insight = { facts, narrative: composeInsightNarrative(facts) };
   } catch {
     insight = { facts: buildInsightFacts(current, null, null), narrative: null };
@@ -104,5 +105,9 @@ export async function buildChargebackView(period: string) {
   const office = officeResult === FAILED ? null : officeResult;
   const anthropicCost = anthropicResult === FAILED ? null : anthropicResult;
 
-  return { ...current, projection, projectionByVendor, insight, seats, chatgptSeats, office, anthropicCost, failed };
+  // Claude Chat was used and nothing here gives its spend: "Where it goes" says so.
+  const chatNotIncluded = await chatLeftOut(start, end, anthropicResult === FAILED ? [] : (anthropicResult as { byProduct: Array<{ product: string }> }).byProduct)
+    .catch(err => { logError('chargeback view: Claude Chat', err); failed.push('chat'); return false; });
+
+  return { ...current, projection, projectionByVendor, insight, seats, chatgptSeats, office, anthropicCost, chatNotIncluded, failed };
 }

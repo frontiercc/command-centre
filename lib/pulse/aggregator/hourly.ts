@@ -12,6 +12,7 @@ import { computeTeamOrsDetail, computeDeptOrsDetail } from '@/lib/pulse/metrics/
 import { detectFrontierPushes } from '@/lib/pulse/events/frontier';
 import { detectCapabilityCreation } from '@/lib/pulse/events/capability';
 import { weekStart } from '@/lib/pulse/period';
+import { readDepartmentMembers } from '@/lib/pulse/department-members';
 import { SPLIT_VENDORS } from '@/lib/pulse/vendor-filter';
 import { hasOpenAiData } from '@/lib/dashboard/queries';
 import {
@@ -140,23 +141,20 @@ export async function runHourlyAggregation(): Promise<void> {
     }
   });
 
-  // ── Per-department metrics (OTI, DDS, PSR, ORS grouped by admin_users.department) ────
-  // Department is set on admin login accounts (Access & Keys page), not on agent users.
-  // We resolve members via the linked_cowork_user_id link.
+  // ── Per-department metrics (OTI, DDS, PSR, ORS) ──────────────────────────
+  // Who counts in each: lib/pulse/department-members.ts. A department only a
+  // login account with no activity names has a row too, with nothing in it.
 
-  const departments = (await client
+  const departments = await readDepartmentMembers(client);
+  for (const r of await client
     .selectDistinct({ department: schema.adminUsers.department })
     .from(schema.adminUsers)
-    .where(and(isNotNull(schema.adminUsers.department), ne(schema.adminUsers.department, ''))))
-    .map(r => r.department as string);
+    .where(and(isNotNull(schema.adminUsers.department), ne(schema.adminUsers.department, '')))) {
+    if (!departments.has(r.department as string)) departments.set(r.department as string, []);
+  }
 
   await collectAndSave(save, async (add) => {
-    for (const department of departments) {
-      const deptMemberIds = (await client
-        .select({ id: schema.adminUsers.linked_cowork_user_id })
-        .from(schema.adminUsers)
-        .where(and(eq(schema.adminUsers.department, department), isNotNull(schema.adminUsers.linked_cowork_user_id))))
-        .map(r => r.id as string);
+    for (const [department, deptMemberIds] of departments) {
 
       const dOti = averageOfBatch(otiValueMap(await computeOtiForUsers(deptMemberIds)), deptMemberIds);
       const dDds = averageOfBatch(await computeDdsForUsers(deptMemberIds), deptMemberIds);
@@ -243,12 +241,7 @@ export async function runHourlyAggregation(): Promise<void> {
   });
 
   await collectAndSave(save, async (add) => {
-    for (const department of departments) {
-      const deptMemberIds = (await client
-        .select({ id: schema.adminUsers.linked_cowork_user_id })
-        .from(schema.adminUsers)
-        .where(and(eq(schema.adminUsers.department, department), isNotNull(schema.adminUsers.linked_cowork_user_id))))
-        .map(r => r.id as string);
+    for (const [department, deptMemberIds] of departments) {
       const counts = await getTierCountsForUsers(client, deptMemberIds, wkStart, now + 1);
       await add({
         scopeType: 'function',
@@ -279,17 +272,26 @@ export async function runHourlyAggregation(): Promise<void> {
   // so All always agrees with Claude and OpenAI. The overlap covers a prompt
   // stamped before the last run and stored after it; counting a week twice
   // gives the same answer.
-  const saved = Number(await getConfigValue('pulseWeeksGradedSince')) || 0;
-  const allSince = Math.max(0, saved);
-  // The first run settles rows an older version saved. Its start is kept (as a
-  // negative) until it finishes, so one cut short can tell those from its own.
-  const ruleSince = saved < 0 ? -saved : saved === 0 ? Math.floor(Date.now() / 1000) - 1 : 0;
-  if (saved === 0) await setConfigValue('pulseWeeksGradedSince', String(-ruleSince));
+  // The first run settles rows an older version saved. pulseWeeksSettling is
+  // "R:N" until it finishes (rows saved before R put people where they were when
+  // the row was saved, rows saved before N know login accounts only), so one cut
+  // short can tell those rows from its own. Migration 0080 asks for it on an
+  // upgrade with "R:"; N is when this version first runs. It is a value of its
+  // own so an older instance still finishing a run can't overwrite it.
+  const start = Math.floor(Date.now() / 1000) - 1;
+  const gradedSince = Math.max(0, Number(await getConfigValue('pulseWeeksGradedSince')) || 0);
+  const asked = /^(\d+):(\d*)$/.exec((await getConfigValue('pulseWeeksSettling')) || '');
+  const settle = asked !== null || gradedSince === 0;
+  const ruleSince = asked ? Number(asked[1]) : settle ? start : 0;
+  const recordsSince = asked?.[2] ? Number(asked[2]) : settle ? start : 0;
+  if (settle) await setConfigValue('pulseWeeksSettling', `${ruleSince}:${recordsSince}`);
+  const allSince = settle ? 0 : gradedSince;
   const vendorSince = Number(await getConfigValue('pulseVendorWeeksGradedSince')) || 0;
   const weeksRunStart = Math.floor(Date.now() / 1000);
-  await refreshPastWeeks(client, openai ? ['all', ...SPLIT_VENDORS] : ['all'], now, openai ? Math.min(allSince, vendorSince) : allSince, ruleSince);
+  await refreshPastWeeks(client, openai ? ['all', ...SPLIT_VENDORS] : ['all'], now, openai ? Math.min(allSince, vendorSince) : allSince, ruleSince, recordsSince);
   const gradedFrom = String(weeksRunStart - GRADING_OVERLAP_MS / 1000);
   await setConfigValue('pulseWeeksGradedSince', gradedFrom);
+  if (settle) await setConfigValue('pulseWeeksSettling', '');
   if (openai) await setConfigValue('pulseVendorWeeksGradedSince', gradedFrom);
 
   // ── Event detection ───────────────────────────────────────────────────────

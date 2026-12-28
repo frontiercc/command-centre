@@ -94,6 +94,8 @@ export function buildCrosswalk(s: CodeSignals): FrameworkBox[] {
   /** In the Codex view, a signal Codex never sends is "not captured", never a figure. */
   const codexGap = (cell: CrosswalkCell): CrosswalkCell =>
     codex ? { ...cell, value: null, fit: 'not_captured', note: CODEX_NOT_REPORTED } : cell;
+  /** On All, a signal only Claude Code sends says so: the page covers Codex too. */
+  const claudeOnly = (note?: string) => (s.vendor === 'all' ? ['Claude Code only.', note].filter(Boolean).join(' ') : note);
   const sessionsIn = s.vendor === 'openai' ? 'Codex sessions' : s.vendor === 'all' ? 'Claude Code and Codex sessions' : 'Claude sessions';
   const spendLabel = s.vendor === 'openai' ? 'Codex spend (context)' : s.vendor === 'all' ? 'Claude and Codex spend (context)' : 'Claude spend (context)';
 
@@ -108,11 +110,11 @@ export function buildCrosswalk(s: CodeSignals): FrameworkBox[] {
       cells: [
         { label: 'AI-assisted commits (30d)', value: num(s.commitCount), fit: 'proxy', space: 'activity',
           note: `Count of commits made inside ${sessionsIn}, not total delivery.` },
-        codexGap({ label: 'Pull requests opened (30d)', value: num(s.prCount), fit: 'proxy', space: 'activity' }),
+        codexGap({ label: 'Pull requests opened (30d)', value: num(s.prCount), fit: 'proxy', space: 'activity', note: claudeOnly() }),
         codexGap({ label: 'Code output (lines ±)', value:
             s.linesAdded === null && s.linesRemoved === null ? null
               : `${s.linesAdded === null ? 'added not measured' : `+${num(s.linesAdded)}`} / ${s.linesRemoved === null ? 'removed not measured' : `−${num(s.linesRemoved)}`}`,
-          fit: 'proxy', space: 'activity', note: 'Volume, not a productivity verdict.' }),
+          fit: 'proxy', space: 'activity', note: claudeOnly('Volume, not a productivity verdict.') }),
       ],
     },
     {
@@ -124,7 +126,7 @@ export function buildCrosswalk(s: CodeSignals): FrameworkBox[] {
       notCaptured: ['Change-failure rate', 'Time to restore'],
       cells: [
         codexGap({ label: 'Edit acceptance rate', value: pct(accRate), fit: 'proxy', space: 'performance',
-          note: 'Trust signal, not a change-failure rate.' }),
+          note: claudeOnly('Trust signal, not a change-failure rate.') }),
       ],
     },
     {
@@ -135,7 +137,7 @@ export function buildCrosswalk(s: CodeSignals): FrameworkBox[] {
         'The Developer Experience Index (DXI) is a survey signal Command Centre does not capture. Connect DX to fill this.',
       notCaptured: ['Developer Experience Index (DXI)'],
       cells: [
-        codexGap({ label: 'Engaged AI time (hrs, 30d)', value: num(s.engagedHours), fit: 'proxy', space: 'efficiency' }),
+        codexGap({ label: 'Engaged AI time (hrs, 30d)', value: num(s.engagedHours), fit: 'proxy', space: 'efficiency', note: claudeOnly() }),
         { label: 'Cache efficiency', value: pct(s.cacheHitRatio), fit: 'ai_specific', space: 'efficiency',
           note: 'AI-specific cost efficiency, not a framework metric.' },
       ],

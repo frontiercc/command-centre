@@ -10,6 +10,7 @@
  * alert creation.
  */
 import { getConfigValue } from '@/lib/config';
+import { messageHubUrl } from '@/lib/hub-url';
 import type { Alert } from '@/lib/db/queries';
 import { severityAtLeast } from '@/lib/alerts/severity';
 import { renderAlertSlack } from '@/lib/alerts/render-slack';
@@ -25,7 +26,7 @@ export async function notifyAlertSlack(alert: Alert): Promise<string | null> {
     const webhookUrl = (await getConfigValue('alertsSlackWebhookUrl')) || '';
     if (!webhookUrl) return null;
 
-    const hubUrl = (await getConfigValue('digestHubUrl')) || 'http://localhost:3001';
+    const hubUrl = await messageHubUrl();
     const payload = renderAlertSlack(alert, hubUrl);
     const result = await postToSlackWebhook(webhookUrl, payload);
     if (!result.ok) {

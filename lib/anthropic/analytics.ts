@@ -24,6 +24,7 @@
 // is absent from this endpoint entirely, so Code activity that runs
 // through Bedrock will not appear in these snapshots.
 import { getTypedClient } from '@/lib/db/client';
+import { prepopulatedArrived } from '@/lib/otel/resolve-user';
 import { schema } from '@/lib/db/schema';
 import { userIdByEmail } from '@/lib/db/user-by-email';
 import { withTx } from '@/lib/db/with-tx';
@@ -146,6 +147,7 @@ async function upsertUser(
   if (email) {
     const existing = await userIdByEmail(tx, email);
     if (existing) {
+      await prepopulatedArrived(tx, existing, 'analytics', nowS);
       await tx
         .update(schema.users)
         .set({

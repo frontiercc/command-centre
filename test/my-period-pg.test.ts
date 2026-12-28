@@ -74,6 +74,29 @@ describe('buildMyPeriod', () => {
     expect((await build('openai')).produced.files).toBe(1);
   });
 
+  it('counts every tool colleagues use that this person has not tried, and lists the top three', async () => {
+    const t = MONDAY - 2 * DAY;
+    await sql.run(`INSERT INTO users (id, email) VALUES ('c1', 'c1@example.com'), ('c2', 'c2@example.com')`);
+    let n = 0;
+    for (const who of ['c1', 'c2']) {
+      for (const skill of ['board-pack', 'close-check', 'rota-plan', 'tender-draft']) {
+        await sql.run(`INSERT INTO cowork_skill_invocations (id, session_id, user_id, skill_name, surface, source, occurred_at)
+          VALUES (?, ?, ?, ?, 'cowork', 'otel', ?)`, [`sk-${++n}`, `t-${who}`, who, skill, t]);
+      }
+      await sql.run(`INSERT INTO cowork_mcp_invocations (id, session_id, user_id, mcp_server, mcp_tool, surface, source, occurred_at)
+        VALUES (?, ?, ?, 'ledger', 'read', 'cowork', 'otel', ?)`, [`mc-${++n}`, `t-${who}`, who, t]);
+    }
+    const q = await build('claude');
+    expect(q.colleagueTools).toHaveLength(3);
+    expect(q.untriedTools).toEqual({ skills: 4, connectors: 1 });
+
+    const { createElement } = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { ColleagueToolsPanel } = await import('@/components/pulse/MyPulsePanels');
+    const html = renderToStaticMarkup(createElement(ColleagueToolsPanel, { q, who: { you: true, name: 'Me' }, department: 'Finance', period: 'quarter' }));
+    expect(html).toContain('4 skills and 1 connector');
+  });
+
   it("sets a department's share beside the rest of the organisation's, not a scaled count", async () => {
     const t = MONDAY - 2 * DAY;
     for (const [id, tier] of [['o1', 2], ['o2', 1], ['o3', 1]] as const) {

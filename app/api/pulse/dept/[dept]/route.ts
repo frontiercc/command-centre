@@ -23,6 +23,7 @@ import { getAdminSession, isDeptScoped, canAccessCoworkPulse, canAccessPulseAdmi
 import { ownUserId } from '@/lib/auth/own-user';
 import { rawAll } from '@/lib/db/raw';
 import { buildMyPeriod, type MyPeriod, type PulsePeriod } from '@/lib/pulse/my-period';
+import { departmentMembersSql, unnamedToColleagues } from '@/lib/pulse/department-members';
 import { getTierNames } from '@/lib/pulse/tier-config';
 import { vendorClause } from '@/lib/dashboard/product-sql';
 import { monthSpend } from '@/lib/finance/month-spend';
@@ -105,11 +106,11 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
   const csi = schema.coworkSkillInvocations;
   const pb = schema.pulseBriefings;
 
-  // Department members
+  // Department members, by the rule its stored figures count people with.
   const members = await client
     .select({ id: u.id, display_name: u.display_name, email: u.email })
     .from(u)
-    .where(eq(u.department, dept));
+    .where(sql`${u.id} IN (${departmentMembersSql(dept)})`);
 
   const memberIds = members.map(m => m.id);
 
@@ -234,7 +235,7 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
      LEFT JOIN (
        SELECT pc.user_id, MAX(cm.occurred_at) AS last_active FROM pulse_classifications pc
         ${PC_MESSAGE}
-        WHERE pc.user_id IN (SELECT id FROM users WHERE department = ${dept}) AND pc.classifier_status = 'classified'
+        WHERE pc.user_id IN (${memberIdsSql}) AND pc.classifier_status = 'classified'
         GROUP BY pc.user_id
      ) act ON act.user_id = u.id
      LEFT JOIN (
@@ -246,7 +247,7 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
            WHERE scope_type = 'user' AND granularity = 'rolling' ${metricsOnly} GROUP BY scope_id
          )
      ) pm ON pm.user_id = u.id
-     WHERE u.department = ${dept}
+     WHERE u.id IN (${memberIdsSql})
      ORDER BY pm.dds DESC NULLS LAST, u.display_name
   `).then(rows => rows.map(r => ({
     id: r.id, display_name: r.display_name, email: r.email,
@@ -518,32 +519,36 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
     };
   }).sort((a, b) => (b.share ?? -1) - (a.share ?? -1) || b.deep - a.deep);
 
+  // Lists of people (best work aside). The figures above count everyone.
+  const unnamed = isDeptScoped(session.role) ? await unnamedToColleagues(client, dept, await ownUserId(session)) : new Set<string>();
+  const named = <T>(list: T[], id: (row: T) => string): T[] => (unnamed.size === 0 ? list : list.filter(row => !unnamed.has(id(row))));
+
   return {
     failed,
     humanTime,
     period,
     spendThisMonth: spendThisMonth === 'hidden' ? null : spendThisMonth,
     spendHidden: spendThisMonth === 'hidden',
-    memberRows,
+    memberRows: named(memberRows, r => r.id),
     tierNames,
     dept,
-    members,
+    members: named(members, r => r.id),
     metrics: metrics ?? null,
     priorMetrics: priorMetrics ?? null,
     teamMetrics: {
       psr: deptPsr, ors: deptOrs,
       orsBreadth: deptOrsBreadth, orsOverlap: deptOrsOverlap, orsPropagation: deptOrsPropagation,
     },
-    concentrationRisk,
-    concentrationDetail,
-    skillConcentration,
+    concentrationRisk: named(concentrationRisk, r => r.user_id),
+    concentrationDetail: named(concentrationDetail, r => r.user_id),
+    skillConcentration: named(skillConcentration, r => r.user_id),
     frontier,
     frontierAccess: { canReview: session.role === 'admin', canOpenUseCases: sessionCan(session, 'usecases.overview') },
     deptBriefing: deptBriefing ?? null,
     vendor,
     openaiPresent,
     docSessions,
-    delegation: { window: delegationWindow, bands, bandsDataWeeks, people },
-    coaching: { prompts: coachingPrompts },
+    delegation: { window: delegationWindow, bands, bandsDataWeeks, people: named(people, r => r.userId) },
+    coaching: { prompts: named(coachingPrompts, r => r.userId) },
   };
 }

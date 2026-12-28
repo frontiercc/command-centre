@@ -26,6 +26,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { rawAll } from '@/lib/db/raw';
 import { vendorClause } from '@/lib/dashboard/product-sql';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
@@ -75,7 +76,7 @@ const DEPARTMENT = sql`COALESCE(NULLIF(au.department, ''), NULLIF(u.department, 
 
 const people = (column: SQL) => sql`
   LEFT JOIN users u ON u.id = ${column}
-  LEFT JOIN admin_users au ON au.linked_cowork_user_id = ${column}`;
+  ${loginJoinSql(column)}`;
 
 /**
  * Sessions whose last activity falls in [since, until). The vendor narrows it the way the

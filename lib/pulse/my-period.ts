@@ -19,6 +19,7 @@ import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
+import { departmentMembersSql } from '@/lib/pulse/department-members';
 import { vendorClause, workPulseToolClause, personPerProduct } from '@/lib/dashboard/product-sql';
 import { isBuiltInTool } from '@/lib/finance/spend-review-builtins';
 import { categorizeFilePath } from '@/lib/pulse/cowork/file-categories';
@@ -46,12 +47,6 @@ function mondayOf(ts: number): number {
   const d = new Date(ts * 1000);
   const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000;
   return midnight - ((d.getUTCDay() + 6) % 7) * DAY;
-}
-
-/** The person's department's members: the linked admin account's department first, as everywhere else. */
-function deptMembers(dept: string): SQL {
-  return sql`SELECT u.id FROM users u LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id
-             WHERE COALESCE(NULLIF(au.department, ''), u.department) = ${dept}`;
 }
 
 const OUTPUT_KIND: Record<string, string> = {
@@ -153,7 +148,7 @@ export async function buildMyPeriod(opts: {
     const d = await rows<{ people: number | string; real: number | string }>(sql`
       SELECT COUNT(DISTINCT pc.user_id) AS people, SUM(CASE WHEN pc.tier >= 2 THEN 1 ELSE 0 END) AS real
       FROM pulse_classifications pc ${PC_MESSAGE}
-      WHERE pc.classifier_status = 'classified' AND pc.user_id IN (${deptMembers(department)})
+      WHERE pc.classifier_status = 'classified' AND pc.user_id IN (${departmentMembersSql(department)})
         AND cm.occurred_at >= ${start} AND cm.occurred_at < ${end} AND ${msgVendor}`);
     const people = n(d[0]?.people);
     deptAverage = people >= 3 ? n(d[0]?.real) / people : null;
@@ -222,13 +217,13 @@ export async function buildMyPeriod(opts: {
   const toolRows = await rows<{ type: 'skill' | 'connector'; name: string; user_id: string; who: string; c: number | string }>(sql`
     SELECT 'skill' AS type, skill_name AS name, user_id, ${sql.raw(personPerProduct())} AS who, COUNT(*) AS c FROM cowork_skill_invocations
       WHERE occurred_at >= ${start} AND occurred_at < ${end} AND ${toolV}
-        ${group ? sql`` : department ? sql`AND (${whoIn('user_id')} OR user_id IN (${deptMembers(department)}))` : sql``}
+        ${group ? sql`` : department ? sql`AND (${whoIn('user_id')} OR user_id IN (${departmentMembersSql(department)}))` : sql``}
       GROUP BY skill_name, user_id, 4
     UNION ALL
     SELECT 'connector' AS type, mcp_server AS name, user_id, ${sql.raw(personPerProduct())} AS who, COUNT(*) AS c FROM cowork_mcp_invocations
       WHERE occurred_at >= ${start} AND occurred_at < ${end} AND ${toolV}
         AND mcp_server NOT IN ('workspace', 'cowork', 'Claude_in_Chrome')
-        ${group ? sql`` : department ? sql`AND (${whoIn('user_id')} OR user_id IN (${deptMembers(department)}))` : sql``}
+        ${group ? sql`` : department ? sql`AND (${whoIn('user_id')} OR user_id IN (${departmentMembersSql(department)}))` : sql``}
       GROUP BY mcp_server, user_id, 4`);
   const own = new Map<string, number>();
   const others = new Map<string, { type: 'skill' | 'connector'; name: string; people: Set<string> }>();
@@ -240,8 +235,11 @@ export async function buildMyPeriod(opts: {
     e.people.add(r.who);
     others.set(key, e);
   }
-  const untried = [...others.entries()].filter(([k, e]) => !own.has(k) && e.people.size >= 2)
-    .sort((a, b) => b[1].people.size - a[1].people.size).slice(0, 3).map(([, e]) => e);
+  const allUntried = [...others.entries()].filter(([k, e]) => !own.has(k) && e.people.size >= 2)
+    .sort((a, b) => b[1].people.size - a[1].people.size).map(([, e]) => e);
+  // The page lists the three most people use, and counts them all.
+  const untried = allUntried.slice(0, 3);
+  const untriedSkills = allUntried.filter(e => e.type === 'skill').length;
   const library = untried.length === 0 ? [] : await rows<{ id: number | string; name: string; department: string | null }>(sql`
     SELECT id, name, department FROM skill_library_entries
     WHERE name IN (${sql.join(untried.map(t => sql`${t.name}`), sql`, `)})`);
@@ -271,6 +269,7 @@ export async function buildMyPeriod(opts: {
       byKind: [...kinds.entries()].map(([kind, files]) => ({ kind, files })).sort((a, b) => b.files - a.files),
     },
     colleagueTools: untried.map(t => ({ type: t.type, name: t.name, people: t.people.size, libraryId: libId(t.name) })),
+    untriedTools: { skills: untriedSkills, connectors: allUntried.length - untriedSkills },
     ownTools: [...own.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k]) => k.slice(k.indexOf(':') + 1)),
   };
 }

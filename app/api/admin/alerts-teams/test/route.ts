@@ -12,6 +12,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError } from '@/lib/api/errors';
 import { requireAdmin } from '@/lib/auth/admin-auth';
 import { getConfigValue } from '@/lib/config';
+import { messageHubUrl } from '@/lib/hub-url';
 import { renderAlertTeams } from '@/lib/teams/cards';
 import { postToTeamsWebhook } from '@/lib/teams/webhook';
 import type { Alert } from '@/lib/db/queries';
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest) {
   if (!webhookUrl) {
     return NextResponse.json({ error: 'No Teams webhook URL configured. Save one first' }, { status: 400 });
   }
-  const hubUrl = (await getConfigValue('digestHubUrl')) || 'http://localhost:3001';
+  const hubUrl = await messageHubUrl();
   const result = await postToTeamsWebhook(webhookUrl, renderAlertTeams(sampleAlert(), hubUrl));
   if (!result.ok) {
     logError('api/admin/alerts-teams/test', result.error ?? 'Teams post failed');

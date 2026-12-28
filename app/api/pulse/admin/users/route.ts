@@ -8,6 +8,9 @@ import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { keptFigures } from '@/lib/kept-figures';
 import { buildUsersList } from '@/lib/pulse/users-list';
+import { unnamedToColleagues } from '@/lib/pulse/department-members';
+import { ownUserId } from '@/lib/auth/own-user';
+import { getTypedClient } from '@/lib/db/client';
 import { grantPage } from '@/lib/auth/nav-access';
 
 export const dynamic = 'force-dynamic';
@@ -44,7 +47,10 @@ export async function GET(request: NextRequest) {
   const vendor = vendorParam ? await visibleVendor(vendorParam) : 'all';
   // The same for every viewer who reaches this point, so kept and refreshed in the background
   // every few minutes (lib/kept-figures.ts): a visit reads the kept result.
-  return NextResponse.json(await keptFigures(`pulse-users:${deptFilter ?? ''}:${vendor}`, () => buildUsersList(deptFilter, vendor), {
+  const list = await keptFigures(`pulse-users:${deptFilter ?? ''}:${vendor}`, () => buildUsersList(deptFilter, vendor), {
     force: request.nextUrl.searchParams.get('fresh') === '1',
-  }));
+  });
+  if (!isDeptScoped(session.role) || !deptFilter) return NextResponse.json(list);
+  const unnamed = await unnamedToColleagues(await getTypedClient(), deptFilter, await ownUserId(session));
+  return NextResponse.json({ ...list, users: list.users.filter(u => !unnamed.has(u.id)) });
 }

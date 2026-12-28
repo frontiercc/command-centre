@@ -22,8 +22,6 @@ vi.mock('@/lib/config', () => ({
   setConfigValue: vi.fn(),
   getAllConfig: vi.fn(() => ({
     riskTokenMultiplier: 3,
-    riskFileAccessLimit: 50,
-    riskInactivityDays: 14,
     riskSensitivity: 'balanced',
     riskAlertAnomalyEnabled: true,
     riskAlertPolicyEnabled: true,
