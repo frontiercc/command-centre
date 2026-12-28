@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.5 (2026-12-28)
+
+- Bug fix. Departments that are already set stay set, and nobody has to confirm them.
+- Migration 0082.
+
 ## 1.10.4 (2026-12-28)
 
 - Bug fixes. Some figures will change, because they now count more accurately.

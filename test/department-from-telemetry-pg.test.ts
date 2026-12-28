@@ -262,6 +262,48 @@ describe('a department sent by telemetry', () => {
       'm-dir': 'directory', 'm-edited': null, 'm-hand': null, 'm-import': null, 'm-nodept': null, 'm-person-only': 'telemetry', 'm-relinked': 'telemetry', 'm-tel': 'telemetry', 'm-used': null,
     });
   });
+
+  it('migration 0082: a department already set counts as set by hand, and only a new person from then on is unconfirmed', async () => {
+    const add = async (id: string, department: string | null, source: string | null) => {
+      await sql.run('INSERT INTO users (id, email, department, department_source) VALUES (?, ?, ?, ?)', [id, `${id}@old.test.local`, department, source]);
+      await sql.run(`INSERT INTO admin_users (id, email, password_hash, role, department, department_source, linked_cowork_user_id) VALUES (?, ?, '__otel_pending__', 'pulse', ?, ?, ?)`,
+        [id, `${id}@old.test.local`, department, source, id]);
+    };
+    await add('n-older', 'Leadership', null);       // set by hand before the Hub kept a record
+    await add('n-marked', 'Sales', 'telemetry');    // marked by 0077 on a Hub already on 1.10.2 to 1.10.4
+    await add('n-manual', 'Finance', 'manual');
+    await add('n-dir', 'Legal', 'directory');
+    await add('n-none', null, null);
+    // The directory set one of the two records and telemetry reached the other first: both stay the directory's to update.
+    await add('d-login', 'Legal', 'directory');
+    await sql.run(`UPDATE users SET department = 'Sales', department_source = 'telemetry' WHERE id = 'd-login'`);
+    await add('d-record', 'Legal', 'directory');
+    await sql.run(`UPDATE admin_users SET department = 'Sales', department_source = 'telemetry', linked_cowork_user_id = NULL, email = 'D-Record@old.test.local' WHERE id = 'd-record'`);
+
+    // The update as a Hub on 1.10.1 or older runs it: both, one after the other. Twice, to show repeating is safe.
+    const run = async (name: string) => sql.exec(readFileSync(path.join(process.cwd(), 'lib/db/migrations-pg', name), 'utf8'));
+    for (let i = 0; i < 2; i++) {
+      await run('0077_unconfirmed_departments_and_old_reports.sql');
+      await run('0082_departments_already_set.sql');
+    }
+    const want = [
+      { id: 'n-dir', d: 'Legal', s: 'directory' }, { id: 'n-manual', d: 'Finance', s: 'manual' }, { id: 'n-marked', d: 'Sales', s: 'manual' },
+      { id: 'n-none', d: null, s: null }, { id: 'n-older', d: 'Leadership', s: 'manual' },
+    ];
+    for (const table of ['admin_users', 'users']) {
+      expect(await sql.all(`SELECT id, department AS d, department_source AS s FROM ${table} WHERE id LIKE 'n-%' ORDER BY id`)).toEqual(want);
+    }
+    expect(await sql.get(`SELECT count(*)::int AS n FROM admin_users WHERE department_source = 'telemetry'`)).toEqual({ n: 0 });
+    const both = (id: string) => sql.get(`SELECT a.department_source AS login, u.department_source AS record FROM admin_users a JOIN users u ON u.id = a.id WHERE a.id = ?`, [id]);
+    expect(await both('d-login')).toEqual({ login: 'directory', record: null });
+    expect(await both('d-record')).toEqual({ login: null, record: 'directory' });
+
+    // More telemetry from someone already set changes nothing; a new person's own claim still opens nothing.
+    await telemetry('claude-code', 'n-older@old.test.local', 'Sales');
+    expect(await account('n-older@old.test.local')).toMatchObject({ department: 'Leadership', department_source: 'manual' });
+    await telemetry('claude-code', 'brand-new@test.local', 'Leadership');
+    expect(await account('brand-new@test.local')).toMatchObject({ department: 'Leadership', department_source: 'telemetry' });
+  });
 });
 
 describe('people an admin loads by CSV', () => {
