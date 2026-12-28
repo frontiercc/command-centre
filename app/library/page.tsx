@@ -190,12 +190,13 @@ export default function LibraryPage() {
                   skillTotal={lists.skills.length}
                   connectorTotal={lists.connectors.length}
                   connectorAnthropic={lists.anthropicConnectorCount}
+                  since={data.uses_since}
                   onVote={handleVote}
                 />
                 <DeptBreakdown rows={data.dept_breakdown} />
               </div>
               <div className="flex flex-col gap-4 min-w-0">
-                <LeaderboardSidebar users={data.leaderboard} userRank={data.user_rank} />
+                <LeaderboardSidebar users={data.leaderboard} userRank={data.user_rank} since={data.uses_since} />
                 <SkillsToTry skills={data.skills_to_try} />
                 {/* Skills and connectors only one person uses, and claimed ones nobody uses */}
                 <ToolRiskPanels />

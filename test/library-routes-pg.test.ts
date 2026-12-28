@@ -198,6 +198,21 @@ async function runSpec(): Promise<void> {
     // Visible-to-u2 set is brand-review (claimed skill, dept NULL)
     // + slack-connector (unclaimed connector) — legal-contract-review (dept
     // Legal) is excluded from all three.
+    // "New to the board" follows the same rule: the entry created this week
+    // for Legal never reaches an Engineering contributor.
+    expect(wrongDeptBody.recent_entries.map((x: { name: string }) => x.name)).not.toContain('legal-contract-review');
+    expect(browseBody.recent_entries.map((x: { name: string }) => x.name)).toContain('legal-contract-review');
+    // Nor is it named among anyone's most used tools (u5 used it), or anywhere else in the answer.
+    const topOf = (b: { leaderboard: Array<{ user_id: string; top_skills: string[] }> }) => b.leaderboard.find(p => p.user_id === 'u5')!.top_skills;
+    expect(topOf(browseBody)).toEqual(['legal-contract-review']);
+    expect(topOf(wrongDeptBody)).toEqual([]);
+    expect(JSON.stringify(wrongDeptBody)).not.toContain('legal-contract-review');
+    // It lists what is new, not what was edited: brand-review is 30 days old, updated yesterday.
+    expect(browseBody.recent_entries.map((x: { name: string }) => x.name)).not.toContain('brand-review');
+    // The totals say how far back they go, and the leaderboard knows the caller.
+    expect(browseBody.uses_since).toBe(NOW - 10 * DAY);
+    expect(browseBody.user_rank.user_id).toBe('u2');
+    expect(browseBody.has_department).toBe(true);
     expect(wrongDeptBody.stats.skill_count).toBe(1);
     expect(wrongDeptBody.capability.total).toBe(2);
     expect(wrongDeptBody.capability.claimed).toBe(1);
@@ -206,6 +221,7 @@ async function runSpec(): Promise<void> {
     const rightDeptRes = await libraryGET(makeRequest('/api/library?source=org'));
     const rightDeptBody = await rightDeptRes.json();
     expect(rightDeptBody.entries.find((x: { name: string }) => x.name === 'legal-contract-review')).toBeDefined();
+    expect(rightDeptBody.recent_entries.map((x: { name: string }) => x.name)).toContain('legal-contract-review');
 
     // "The caller's department" is the UNION of
     // session.department (admin_users) and the caller's users-table
@@ -390,6 +406,7 @@ async function runSpec(): Promise<void> {
     expect(detailBody.stats.week_count).toBe(2);
     expect(detailBody.stats.prev_week_count).toBe(1);
     expect(detailBody.stats.distinct_users).toBe(2);
+    expect(detailBody.stats.uses_since).toBe(NOW - 10 * DAY);
     expect(detailBody.stats.vote_count).toBe(1);
     expect(detailBody.stats.user_voted).toBe(true);
     expect(detailBody.stats.agent_chained_pct).toBe(Math.round((1 / 3) * 100));

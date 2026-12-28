@@ -49,11 +49,15 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  if (!(await requireAdmin(request))) {
+  const admin = await requireAdmin(request);
+  if (!admin) {
     return NextResponse.json({ error: 'Forbidden: admin role required' }, { status: 403 });
   }
   const body = await request.json();
-  const { id, status, resolved_by, bulk_from, category } = body;
+  const { id, status, bulk_from, category } = body;
+  // Who did it is the signed-in admin, never a value the request supplies.
+  const by = admin.userId;
+  const log = (detail: string) => logAccess({ actorId: admin.userId!, actorEmail: admin.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'alerts', action: 'WRITE', outcome: 'success', detail });
 
   const validStatuses = ['open', 'acknowledged', 'resolved', 'dismissed'];
   if (!status || !validStatuses.includes(status)) {
@@ -66,7 +70,10 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: `Invalid bulk_from status` }, { status: 400 });
     }
     const types = await typesForCategoryParam(category);
-    const updated = await bulkUpdateAlertStatus(bulk_from, status, resolved_by, types ?? undefined);
+    // A category nobody knows must not read as "every category".
+    if (category && !types) return NextResponse.json({ error: 'Unknown category' }, { status: 400 });
+    const updated = await bulkUpdateAlertStatus(bulk_from, status, by, types ?? undefined);
+    await log(`bulk from=${bulk_from} to=${status} category=${category || 'all'} count=${updated}`);
     return NextResponse.json({ ok: true, updated });
   }
 
@@ -80,16 +87,18 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Alert not found' }, { status: 404 });
   }
 
-  await updateAlertStatus(id, status, resolved_by);
-  const adminSession = await getAdminSession(request);
-  await logAccess({ actorId: adminSession.userId!, actorEmail: adminSession.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'alerts', action: 'WRITE', outcome: 'success', detail: `id=${id} status=${status}` });
+  await updateAlertStatus(id, status, by);
+  await log(`id=${id} status=${status}`);
   return NextResponse.json({ ok: true });
 }
 
+/** Deletes every resolved and dismissed alert, whatever its category. */
 export async function DELETE(request: NextRequest) {
-  if (!(await requireAdmin(request))) {
+  const admin = await requireAdmin(request);
+  if (!admin) {
     return NextResponse.json({ error: 'Forbidden: admin role required' }, { status: 403 });
   }
   const deleted = await deleteClosedAlerts();
+  await logAccess({ actorId: admin.userId!, actorEmail: admin.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'alerts', action: 'DELETE', outcome: 'success', detail: `all resolved and dismissed, every category: count=${deleted}` });
   return NextResponse.json({ ok: true, deleted });
 }

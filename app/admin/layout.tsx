@@ -8,6 +8,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useOpenAiOnly } from '@/components/shared/VendorSwitch';
 import { sharedGet } from '@/components/shared/shared-get';
+import { NAV_PAGES, navKeyForPath } from '@/lib/auth/nav-catalogue';
 
 const adminNavItems = [
   { href: '/admin/overview', label: 'Overview' },
@@ -29,6 +30,14 @@ const adminNavItems = [
   { href: '/admin/data', label: 'Data' },
   { href: '/admin/system', label: 'System' },
 ];
+
+/** Where to send someone whose role doesn't include this Admin page: one it does include. */
+function pageTheyHave(role: string, mine: string[], pages: string[] | null): string {
+  if (mine[0]) return mine[0];
+  const own = role === 'code' ? '/pulse/code/me' : '/pulse/me';
+  if (!pages) return own;
+  return [own, '/pulse/code/me', ...NAV_PAGES.map(p => p.href)].find(href => href && pages.includes(navKeyForPath(href) ?? '')) ?? own;
+}
 
 const authPages = ['/admin/login', '/admin/setup', '/admin/reset-password'];
 
@@ -94,7 +103,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           } else {
             setAccessDenied(true);
             setLoading(false);
-            setTimeout(() => router.replace(role === 'code' ? '/pulse/code/me' : '/pulse/me'), 2500);
+            setTimeout(() => router.replace(pageTheyHave(role, mine, pages)), 2500);
           }
         } else {
           setUser({ username: data.user.email, role: data.user.role });
@@ -128,9 +137,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
             </svg>
           </div>
-          <h2 className="m-0 mb-1.5 text-[#0A0A0A] text-[16px] font-semibold">Admin access required</h2>
-          <p className="m-0 mb-1 text-[#666666] text-[14px]">You don&apos;t have permission to access the admin area.</p>
-          <p className="m-0 text-[#8F8F8F] text-[13px]">Redirecting you to your Pulse&hellip;</p>
+          <h2 className="m-0 mb-1.5 text-[#0A0A0A] text-[16px] font-semibold">Your role doesn&apos;t include this page</h2>
+          <p className="m-0 mb-1 text-[#666666] text-[14px]">Ask an admin if you need it.</p>
+          <p className="m-0 text-[#8F8F8F] text-[13px]">Taking you to a page you have&hellip;</p>
         </div>
       </div>
     );

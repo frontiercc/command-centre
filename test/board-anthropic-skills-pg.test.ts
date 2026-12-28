@@ -3,7 +3,7 @@
 
 // Anthropic's own skills on the S&C Board: each "Explore from Anthropic" card
 // shows its uses and the people who used them, the same all-time counts as
-// the Board's other cards, or "Not used yet". They are not the organisation's
+// the Board's other cards, or "No use on record". They are not the organisation's
 // to claim, so they stay out of its skill count and its skills to try.
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -21,10 +21,10 @@ const NOW = Math.floor(Date.now() / 1000);
 let cleanup: () => Promise<void>;
 
 describe('anthropicUsesLine', () => {
-  it('gives uses and people, or Not used yet', () => {
+  it('gives uses and people, or No use on record', () => {
     expect(anthropicUsesLine({ invocation_count: 217, user_count: 59 })).toBe('217 uses · 59 people');
     expect(anthropicUsesLine({ invocation_count: 1, user_count: 1 })).toBe('1 use · 1 person');
-    expect(anthropicUsesLine({ invocation_count: 0, user_count: 0 })).toBe('Not used yet');
+    expect(anthropicUsesLine({ invocation_count: 0, user_count: 0 })).toBe('No use on record');
   });
 });
 
@@ -68,7 +68,7 @@ describe('S&C Board: Anthropic skills', () => {
     expect(by.get('doc-coauthoring')).toMatchObject({ source: 'anthropic', invocation_count: 3, user_count: 2 });
     expect(anthropicUsesLine(by.get('doc-coauthoring')!)).toBe('3 uses · 2 people');
     expect(by.get('anthropic-skills:pdf')).toMatchObject({ source: 'anthropic', invocation_count: 0, user_count: 0 });
-    expect(anthropicUsesLine(by.get('anthropic-skills:pdf')!)).toBe('Not used yet');
+    expect(anthropicUsesLine(by.get('anthropic-skills:pdf')!)).toBe('No use on record');
   });
 
   it("keeps Anthropic skills out of the organisation's skill count and skills to try", async () => {

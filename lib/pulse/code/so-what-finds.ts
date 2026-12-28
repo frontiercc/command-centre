@@ -17,6 +17,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
 import { codeSessionVendorClause } from '@/lib/dashboard/product-sql';
 import { likeForLike, overallAverage, pickTools, type ByTool } from '@/lib/pulse/like-for-like';
@@ -236,7 +237,7 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
     FROM code_session_classifications csc
     JOIN code_session_stats css ON css.session_id = csc.session_id
     LEFT JOIN users u ON u.id = csc.user_id
-    LEFT JOIN admin_users au ON au.linked_cowork_user_id = csc.user_id
+    ${loginJoinSql(sql`csc.user_id`)}
     WHERE csc.status = 'classified' AND css.last_at >= ${since}
       AND csc.work_type <> ${AUTOMATED_WORK_TYPE}
       AND ${codeSessionVendor(sql`css.session_id`, vendor)}

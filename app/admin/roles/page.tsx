@@ -12,7 +12,8 @@ import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { useToast } from '@/components/shared/ToastProvider';
 import { PageBody, Panel, B, T, Tag, Muted, Notice, cx } from '@/components/precision/ui';
 import { Field } from '@/components/admin/precision-admin';
-import { BASE_ROLE_NAMES, NAV_PAGES, baseReaches, type BaseRole } from '@/lib/auth/nav-catalogue';
+import { departmentRoleQuestion, type RoleChange } from '@/lib/auth/role-changes';
+import { BASE_ROLE_NAMES, NAV_PAGES, PROMPT_TEXT, addedPageNote, baseReaches, promptTextNote, type BaseRole } from '@/lib/auth/nav-catalogue';
 
 interface Role {
   key: string;
@@ -84,7 +85,7 @@ export default function RolesAdminPage() {
 
   const remove = async (role: Role) => {
     const back = BASE_ROLE_NAMES[role.base];
-    if (!window.confirm(`Delete "${role.name}"? People with this role go back to ${back}, and departments using it lose their role.`)) return;
+    if (!window.confirm(`Delete "${role.name}"? People given this role go back to ${back}.${role.departments.length > 0 ? ` ${role.departments.join(', ')} will have no role, so people who follow ${role.departments.length === 1 ? 'that department' : 'those departments'} go back to their own starting role, usually ${BASE_ROLE_NAMES.pulse}.` : ''}`)) return;
     const res = await fetch(`/api/admin/roles?key=${encodeURIComponent(role.key)}`, { method: 'DELETE' });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) { showToast(d.message || 'Could not delete the role.', 'error'); return; }
@@ -116,6 +117,12 @@ export default function RolesAdminPage() {
   };
 
   const setDepartmentRole = async (department: string, roleKey: string) => {
+    // Who it would change is asked of the server, so the question carries the real number.
+    const ask = await fetch(`/api/admin/roles/departments?${new URLSearchParams({ department, roleKey })}`).catch(() => null);
+    const impact: { changes?: RoleChange[]; unconfirmed?: number; message?: string } = await ask?.json().catch(() => ({})) ?? {};
+    if (!ask?.ok || !impact.changes) { showToast(impact.message || 'Could not check whose role would change. Nothing has been changed.', 'error'); return; }
+    const roleName = roleKey ? data?.roles.find(r => r.key === roleKey)?.name ?? roleKey : null;
+    if (!window.confirm(departmentRoleQuestion({ department, roleName, changes: impact.changes, unconfirmed: impact.unconfirmed ?? 0 }))) return;
     const res = await fetch('/api/admin/roles/departments', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -199,7 +206,7 @@ export default function RolesAdminPage() {
           </div>
         </Panel>
 
-        <Panel title="Department roles" subtitle="People who follow their department get its role." flush>
+        <Panel title="Department roles" subtitle="People who follow their department get its role, once their department is confirmed on Admin → Access & Keys." flush>
           {data.departments.length === 0 ? (
             <div className="px-4 py-3"><Muted>No departments yet.</Muted></div>
           ) : (
@@ -268,10 +275,16 @@ function RoleEditor({ role, off, onOff, extra, onExtra, name, onName, saving, on
             <legend className="text-[13px] font-medium text-[#666666] mb-1">{g}</legend>
             {pages.filter(p => p.group === g).map(p => {
               const isOn = isOnFor(p.key);
+              const note = !isOn ? null : p.key === PROMPT_TEXT
+                ? promptTextNote(role.base, pages.filter(x => isOnFor(x.key)).map(x => x.key))
+                : addedPageNote(role.base, p.key);
               return (
-                <label key={p.key} className="flex items-center gap-2 text-[14px] text-[#0A0A0A] cursor-pointer">
-                  <input type="checkbox" checked={isOn} onChange={() => toggle(p.key, isOn)} className="h-4 w-4 accent-[#0A0A0A]" />
-                  {p.label}
+                <label key={p.key} className="flex items-start gap-2 text-[14px] text-[#0A0A0A] cursor-pointer">
+                  <input type="checkbox" checked={isOn} onChange={() => toggle(p.key, isOn)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#0A0A0A]" />
+                  <span>
+                    {p.label}
+                    {note && <span className="block text-[13px] text-[#B54708] leading-5">{note}</span>}
+                  </span>
                 </label>
               );
             })}

@@ -17,6 +17,8 @@ export interface AnthropicCostData {
   source: 'live' | 'mock' | 'none';
   byProduct: Array<{ product: string; usd: number }>;
   byPerson: Array<{ userId: string; email: string | null; name: string | null; deleted: boolean; usd: number; byProduct: Array<{ product: string; usd: number }> }>;
+  /** Someone excluded from monitoring has cost this month and is not in byPerson. */
+  peopleLeftOut?: boolean;
 }
 
 /** Anthropic's product values, in plain names. An unknown value is shown as sent. */
@@ -59,6 +61,8 @@ export default function AnthropicCostPanel({ data, month, alone = false }: {
     );
   }
   const demo = data.source === 'mock' ? <Tag tone="warn">Demo data</Tag> : undefined;
+  const leftOut = data.peopleLeftOut
+    ? <p className="m-0 px-4 py-2.5 border-t border-[#F2F2F2] text-[13px] text-[#8F8F8F]">People excluded from monitoring are not listed; the totals include them.</p> : null;
   if (data.byProduct.length === 0) {
     return <Panel title={title} badge={demo} subtitle={subtitle}><Muted>Anthropic reports no cost for {month ?? 'this month yet'}.</Muted></Panel>;
   }
@@ -97,7 +101,7 @@ export default function AnthropicCostPanel({ data, month, alone = false }: {
       </Panel>
 
       <Panel title="By person" badge={demo} subtitle={subtitle} flush>
-        {data.byPerson.length === 0 ? (
+        {data.byPerson.length === 0 && data.peopleLeftOut ? null : data.byPerson.length === 0 ? (
           <div className="p-3"><Muted>Anthropic reports no cost by person for {month ?? 'this month'}.</Muted></div>
         ) : (
           <>
@@ -134,6 +138,7 @@ export default function AnthropicCostPanel({ data, month, alone = false }: {
             )}
           </>
         )}
+        {leftOut}
       </Panel>
     </div>
   );

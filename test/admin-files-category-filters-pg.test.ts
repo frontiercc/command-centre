@@ -14,12 +14,15 @@ vi.mock('@/lib/auth/admin-auth', async (orig) => ({
 
 const NOW = Math.floor(Date.now() / 1000);
 let cleanup: () => Promise<void>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let db: any;
 
 beforeAll(async () => {
   const h = await createTestDbClient();
   cleanup = h.cleanup;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const client: any = h.client;
+  db = client;
   const { schema } = await import('@/lib/db/schema');
   await client.insert(schema.users).values([{ id: 'u1', email: 'a@test.com' }]);
   const session = (id: string, source: string, files: string[]) => ({ id, conversation_id: id, org_id: 'o', user_id: 'u1', source, started_at: NOW - 3600, files_uploaded: JSON.stringify(files) });
@@ -48,5 +51,28 @@ describe('GET /api/admin/files, files by category', () => {
   });
   it('follows both together', async () => {
     expect(await mix('?product=chatgpt_chat&search=budget')).toEqual({ listed: 1, counted: 1, counts: { 'Documents & reports': 1 } });
+  });
+});
+
+describe('GET /api/admin/files, more files than the list shows', () => {
+  it('finds an older file by name, and says when the list is cut', async () => {
+    const { schema } = await import('@/lib/db/schema');
+    const { GET } = await import('../app/api/admin/files/route');
+    const get = async (q: string) => (await GET(new NextRequest(`http://localhost/api/admin/files${q}`))).json() as Promise<{ files: Array<{ filename: string }>; cut: boolean }>;
+    expect((await get('')).cut).toBe(false);
+    const row = (id: string, at: number, files: string[]) => ({ id, conversation_id: id, org_id: 'o', user_id: 'u1', source: 'otel', started_at: at, files_uploaded: JSON.stringify(files) });
+    await db.insert(schema.coworkSessions).values([
+      row('old', NOW - 5 * 86400, ['Q3 "final"_100%.pdf']),
+      ...Array.from({ length: 510 }, (_, i) => row(`n${i}`, NOW - 60 - i, [`note-${i}.txt`])),
+    ]);
+    const all = await get('');
+    expect(all.cut).toBe(true);
+    expect(all.files.map(f => f.filename)).not.toContain('Q3 "final"_100%.pdf');
+    // Quotes, underscores and percent signs are searched for as they are.
+    for (const q of ['q3 "FINAL"', '_100%']) {
+      const found = await get(`?search=${encodeURIComponent(q)}`);
+      expect(found.files.map(f => f.filename)).toEqual(['Q3 "final"_100%.pdf']);
+      expect(found.cut).toBe(false);
+    }
   });
 });

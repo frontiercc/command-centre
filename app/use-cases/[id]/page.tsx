@@ -16,6 +16,7 @@ import { buildActivateEvidenceLine, tierDepthLabel, humaniseMatchedSignals } fro
 import { PageBody, Toolbar, Panel, PanelFoot, SubHead, T, Tag, Pill, B, Notice, Empty, Muted, cx, LOAD_FAILED } from '@/components/precision/ui';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { labelForUseCaseSurface } from '@/lib/usecases/dept-boxes';
+import { DepartmentPicker, ProductPicker, useRealDepartments } from '@/components/usecases/ScopeFields';
 import { sharedGet } from '@/components/shared/shared-get';
 import { sortByLabel } from '@/lib/ui/alphabetical';
 import { pageRole } from '@/lib/auth/nav-catalogue';
@@ -59,6 +60,10 @@ interface UseCase {
   impactSummary: ImpactSummary;
   liveEvidence: ActivateEvidence | null;
   skillDraft?: SkillDraftView | null;
+  /** Whether finished sessions are being read: not with content analysis off, or with no Claude connected. */
+  judging?: 'on' | 'content_off' | 'no_claude';
+  /** Another live use case is judged on some of the same sessions, so archiving this one has them read again. */
+  sharesSessionsWithOthers?: boolean;
 }
 
 interface ActivateEvidence {
@@ -123,6 +128,14 @@ export default function UseCaseDetailPage() {
   const [notEnabled, setNotEnabled] = useState(false);
   const [missing, setMissing] = useState(false);
 
+  const realDepartments = useRealDepartments();
+  const [editingAbout, setEditingAbout] = useState(false);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [departments, setDepartments] = useState<string[]>([]);
+  const [surfaces, setSurfaces] = useState<string[]>([]);
+  const [savingAbout, setSavingAbout] = useState(false);
+
   const [editingRule, setEditingRule] = useState(false);
   const [keywords, setKeywords] = useState('');
   const [skills, setSkills] = useState('');
@@ -169,14 +182,9 @@ export default function UseCaseDetailPage() {
         return r.json();
       })
       .then((data: UseCase) => {
+        // The edit fields are filled when an editor is opened, never here: reloading after another
+        // change must not wipe what is being typed.
         setUc(data);
-        setKeywords(data.keywords.join(', '));
-        setSkills(data.skills.join(', '));
-        setConnectors(data.connectors.join(', '));
-        setPainPoint(data.painPoint ?? '');
-        setValueHypothesis(data.valueHypothesis ?? '');
-        setBaselineNote(data.baselineNote ?? '');
-        setKpiNote(data.kpiNote ?? '');
       })
       .catch(e => { if (e.message !== 'not enabled') setError(e.message); });
   }, [id]);
@@ -210,6 +218,51 @@ export default function UseCaseDetailPage() {
       .then(setUsers)
       .catch(() => setUsers([]));
   }, [checked]);
+
+  // Each editor starts from what is saved, so text left behind by Cancel never comes back.
+  const editAbout = () => {
+    if (!uc) return;
+    setTitle(uc.title);
+    setDescription(uc.description ?? '');
+    setDepartments(uc.departments);
+    setSurfaces(uc.surfaces);
+    setEditingAbout(true);
+  };
+  const editRule = () => {
+    if (!uc) return;
+    setKeywords(uc.keywords.join(', '));
+    setSkills(uc.skills.join(', '));
+    setConnectors(uc.connectors.join(', '));
+    setEditingRule(true);
+  };
+  const editCanvas = () => {
+    if (!uc) return;
+    setPainPoint(uc.painPoint ?? '');
+    setValueHypothesis(uc.valueHypothesis ?? '');
+    setBaselineNote(uc.baselineNote ?? '');
+    setKpiNote(uc.kpiNote ?? '');
+    setEditingCanvas(true);
+  };
+
+  const handleSaveAbout = async () => {
+    if (!uc) return;
+    setSavingAbout(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/use-cases/${encodeURIComponent(uc.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: title.trim(), description: description.trim(), departments, surfaces }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Save failed');
+      setEditingAbout(false);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Save failed');
+    } finally {
+      setSavingAbout(false);
+    }
+  };
 
   const handleSaveRule = async () => {
     if (!uc) return;
@@ -327,8 +380,8 @@ export default function UseCaseDetailPage() {
     if (!uc) return;
     const archiving_ = uc.status !== 'archived';
     const confirmMsg = archiving_
-      ? `Archive "${uc.title}"? It will be hidden from the register by default.`
-      : `Un-archive "${uc.title}"? It will return to Confirmed.`;
+      ? `Archive "${uc.title}"? It is hidden from the register by default, and sessions stop being judged against it. Its history so far is kept.${uc.judging === 'on' && uc.sharesSessionsWithOthers ? ' Claude will re-read its last 13 weeks of sessions for the other use cases, which uses your Claude budget.' : ''}`
+      : `Un-archive "${uc.title}"? It returns to Confirmed with the history it still has, and sessions are judged against it again.${uc.judging === 'on' ? ' Claude will re-read the last 13 weeks of sessions, which uses your Claude budget.' : ''}`;
     if (!window.confirm(confirmMsg)) return;
 
     setArchiving(true);
@@ -378,7 +431,7 @@ export default function UseCaseDetailPage() {
         <TopBar title="Use Case" />
         <PageBody>
           <Empty title="Use Cases is not enabled on this instance">
-            An admin can enable it under Admin → System.
+            An admin can enable it under Admin → Use Cases.
           </Empty>
         </PageBody>
       </>
@@ -402,8 +455,11 @@ export default function UseCaseDetailPage() {
   const lifecyclePill = uc.lifecycle ? LIFECYCLE_PILL[uc.lifecycle] : undefined;
   const weeks = uc.weeks ?? [];
   const sparklineData = weeks.map(w => w.matchedMessages + w.sessionCount);
-  // Fall back to the stored snapshot only for an old cached client response
-  // that predates the liveEvidence field — a freshly-fetched uc always has it.
+  // Why no new activity can arrive, when it can't.
+  const notJudged = uc.status === 'archived' ? 'This use case is archived, so sessions are not judged against it.'
+    : uc.judging === 'content_off' ? 'Content analysis is switched off (Admin → Use Cases), so sessions are not being judged. Only those that run this use case’s own skill count.'
+      : uc.judging === 'no_claude' ? 'Claude is not connected (Admin → Access & Keys), so sessions are not being judged. Only those that run this use case’s own skill count.'
+        : null;
   const evidence = uc.liveEvidence ?? (uc.activateResult as ActivateEvidence | null);
 
   return (
@@ -435,7 +491,41 @@ export default function UseCaseDetailPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-4 items-start">
           <div className="flex flex-col gap-4 min-w-0">
-            <Panel title="About">
+            <Panel
+              title="About"
+              right={!editingAbout ? <button type="button" onClick={editAbout} className={B.link}>Edit</button> : undefined}
+            >
+              {editingAbout ? (
+                <div className="flex flex-col gap-3">
+                  <div>
+                    <label htmlFor="uc-edit-title" className={labelCls}>Title</label>
+                    <input id="uc-edit-title" value={title} onChange={e => setTitle(e.target.value)} className={inputCls} />
+                  </div>
+                  <div>
+                    <label htmlFor="uc-edit-desc" className={labelCls}>Description</label>
+                    <textarea id="uc-edit-desc" value={description} onChange={e => setDescription(e.target.value)} rows={4} className={inputCls} />
+                    <p className="m-0 mt-1 text-[13px] text-[#8F8F8F]">What the work is about and what it produces: it is what sessions are judged against.</p>
+                  </div>
+                  <div>
+                    <label htmlFor="uc-edit-depts" className={labelCls}>Departments</label>
+                    <DepartmentPicker id="uc-edit-depts" value={departments} onChange={setDepartments} real={realDepartments} />
+                  </div>
+                  <fieldset className="m-0 p-0 border-0">
+                    <legend className={labelCls}>Products</legend>
+                    <ProductPicker value={surfaces} onChange={setSurfaces} connected={connected} />
+                    <p className="m-0 mt-1 text-[13px] text-[#8F8F8F]">With none ticked, it applies to every product.</p>
+                  </fieldset>
+                  {uc.judging === 'on' && uc.status !== 'archived' && (
+                    <p className="m-0 text-[13px] text-[#8A5300]">Saving re-reads the last 13 weeks of sessions, so the figures can change.</p>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={handleSaveAbout} disabled={savingAbout || !title.trim() || !description.trim()} className={B.primary}>
+                      {savingAbout ? 'Saving...' : 'Save'}
+                    </button>
+                    <button type="button" onClick={() => setEditingAbout(false)} disabled={savingAbout} className={B.secondary}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
               <div className="flex flex-col gap-3">
                 {uc.description ? (
                   <p className="m-0 text-[14px] leading-6 text-[#333333]">{uc.description}</p>
@@ -457,13 +547,14 @@ export default function UseCaseDetailPage() {
                   </div>
                 )}
               </div>
+              )}
             </Panel>
 
             <ImpactPanel impact={uc.impact} summary={uc.impactSummary} useCaseId={uc.id} canRegenerate={true} />
 
             <Panel title="Weekly activity" right={<Tag tone="measured">Measured</Tag>} flush={weeks.length > 0}>
               {weeks.length === 0 ? (
-                <Muted>No tracked weeks yet. Tracking is automatic, and weekly activity appears once matching work is seen.</Muted>
+                <Muted>No tracked weeks yet. {notJudged ?? 'Tracking is automatic, and weekly activity appears once matching work is seen.'}</Muted>
               ) : (
                 <>
                   <div className="px-4 pt-3 pb-2">
@@ -577,22 +668,22 @@ export default function UseCaseDetailPage() {
                 {evidence && !evidence.seen && (
                   <Notice tone="warn" title="Not seen yet.">
                     <span className="block mt-1 text-[13px]">
-                      No session in the last {evidence.windowDays} days was judged to be this work. Finished sessions are read every hour, and a newly confirmed use case is checked against the last 13 weeks, so this fills in on its own.
+                      No session in the last {evidence.windowDays} days was judged to be this work. {notJudged ?? 'Finished sessions are read every hour, and a newly confirmed use case is checked against the last 13 weeks, so this fills in on its own.'}
                     </span>
                   </Notice>
                 )}
 
                 {!evidence && <Muted>Not measured yet.</Muted>}
               </div>
-              <PanelFoot>Claude reads each finished session and judges which use cases it is doing. Tools and the clues below inform that judgement; on their own they never count.</PanelFoot>
+              <PanelFoot>{notJudged ?? 'Claude reads each finished session and judges which use cases it is doing. The tools used and the phrases below inform that judgement; on their own they do not count, but a session that runs this use case’s own downloaded skill does.'}</PanelFoot>
             </Panel>
 
             <Panel
               id="matching-rule-card"
               title="Clues"
-              subtitle="Phrases, skills and connectors that help recognise this work"
+              subtitle="Phrases people use for this work, and the skills and connectors it involves"
               right={!editingRule ? (
-                <button type="button" onClick={() => setEditingRule(true)} className={B.link}>Edit</button>
+                <button type="button" onClick={editRule} className={B.link}>Edit</button>
               ) : undefined}
             >
               {!editingRule ? (
@@ -602,9 +693,9 @@ export default function UseCaseDetailPage() {
                   <RuleRow label="Connectors" values={uc.connectors} />
                   {uc.taskTypes.length > 0 && <RuleRow label="Task types" values={uc.taskTypes} />}
                   {!uc.description?.trim() && (
-                    <p className="m-0 text-[13px] text-[#B54708]">Add a description of the work: it is what sessions are judged against.</p>
+                    <p className="m-0 text-[13px] text-[#B54708]">Add a description of the work under About: it is what sessions are judged against.</p>
                   )}
-                  <p className="m-0 text-[13px] text-[#8F8F8F]">Optional. They help the judge; a session never counts just because one appears.</p>
+                  <p className="m-0 text-[13px] text-[#8F8F8F]">Optional. The phrases help recognise the work; a session does not count just because one appears. Skills and connectors are for the record, except a skill downloaded from this page: running it counts.</p>
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
@@ -637,7 +728,7 @@ export default function UseCaseDetailPage() {
               <Panel
                 title="Canvas"
                 right={!editingCanvas ? (
-                  <button type="button" onClick={() => setEditingCanvas(true)} className={B.link}>Edit</button>
+                  <button type="button" onClick={editCanvas} className={B.link}>Edit</button>
                 ) : undefined}
               >
                 {!editingCanvas ? (

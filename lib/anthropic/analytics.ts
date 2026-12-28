@@ -32,6 +32,7 @@ import { sql, eq } from 'drizzle-orm';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { v4 as uuidv4 } from 'uuid';
 import { withBackoff } from '@/lib/ingestion/scheduler';
+import { loadExcludedEmails } from '@/lib/ingestion/excluded-emails';
 
 type TypedClient = Awaited<ReturnType<typeof getTypedClient>>;
 
@@ -201,6 +202,8 @@ export async function ingestAnalyticsSnapshots(): Promise<{
   const client = await getTypedClient();
   let totalUpserted = 0;
   const errors: string[] = [];
+  // People on the Admin → Ingestion exclusion list: no person record, no daily activity.
+  const excluded = await loadExcludedEmails();
 
   // Determine date range: from last ingested date to (today - 3 days)
   const lastDate = await getConfigValue('analyticsLastDate');
@@ -234,6 +237,7 @@ export async function ingestAnalyticsSnapshots(): Promise<{
         await withTx(client, async (tx) => {
           const nowS = Math.floor(Date.now() / 1000); // app clock
           for (const activity of response.data) {
+            if (excluded.has((activity.user.email_address ?? '').trim().toLowerCase())) continue;
             const resolvedUserId = await upsertUser(tx, activity.user.id, activity.user.email_address, nowS);
 
             const chat = activity.chat_metrics ?? {};

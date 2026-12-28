@@ -16,6 +16,9 @@ import { FILE_PRODUCTS, fileProductExpr, fileProductLabel, fileProductOf, isFile
 
 export const dynamic = 'force-dynamic';
 
+/** Conversations listed at once, newest first; the page says when there are more. */
+const LISTED = 500;
+
 export interface FileUploadRow {
   session_id: string;
   started_at: number;
@@ -60,7 +63,11 @@ export async function GET(request: NextRequest) {
   if (userId) conditions.push(eq(cs.user_id, userId));
   if (product) conditions.push(sql`${sql.raw(fileProductExpr('cowork_sessions.'))} = ${product}`);
 
-  const rows = await client
+  // Searched in the database, so a file in an older conversation is found too. The names are stored as
+  // JSON text, so the search is written the same way, with LIKE's own wildcards taken literally.
+  if (search) conditions.push(sql`${cs.files_uploaded} ILIKE ${`%${JSON.stringify(search).slice(1, -1).replace(/[\\%_]/g, '\\$&')}%`}`);
+
+  const found = await client
     .select({
       session_id: cs.id,
       started_at: cs.started_at,
@@ -77,7 +84,9 @@ export async function GET(request: NextRequest) {
     .leftJoin(u, eq(u.id, cs.user_id))
     .where(and(...conditions))
     .orderBy(desc(cs.started_at))
-    .limit(500);
+    .limit(LISTED + 1);
+  const cut = found.length > LISTED;
+  const rows = found.slice(0, LISTED);
 
   // Explode JSON arrays into one row per file
   const files: FileUploadRow[] = [];
@@ -128,5 +137,5 @@ export async function GET(request: NextRequest) {
     console.error('[admin/files] file category mix failed', e);
   }
 
-  return NextResponse.json({ files, depts, products, total: files.length, fileCategoryMix });
+  return NextResponse.json({ files, depts, products, total: files.length, cut, fileCategoryMix });
 }

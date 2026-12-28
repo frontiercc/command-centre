@@ -56,7 +56,7 @@ export default function GeneralPanel({ config }: { config: LoadedConfig }) {
             placeholder="Your organisation name (used in reports)"
           />
         </Field>
-        <Field label="Ingest interval (seconds)">
+        <Field label="Background job interval (seconds)" hint="How often the Hub looks for background jobs that are due, such as syncs and daily summaries. Telemetry arrives by itself, whatever this is set to.">
           <input
             type="number"
             value={ingestIntervalSeconds}

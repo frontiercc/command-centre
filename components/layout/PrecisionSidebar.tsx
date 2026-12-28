@@ -93,7 +93,7 @@ function initialsOf(name: string, email: string): string {
 }
 
 const ROLE_LABEL: Record<string, string> = {
-  admin: 'Admin', manager: 'Manager', viewer: 'Viewer', pulse: 'Member', cowork: 'Member', code: 'Member', demo: 'Demo',
+  admin: 'Admin', manager: 'Manager', viewer: 'Viewer', pulse: 'Pulse', cowork: 'Work Pulse', code: 'Developer Pulse', demo: 'Demo',
 };
 
 export default function PrecisionSidebar(p: PrecisionSidebarProps) {

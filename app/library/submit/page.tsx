@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
-import { PageBody, Toolbar, Panel, Strip, Figure, Tag, B, Segmented, Notice, cx } from '@/components/precision/ui';
+import { PageBody, Toolbar, Panel, Strip, Figure, B, Segmented, Notice, cx } from '@/components/precision/ui';
 
 const FIELD_LABEL = 'block text-[13px] font-medium text-[#4D4D4D] mb-1';
 const FIELD_HINT = 'ml-1 font-normal text-[#8F8F8F]';
@@ -16,8 +16,7 @@ const FIELD_HINT = 'ml-1 font-normal text-[#8F8F8F]';
 interface InvocationStats {
   invocation_count: number;
   user_count: number;
-  days_since_first: number;
-  agent_chained_pct: number;
+  days_on_board: number;
 }
 
 export default function LibrarySubmitPage() {
@@ -43,14 +42,17 @@ export default function LibrarySubmitPage() {
     fetch(`/api/library?q=${encodeURIComponent(prefilledName)}&claimed=false`)
       .then(r => r.ok ? r.json() : Promise.reject())
       .then(data => {
-        const entry = data.entries?.find((e: { name: string; invocation_count: number; user_count: number; created_at: number; stats?: { agent_chained_pct: number } }) => e.name === prefilledName);
+        const entry = data.entries?.find((e: { name: string; invocation_count: number; user_count: number; created_at: number }) => e.name === prefilledName);
         if (entry) {
           setStats({
             invocation_count:   entry.invocation_count,
             user_count:         entry.user_count,
-            days_since_first:   Math.floor((now - (entry.created_at ?? now)) / 86400),
-            agent_chained_pct:  entry.stats?.agent_chained_pct ?? 0,
+            days_on_board:      Math.floor((now - (entry.created_at ?? now)) / 86400),
           });
+          // What the entry already says, so claiming it never blanks it.
+          setDescription(d => d || (entry.description ?? ''));
+          setInstallGuide(g => g || (entry.install_guide ?? ''));
+          setSourceUrl(u => u || (entry.source_url ?? ''));
         }
       })
       .catch(() => {});
@@ -101,11 +103,10 @@ export default function LibrarySubmitPage() {
         <div className="max-w-[760px] w-full flex flex-col gap-4">
           {/* Invocation stats (claim mode only) */}
           {isClaim && stats && (
-            <Strip cols={4}>
+            <Strip cols={3}>
               <Figure label="Invocations" value={stats.invocation_count.toLocaleString()} />
-              <Figure label="Teammates using it" value={stats.user_count.toLocaleString()} />
-              <Figure label="Days since first use" value={stats.days_since_first.toLocaleString()} />
-              <Figure label="Agent-chained" value={`${stats.agent_chained_pct}%`} />
+              <Figure label="People who used it" value={stats.user_count.toLocaleString()} />
+              <Figure label="Days on the board" value={stats.days_on_board.toLocaleString()} />
             </Strip>
           )}
 
@@ -118,9 +119,8 @@ export default function LibrarySubmitPage() {
                 {isClaim ? <span className="font-mono">{prefilledName}</span> : 'New entry'}
               </span>
             }
-            badge={isClaim ? <Tag tone="warn">Org-built</Tag> : undefined}
             subtitle={isClaim
-              ? `You were the first to use ${prefilledName}. Add a description so teammates know what it does.`
+              ? 'Add a description so teammates know what it does.'
               : 'Add a skill or connector to the library so teammates can discover and use it.'}
             flush
           >

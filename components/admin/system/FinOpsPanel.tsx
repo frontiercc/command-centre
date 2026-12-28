@@ -95,7 +95,7 @@ export default function FinOpsPanel({ config }: { config: LoadedConfig }) {
       <ToggleRow
         first
         label="Enable FinOps (cost and chargeback)"
-        hint="Turns on the FinOps surface: per-user AI spend rolled up by cost centre for a calendar month. Visible to admin and manager roles only."
+        hint="Turns on the FinOps surface: per-user AI spend rolled up by cost centre for a calendar month. Visible to admins, managers and any role given it on Admin → Roles."
         checked={chargebackEnabled}
         onChange={handleSaveChargeback}
         disabled={chargebackSaving}

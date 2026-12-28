@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, SESSION_COOKIE_NAME } from '@/lib/auth/admin-auth';
 import { listActiveSessions, deleteSession, deleteUserSessions, hashSessionToken } from '@/lib/db/admin-queries';
 import { logAuthEvent } from '@/lib/db/auth-events';
+import { resolveAccess } from '@/lib/auth/roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,18 +20,20 @@ export async function GET(request: NextRequest) {
   // Stored ids are hashes of the cookie tokens, so hash the caller's cookie to compare.
   const cookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const currentId = cookie ? hashSessionToken(cookie) : null;
-  const sessions = (await listActiveSessions()).map(s => ({
+  const sessions = await Promise.all((await listActiveSessions()).map(async s => ({
     id: s.id,
     userId: s.user_id,
     email: s.email,
     displayName: s.display_name,
     role: s.role,
+    /** The role the account has right now, its department's included. */
+    roleName: (await resolveAccess(s)).name,
     createdAt: s.created_at,
     expiresAt: s.expires_at,
     ipAddress: s.ip_address,
     userAgent: s.user_agent,
     isCurrent: s.id === currentId,
-  }));
+  })));
 
   return NextResponse.json({ sessions });
 }

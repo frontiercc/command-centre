@@ -59,8 +59,28 @@ describe('buildGovernanceNarrative adoption concentration', () => {
     expect(text).not.toContain('concentrated');
   });
 
+  it('needs more than half of the adopted bets, not just one more than the next', () => {
+    const text = buildGovernanceNarrative([
+      adopted('a', ['HR']), adopted('b', ['HR']), adopted('c', ['Finance']), adopted('d', ['Legal']), adopted('e', ['Sales']),
+    ]);
+    expect(text).toContain('Adoption spans 4 departments.');
+    expect(text).not.toContain('concentrated');
+  });
+
   it('says it spans two departments that tie', () => {
     const text = buildGovernanceNarrative([adopted('a', ['HR', 'Finance'])]);
     expect(text).toContain('Adoption spans 2 departments.');
+  });
+});
+
+describe('buildGovernanceNarrative with nothing adopted or at risk', () => {
+  it('counts and names the bets nobody is doing, never calling them early', () => {
+    const text = buildGovernanceNarrative([
+      bet({ id: 'a', title: 'Contract review', lifecycle: 'piloting' }),
+      bet({ id: 'b', title: 'Invoice chasing', lifecycle: 'not_seen' }),
+      bet({ id: 'c', title: 'Tender answers', lifecycle: 'not_seen' }),
+    ]);
+    expect(text).toBe('3 declared bets: 1 piloting, 2 not seen (Invoice chasing and Tender answers).');
+    expect(buildGovernanceNarrative([bet({ title: 'Invoice chasing', lifecycle: 'not_seen' })])).toBe('1 declared bet: 1 not seen (Invoice chasing).');
   });
 });

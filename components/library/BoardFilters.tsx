@@ -69,7 +69,7 @@ export default function BoardFilters({
         className={B.select}
       >
         <option value="">All departments</option>
-        <option value="mine">My department</option>
+        {(data?.has_department || deptFilter) && <option value="mine">Available to my department</option>}
       </select>
       <select
         aria-label="Sort"

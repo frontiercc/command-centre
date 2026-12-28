@@ -196,6 +196,12 @@ export function mapPersonCostRows(rows: RawPersonCostRow[]): EnterprisePersonCos
     .sort((a, b) => b.usd - a.usd || a.userId.localeCompare(b.userId));
 }
 
+/** The people to list: without anyone on the Admin → Ingestion exclusion list, whose cost stays in the totals. */
+export function listedPeople(people: EnterprisePersonCost[], excluded: Set<string>): { byPerson: EnterprisePersonCost[]; peopleLeftOut: boolean } {
+  const byPerson = people.filter(p => !excluded.has((p.email ?? '').trim().toLowerCase()));
+  return { byPerson, peopleLeftOut: byPerson.length < people.length };
+}
+
 /** `period` (YYYY-MM) → the month's UTC bounds, the end capped at `now`. null when the month has not started. */
 export function periodRange(period: string, now: Date = new Date()): { startingAt: string; endingAt: string } | null {
   const m = /^(\d{4})-(\d{2})$/.exec(period);

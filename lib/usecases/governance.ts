@@ -168,17 +168,21 @@ export function buildGovernanceNarrative(bets: GovernanceBet[]): string {
   const parts: string[] = [];
 
   // Adoption concentration by department among adopted bets. "Concentrated"
-  // only when the top one or two departments strictly lead the next; a tie
-  // at the cut-off is a spread, not a concentration.
+  // only when the top one or two departments hold more than half of the adopted
+  // bets and strictly lead the next; anything else is a spread.
   const deptCounts = new Map<string, number>();
   for (const b of adopted) for (const d of b.departments) deptCounts.set(d, (deptCounts.get(d) ?? 0) + 1);
   const ranked = [...deptCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const count = (i: number) => ranked[i]?.[1] ?? 0;
+  const most = (n: number) => n > adopted.length / 2;
   if (adopted.length > 0 && ranked.length > 0) {
-    if (ranked.length >= 3 && count(1) > count(2)) {
+    if (ranked.length >= 3 && count(1) > count(2)
+      && most(adopted.filter(b => b.departments.includes(ranked[0][0]) || b.departments.includes(ranked[1][0])).length)) {
       parts.push(`Adoption is concentrated in ${ranked[0][0]} and ${ranked[1][0]}.`);
-    } else if (ranked.length === 1 || count(0) > count(1)) {
+    } else if (count(0) > count(1) && most(count(0))) {
       parts.push(`Adoption is concentrated in ${ranked[0][0]}.`);
+    } else if (ranked.length === 1) {
+      parts.push(`${count(0)} of ${adopted.length} adopted bets ${count(0) === 1 ? 'is' : 'are'} in ${ranked[0][0]}.`);
     } else {
       parts.push(`Adoption spans ${ranked.length} departments.`);
     }
@@ -196,7 +200,16 @@ export function buildGovernanceNarrative(bets: GovernanceBet[]): string {
       : 'is at risk';
     parts.push(`${atRisk.length} at-risk ${atRisk.length === 1 ? 'bet' : 'bets'}: ${b.title} ${quiet}${owner}.`);
   }
-  return parts.join(' ') || `${bets.length} declared ${bets.length === 1 ? 'bet' : 'bets'}, all in early stages.`;
+  if (parts.length > 0) return parts.join(' ');
+  // Nothing adopted or at risk: every bet is piloting or not seen, and the ones nobody is doing are named.
+  const notSeen = bets.filter(b => b.lifecycle === 'not_seen').map(b => b.title);
+  const piloting = bets.length - notSeen.length;
+  const names = notSeen.length > 3 ? [...notSeen.slice(0, 3), `${notSeen.length - 3} more`] : notSeen;
+  const stages = [
+    piloting > 0 ? `${piloting} piloting` : '',
+    notSeen.length > 0 ? `${notSeen.length} not seen (${[names.slice(0, -1).join(', '), names[names.length - 1]].filter(Boolean).join(' and ')})` : '',
+  ].filter(Boolean).join(', ');
+  return `${bets.length} declared ${bets.length === 1 ? 'bet' : 'bets'}: ${stages}.`;
 }
 
 /**

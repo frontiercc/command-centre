@@ -44,6 +44,19 @@ describe('Admin, Data', () => {
   });
 });
 
+describe('Admin pages', () => {
+  it('say nothing about how the product was built or tested', () => {
+    const text = ['app/admin/use-cases/page.tsx', 'components/admin/security/ApiKeysForm.tsx', 'components/admin/code-pulse/FrameworkAdminPanel.tsx'].map(read).join('\n');
+    expect(text).not.toMatch(/validated on real data|not yet measured|not yet verified/i);
+  });
+  it('never promise project tracking, which nothing captures: the panel and the column need data', () => {
+    const person = read('app/admin/users/[id]/page.tsx');
+    expect(person).not.toMatch(/will appear here once cowork/i);
+    expect(person).toMatch(/coworkActivity\.projects\.length > 0 && \(\n\s*<Panel title="Claude Cowork activity"/);
+    expect(read('app/admin/files/page.tsx')).toMatch(/hasProjects && <th/);
+  });
+});
+
 describe('System health', () => {
   const row = (status: string) => renderToStaticMarkup(createElement(IntegrationRow as React.FC<{ i: unknown; now: number }>, {
     i: { key: 'k', label: 'GitHub', status, lastSucceededAt: 900, lastFailedAt: 900, lastError: null }, now: 1000,

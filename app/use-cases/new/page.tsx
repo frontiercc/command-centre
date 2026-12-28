@@ -10,12 +10,9 @@ import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { PageBody, Toolbar, Panel, B, Notice, cx } from '@/components/precision/ui';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
-import { labelForUseCaseSurface } from '@/lib/usecases/dept-boxes';
+import { DepartmentPicker, ProductPicker, useRealDepartments } from '@/components/usecases/ScopeFields';
 import { sharedGet } from '@/components/shared/shared-get';
 import { pageRole } from '@/lib/auth/nav-catalogue';
-
-// Labelled by what is connected: with OpenAI, Work and Code take in ChatGPT and Codex.
-const SURFACE_VALUES = ['cowork', 'code', 'chat'] as const;
 
 function toList(input: string): string[] {
   return input
@@ -35,7 +32,8 @@ export default function NewUseCasePage() {
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [departments, setDepartments] = useState('');
+  const [departments, setDepartments] = useState<string[]>([]);
+  const realDepartments = useRealDepartments();
   const [surfaces, setSurfaces] = useState<string[]>([]);
   const [keywords, setKeywords] = useState('');
   const [skills, setSkills] = useState('');
@@ -55,10 +53,6 @@ export default function NewUseCasePage() {
       .catch(() => router.replace('/'));
   }, [router]);
 
-  const toggleSurface = (value: string) => {
-    setSurfaces(prev => (prev.includes(value) ? prev.filter(s => s !== value) : [...prev, value]));
-  };
-
   const handleSubmit = async () => {
     setError(null);
     if (!title.trim()) {
@@ -77,7 +71,7 @@ export default function NewUseCasePage() {
         body: JSON.stringify({
           title: title.trim(),
           description: description.trim() || null,
-          departments: toList(departments),
+          departments,
           surfaces,
           keywords: toList(keywords),
           skills: toList(skills),
@@ -137,32 +131,14 @@ export default function NewUseCasePage() {
               </div>
 
               <div>
-                <label htmlFor="uc-new-depts" className={labelCls}>Department(s)</label>
-                <input
-                  id="uc-new-depts"
-                  value={departments}
-                  onChange={e => setDepartments(e.target.value)}
-                  placeholder="Legal, Finance"
-                  className={inputCls}
-                />
-                <p className={hintCls}>Comma-separated. Leave blank if org-wide.</p>
+                <label htmlFor="uc-new-depts" className={labelCls}>Departments</label>
+                <DepartmentPicker id="uc-new-depts" value={departments} onChange={setDepartments} real={realDepartments} />
               </div>
 
               <fieldset className="m-0 p-0 border-0">
-                <legend className={labelCls}>Surface(s)</legend>
-                <div className="flex items-center gap-4">
-                  {SURFACE_VALUES.filter(v => v !== 'chat' || !connected || connected.claude || !connected.openai).map(v => ({ value: v, label: labelForUseCaseSurface(v, connected) })).map(s => (
-                    <label key={s.value} className="flex items-center gap-1.5 text-[14px] text-[#333333] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={surfaces.includes(s.value)}
-                        onChange={() => toggleSurface(s.value)}
-                        className="accent-[#0A0A0A]"
-                      />
-                      {s.label}
-                    </label>
-                  ))}
-                </div>
+                <legend className={labelCls}>Products</legend>
+                <ProductPicker value={surfaces} onChange={setSurfaces} connected={connected} />
+                <p className={hintCls}>With none ticked, it applies to every product.</p>
               </fieldset>
             </div>
 
@@ -170,7 +146,7 @@ export default function NewUseCasePage() {
               <div>
                 <p className="m-0 text-[14px] font-semibold text-[#0A0A0A]">Clues (optional)</p>
                 <p className="m-0 mt-0.5 text-[13px] text-[#8F8F8F]">
-                  Phrases people use for this work, and the skills or connectors it involves. They help recognise it; on their own they never count.
+                  Phrases people use for this work, which help recognise it but never count on their own, and the skills and connectors it involves, for the record.
                 </p>
               </div>
 
@@ -214,7 +190,7 @@ export default function NewUseCasePage() {
             <div className="px-4 py-3 border-t border-[#F2F2F2] flex flex-col gap-3">
               {error && <Notice tone="error">{error}</Notice>}
               <div className="flex items-center gap-2">
-                <button type="button" onClick={handleSubmit} disabled={saving} className={B.primary}>
+                <button type="button" onClick={handleSubmit} disabled={saving || realDepartments.list === null} className={B.primary}>
                   {saving ? 'Saving...' : 'Create use case'}
                 </button>
                 <button type="button" onClick={() => router.push('/use-cases')} className={B.secondary}>

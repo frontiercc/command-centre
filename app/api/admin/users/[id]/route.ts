@@ -17,8 +17,10 @@ import {
   AdminUserRow,
 } from '@/lib/db/admin-queries';
 import { logAuthEvent } from '@/lib/db/auth-events';
+import { logAccess } from '@/lib/audit/log';
 import { recordManualDepartment } from '@/lib/directory/department-sync';
 import { tidyDepartment } from '@/lib/directory/department-rules';
+import { departmentAsSpelled } from '@/lib/directory/department-spelling';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
 import { FOLLOW_DEPARTMENT, confirmDepartment, departmentUnconfirmed, RoleError, roleChoiceOf, resolveAccess, setAccountRole } from '@/lib/auth/roles';
 
@@ -73,7 +75,8 @@ export async function PATCH(
     );
   }
 
-  const { role, password, department, linkedCoworkUserId, sso_enabled: ssoEnabledInput } = body;
+  const { role, password, linkedCoworkUserId, sso_enabled: ssoEnabledInput } = body;
+  let department = body.department;
 
   const confirming = body.confirmDepartment === true;
 
@@ -132,7 +135,16 @@ export async function PATCH(
     });
   }
 
+  const logDepartment = (detail: string) => logAccess({
+    actorId: session.userId ?? '', actorEmail: session.email ?? '', actorIp: request.headers.get('x-forwarded-for') || undefined,
+    resource: 'admin/users', action: 'WRITE', outcome: 'success', detail,
+  });
+
   if (department !== undefined) {
+    // One already theirs keeps its spelling; anything else takes the spelling in use.
+    const typed = tidyDepartment(department);
+    department = typed === tidyDepartment(target.department) ? typed || null
+      : await departmentAsSpelled(typed, { userId: target.linked_cowork_user_id, accountIds: [id] });
     await updateAdminDepartment(id, department ?? null);
     // Set by hand: department sync leaves it alone until an admin returns it
     // to the directory. Only a real change counts, so saving the same value
@@ -144,6 +156,7 @@ export async function PATCH(
         from: target.department,
         to: department ?? null,
       });
+      await logDepartment(`department set: ${target.email} (${tidyDepartment(department ?? null) || 'none'})`);
     }
   }
 
@@ -153,6 +166,7 @@ export async function PATCH(
       eventType: 'admin_department_confirmed',
       details: JSON.stringify({ targetUserId: id, targetEmail: target.email, department: target.department, updatedBy: session.email }),
     });
+    await logDepartment(`department confirmed: ${target.email} (${target.department ?? 'none'})`);
   }
 
   if (linkedCoworkUserId !== undefined) {

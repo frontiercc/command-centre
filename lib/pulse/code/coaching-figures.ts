@@ -13,6 +13,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
 import { getCodeWorkTypeDefinitions } from '@/lib/pulse/code/tier-config';
 import { codeWorkTypeLabel } from '@/lib/pulse/code/work-type-labels';
@@ -269,7 +270,7 @@ export async function getCoachingFigures(vendor: Vendor, nowS = Math.floor(Date.
     FROM code_session_classifications csc
     JOIN code_session_stats css ON css.session_id = csc.session_id
     LEFT JOIN users u ON u.id = csc.user_id
-    LEFT JOIN admin_users au ON au.linked_cowork_user_id = csc.user_id
+    ${loginJoinSql(sql`csc.user_id`)}
     WHERE csc.status = 'classified' AND css.last_at >= ${from}
       AND ${codeSessionVendor(sql`css.session_id`, vendor)}`;
   const estimated = sql`csc.human_minutes_likely IS NOT NULL AND css.active_secs > 0`;

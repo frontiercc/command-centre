@@ -38,6 +38,7 @@ export interface LeaderboardUser {
 }
 
 export interface UserRank {
+  user_id: string;
   rank: number;
   total_count: number;
   skill_count: number;
@@ -61,7 +62,7 @@ export interface RecentEntry {
   description: string | null;
   install_guide: string | null;
   author_name: string | null;
-  updated_at: number;
+  created_at: number;
 }
 
 export interface DeptRow {
@@ -95,6 +96,9 @@ export interface LibraryData {
   skills_to_try: SkillToTry[];
   recent_entries: RecentEntry[];
   dept_breakdown: DeptRow[];
+  /** Epoch seconds of the earliest use counted: older ones are deleted after the retention window. */
+  uses_since: number | null;
+  has_department: boolean;
   user_dept: string | null;
   dept_picks: DeptPick[];
 }

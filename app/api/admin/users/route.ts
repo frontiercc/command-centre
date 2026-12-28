@@ -15,6 +15,8 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { logAuthEvent } from '@/lib/db/auth-events';
 import { logAccess } from '@/lib/audit/log';
+import { recordManualDepartment } from '@/lib/directory/department-sync';
+import { departmentAsSpelled } from '@/lib/directory/department-spelling';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
 import { FOLLOW_DEPARTMENT, departmentUnconfirmed, getRole, resolveAccess, roleChoiceOf } from '@/lib/auth/roles';
 
@@ -135,21 +137,24 @@ export async function POST(request: NextRequest) {
   const existing = await findAdminByEmail(email);
   if (existing) {
     return NextResponse.json(
-      { error: 'email_exists', message: 'Email already registered' },
+      { error: 'email_exists', message: 'An account with this email already exists.' },
       { status: 409 }
     );
   }
 
   const passwordHash = hashPassword(password);
+  const chosen = baseRole !== 'admin' ? await departmentAsSpelled(department) : null;
   const created = await createAdminUser({
     email,
     passwordHash,
     displayName: displayName ?? null,
     role: baseRole,
-    department: baseRole !== 'admin' ? (department ?? null) : null,
+    department: chosen,
     customRole,
     followDepartment,
   });
+  // Set by hand, as with Set dept: department sync keeps it until it is returned to the directory.
+  if (chosen) await recordManualDepartment({ adminUserId: created.id, from: null, to: chosen });
 
   await logAuthEvent({
     eventType: 'admin_user_created',

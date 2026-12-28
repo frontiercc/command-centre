@@ -6,6 +6,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
+import { cleanMfaCode, mfaCodeProblem, mfaCodeReady } from '@/lib/auth/mfa-code';
 import { getSafeRedirect, safeReturnPath, RETURN_TO_KEY } from '@/lib/auth/safe-redirect';
 
 const SSO_ERROR_MESSAGES: Record<string, string> = {
@@ -44,6 +45,8 @@ function LoginForm() {
   // MFA state
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
+  /** The box has been left, so an incomplete code is worth pointing out. */
+  const [mfaLeft, setMfaLeft] = useState(false);
   const [mfaLoading, setMfaLoading] = useState(false);
 
   // Forgot password state
@@ -201,26 +204,28 @@ function LoginForm() {
   if (mfaRequired) {
     return shell(
       <>
-        {brand('Two-factor authentication', 'Enter the code from your authenticator app')}
+        {brand('Two-factor authentication')}
         <form onSubmit={handleMfaSubmit} className="flex flex-col gap-3.5 m-0">
           <label htmlFor="mfaCode" className="flex flex-col gap-1.5 text-[14px] font-medium text-[#0A0A0A]">
-            Authenticator code
+            Code
             <input
               id="mfaCode"
               type="text"
-              inputMode="numeric"
+              autoCapitalize="characters"
+              spellCheck={false}
               autoComplete="one-time-code"
               autoFocus
               required
               value={mfaCode}
-              onChange={e => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              className={`${inputCls} font-normal tracking-[0.3em] text-center`}
+              onChange={e => { setMfaCode(cleanMfaCode(e.target.value)); setMfaLeft(false); }}
+              onBlur={() => setMfaLeft(true)}
+              className={`${inputCls} font-normal tracking-[0.2em] text-center`}
               placeholder="000000"
-              maxLength={6}
             />
-            <span className="text-[13px] font-normal text-[#8F8F8F]">The 6-digit code from your authenticator app, or a recovery code.</span>
+            <span className="text-[13px] font-normal text-[#8F8F8F]">The 6-digit code from your authenticator app, or one of your recovery codes, such as ABCDE-FGH23.</span>
+            <span role="status" className="text-[13px] font-normal text-[#B54708] empty:hidden">{mfaLeft && mfaCodeProblem(mfaCode)}</span>
           </label>
-          <button type="submit" disabled={mfaLoading || mfaCode.length < 6} className={primaryCls}>
+          <button type="submit" disabled={mfaLoading || !mfaCodeReady(mfaCode)} className={primaryCls}>
             {mfaLoading ? 'Verifying…' : 'Verify'}
           </button>
           {error && <p className="m-0 text-[14px] text-[#B42318]">{error}</p>}

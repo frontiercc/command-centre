@@ -10,6 +10,8 @@ import { finopsMonths, wholeMonths } from '@/lib/finance/months';
 import { currentPeriod } from '@/lib/finance/period';
 import { keptFigures } from '@/lib/kept-figures';
 import { buildChargebackView } from '@/lib/finance/chargeback-view';
+import { listedPeople } from '@/lib/finance/enterprise-cost';
+import { loadExcludedEmails } from '@/lib/ingestion/excluded-emails';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,13 +43,18 @@ export async function GET(request: NextRequest) {
   // The same for every viewer allowed in, so kept and refreshed in the background every few
   // minutes (lib/kept-figures.ts). A report with a side panel that failed is shown, never kept.
   const nowS = Math.floor(Date.now() / 1000);
-  const [view, months, spendReviewMonths] = await Promise.all([
+  const [view, months, spendReviewMonths, excluded] = await Promise.all([
     keptFigures(`chargeback:${period}`, () => buildChargebackView(period), {
       keep: v => v.failed.length === 0,
       force: request.nextUrl.searchParams.get('fresh') === '1',
     }),
     finopsMonths(nowS),
     wholeMonths(nowS),
+    loadExcludedEmails(),
   ]);
-  return NextResponse.json({ ...view, months, spendReviewMonths });
+  // Someone excluded since the view was kept goes from the list at once.
+  const cost = view.anthropicCost;
+  const people = cost && listedPeople(cost.byPerson, excluded);
+  const anthropicCost = cost && people ? { ...cost, byPerson: people.byPerson, peopleLeftOut: people.peopleLeftOut || cost.peopleLeftOut } : cost;
+  return NextResponse.json({ ...view, anthropicCost, months, spendReviewMonths });
 }

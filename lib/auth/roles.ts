@@ -21,10 +21,11 @@
  * instances pick it up within that time.
  */
 import { randomBytes } from 'crypto';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, isNotNull, ne, sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { departmentKey, tidyDepartment } from '@/lib/directory/department-rules';
+import { countRoleChanges, type RoleChange } from './role-changes';
 import {
   BASE_ROLE_NAMES, NAV_PAGES, isBaseRole, pagesForBase, rolePages,
   type BaseRole, type RoleAccess,
@@ -146,8 +147,12 @@ export async function resolveAccess(user: AccountRoleFields): Promise<RoleAccess
     return { key: user.role, name: user.role, base: user.role as BaseRole, off: [], extra: [], pages: [] };
   }
   if (user.role === 'admin') return { key: 'admin', name: BASE_ROLE_NAMES.admin, base: 'admin', off: [], extra: [], pages: rolePages('admin') };
-  const { roles, departments } = await load();
-  const own = (user.custom_role && roles.get(user.custom_role)) || roles.get(user.role) || builtInDefault(user.role);
+  return accessIn(user, user.role, await load());
+}
+
+/** resolveAccess for an account that is not an admin, against these roles and department roles. */
+function accessIn(user: AccountRoleFields, role: BaseRole, { roles, departments }: Pick<Loaded, 'roles' | 'departments'>): RoleAccess {
+  const own = (user.custom_role && roles.get(user.custom_role)) || roles.get(role) || builtInDefault(role);
   let def = own;
   if (Number(user.role_from_department) === 1 && user.department && !departmentUnconfirmed(user)) {
     const fromDept = departments.get(departmentKey(user.department));
@@ -155,7 +160,7 @@ export async function resolveAccess(user: AccountRoleFields): Promise<RoleAccess
     if (deptDef && deptDef.base !== 'admin') def = deptDef;
   }
   // A role is never Admin unless the account itself is.
-  if (def.base === 'admin') def = roles.get(user.role) || builtInDefault(user.role);
+  if (def.base === 'admin') def = roles.get(role) || builtInDefault(role);
   return { key: def.key, name: def.name, base: def.base, off: def.off, extra: def.extra, pages: rolePages(def.base, def.off, def.extra) };
 }
 
@@ -305,10 +310,48 @@ export async function deleteRole(key: string): Promise<void> {
   invalidateRoleCache();
 }
 
-/** Sets or clears (null) a department's role. */
-export async function setDepartmentRole(department: unknown, roleKey: unknown): Promise<void> {
+function departmentName(department: unknown): string {
   const dept = tidyDepartment(typeof department === 'string' ? department : '');
   if (!dept) throw new RoleError('department_required', 'Pick a department.');
+  return dept;
+}
+
+/** A role a department can be given. */
+async function roleForDepartment(roleKey: unknown): Promise<RoleDef> {
+  if (typeof roleKey !== 'string') throw new RoleError('invalid_role', 'Pick a role.');
+  const role = await getRole(roleKey);
+  if (!role) throw new RoleError('invalid_role', 'Pick a role.');
+  if (role.base === 'admin') throw new RoleError('admin_department', 'A department cannot be given Admin.');
+  return role;
+}
+
+/**
+ * What setDepartmentRole would do, writing nothing: the people whose role would change, from what
+ * to what, and how many follow the department without it being confirmed, so get nothing from it.
+ */
+export async function departmentRoleImpact(department: unknown, roleKey: unknown): Promise<{ changes: RoleChange[]; unconfirmed: number }> {
+  const key = departmentKey(departmentName(department));
+  const next = roleKey === null || roleKey === '' ? null : (await roleForDepartment(roleKey)).key;
+  invalidateRoleCache();
+  const now = await load();
+  const departments = new Map(now.departments);
+  if (next) departments.set(key, next); else departments.delete(key);
+  const db = await getTypedClient();
+  const a = schema.adminUsers;
+  const accounts = (await db.select({
+    role: a.role, custom_role: a.custom_role, role_from_department: a.role_from_department,
+    department: a.department, department_source: a.department_source,
+  }).from(a).where(and(ne(a.role, 'admin'), eq(a.role_from_department, 1), isNotNull(a.department))))
+    .filter(u => departmentKey(u.department) === key);
+  const pairs = accounts.flatMap(u => (isBaseRole(u.role)
+    ? [{ from: accessIn(u, u.role, now).name, to: accessIn(u, u.role, { roles: now.roles, departments }).name }]
+    : []));
+  return { changes: countRoleChanges(pairs), unconfirmed: accounts.filter(departmentUnconfirmed).length };
+}
+
+/** Sets or clears (null) a department's role. */
+export async function setDepartmentRole(department: unknown, roleKey: unknown): Promise<void> {
+  const dept = departmentName(department);
   const sameDepartment = sql`${sqlDepartmentKey(sql`${schema.departmentRoles.department}`)} = ${departmentKey(dept)}`;
   const db = await getTypedClient();
   if (roleKey === null || roleKey === '') {
@@ -316,16 +359,13 @@ export async function setDepartmentRole(department: unknown, roleKey: unknown): 
     invalidateRoleCache();
     return;
   }
-  if (typeof roleKey !== 'string') throw new RoleError('invalid_role', 'Pick a role.');
-  const role = await getRole(roleKey);
-  if (!role) throw new RoleError('invalid_role', 'Pick a role.');
-  if (role.base === 'admin') throw new RoleError('admin_department', 'A department cannot be given Admin.');
+  const role = await roleForDepartment(roleKey);
   const nowS = Math.floor(Date.now() / 1000);
   await db.transaction(async tx => {
     // One role per department, under whichever spelling it was last saved.
     await tx.delete(schema.departmentRoles).where(sameDepartment);
-    await tx.insert(schema.departmentRoles).values({ department: dept, role_key: roleKey, updated_at: nowS })
-      .onConflictDoUpdate({ target: schema.departmentRoles.department, set: { role_key: roleKey, updated_at: nowS } });
+    await tx.insert(schema.departmentRoles).values({ department: dept, role_key: role.key, updated_at: nowS })
+      .onConflictDoUpdate({ target: schema.departmentRoles.department, set: { role_key: role.key, updated_at: nowS } });
   });
   invalidateRoleCache();
 }

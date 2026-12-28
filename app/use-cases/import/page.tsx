@@ -9,6 +9,9 @@ import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { PageBody, Toolbar, Panel, Tag, Pill, B, Notice, Empty, cx } from '@/components/precision/ui';
+import { useConnectedProducts } from '@/components/shared/VendorSwitch';
+import { labelForUseCaseSurface } from '@/lib/usecases/dept-boxes';
+import { DraftedDepartments, draftedDepartments, useRealDepartments } from '@/components/usecases/ScopeFields';
 import { sharedGet } from '@/components/shared/shared-get';
 import { pageRole } from '@/lib/auth/nav-catalogue';
 
@@ -69,6 +72,9 @@ export default function ImportTranscriptPage() {
 
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [states, setStates] = useState<Record<number, CandidateState>>({});
+  const realDepartments = useRealDepartments();
+  const [chosenDepartments, setChosenDepartments] = useState<Record<number, string[]>>({});
+  const connected = useConnectedProducts();
   const [savingIndex, setSavingIndex] = useState<number | null>(null);
 
   // Admin gate — mirrors app/pulse/users/page.tsx
@@ -132,6 +138,7 @@ export default function ImportTranscriptPage() {
     setExtracting(true);
     setCandidates(null);
     setStates({});
+    setChosenDepartments({});
     try {
       const payload = fileData
         ? { fileBase64: fileData.base64, fileName: fileData.name, mediaType: fileData.mediaType }
@@ -151,9 +158,14 @@ export default function ImportTranscriptPage() {
     }
   };
 
+  /** What a candidate would be saved with; null while its departments are still to be chosen. */
+  const departmentsFor = (index: number) => draftedDepartments(candidates?.[index]?.departments, chosenDepartments[index], realDepartments.list).chosen;
+
   const handleAdd = async (index: number) => {
     const candidate = candidates?.[index];
     if (!candidate) return;
+    const departments = departmentsFor(index);
+    if (departments === null) return; // still to be chosen
     setSavingIndex(index);
     try {
       const res = await fetch('/api/use-cases', {
@@ -162,7 +174,7 @@ export default function ImportTranscriptPage() {
         body: JSON.stringify({
           title: candidate.title,
           description: candidate.description,
-          departments: candidate.departments ?? [],
+          departments,
           surfaces: candidate.surfaces ?? [],
           keywords: candidate.keywords ?? [],
           origin: candidate.origin,
@@ -273,13 +285,19 @@ export default function ImportTranscriptPage() {
                         <blockquote className="m-0 text-[13px] text-[#8F8F8F] italic border-l-2 border-[#EAEAEA] pl-2">
                           &ldquo;{candidate.sourceExcerpt}&rdquo;
                         </blockquote>
-                        {((candidate.departments ?? []).length > 0 || (candidate.surfaces ?? []).length > 0) && (
+                        {(candidate.surfaces ?? []).length > 0 && (
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            {(candidate.departments ?? []).map(d => (
-                              <span key={d} className="text-[13px] text-[#4D4D4D] bg-[#F2F2F2] rounded-[6px] px-1.5 py-0.5">{d}</span>
-                            ))}
-                            {(candidate.surfaces ?? []).map(s => <Tag key={s}>{s}</Tag>)}
+                            {(candidate.surfaces ?? []).map(s => <Tag key={s}>{labelForUseCaseSurface(s, connected)}</Tag>)}
                           </div>
+                        )}
+                        {state === 'pending' && (
+                          <DraftedDepartments
+                            id={`import-depts-${index}`}
+                            given={candidate.departments}
+                            picked={chosenDepartments[index]}
+                            onChange={d => setChosenDepartments(prev => ({ ...prev, [index]: d }))}
+                            real={realDepartments}
+                          />
                         )}
                       </div>
 
@@ -289,7 +307,7 @@ export default function ImportTranscriptPage() {
                             <button
                               type="button"
                               onClick={() => handleAdd(index)}
-                              disabled={savingIndex === index}
+                              disabled={savingIndex === index || departmentsFor(index) === null}
                               className={B.primary}
                             >
                               {savingIndex === index ? 'Adding...' : 'Add'}

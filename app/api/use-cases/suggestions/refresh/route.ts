@@ -30,6 +30,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
+  // Mining reads prompts, so with content analysis off there is nothing to run.
+  if ((await getAllConfig()).useCasesSuggestUseContent !== 'true') {
+    return NextResponse.json({ generated: 0, processGenerated: 0, throttled: false, contentOff: true });
+  }
+
   const now = Math.floor(Date.now() / 1000);
   const last = await getConfigValue('processMiningLastRun');
   const lastRun = last ? parseInt(last, 10) : NaN;

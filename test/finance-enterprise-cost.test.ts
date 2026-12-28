@@ -9,7 +9,7 @@ vi.mock('@/lib/config', () => ({
   getConfigValue: (key: string) => cfg[key] ?? '',
 }));
 
-import { fetchEnterpriseCost, getEnterpriseCost, periodRange, MOCK_ENTERPRISE_COST } from '@/lib/finance/enterprise-cost';
+import { fetchEnterpriseCost, getEnterpriseCost, listedPeople, periodRange, MOCK_ENTERPRISE_COST } from '@/lib/finance/enterprise-cost';
 
 const ORIGINAL_NODE_ENV = process.env.NODE_ENV;
 const NOW = new Date('2026-11-25T18:00:00Z');
@@ -217,5 +217,14 @@ describe('getEnterpriseCost selector', () => {
     expect(m.fastModeUsd + m.standardModeUsd).toBeCloseTo(total, 6);
     const t = m.tokenTypeUsd;
     expect(t.uncachedInput + t.cachedInput + t.cacheCreation + t.output).toBeCloseTo(m.byType.tokens, 6);
+  });
+});
+
+describe('people excluded from monitoring', () => {
+  it('are left out of the list by person, whatever the capitals, and it says so', () => {
+    const person = (userId: string, email: string | null) => ({ userId, email, name: null, deleted: false, usd: 1, byProduct: [] });
+    const people = [person('a', 'Boss@Example.com '), person('b', 'worker@example.com'), person('c', null)];
+    expect(listedPeople(people, new Set(['boss@example.com']))).toEqual({ byPerson: [people[1], people[2]], peopleLeftOut: true });
+    expect(listedPeople(people, new Set(['nobody@example.com']))).toEqual({ byPerson: people, peopleLeftOut: false });
   });
 });

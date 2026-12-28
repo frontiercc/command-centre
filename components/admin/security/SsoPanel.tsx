@@ -11,7 +11,11 @@ import { useToast } from '@/components/shared/ToastProvider';
 import { Panel, B, cx } from '@/components/precision/ui';
 import { FormField, Switch, testButtonClass, type LoadedConfig, type TestStatus } from './parts';
 
-export default function SsoPanel({ config }: { config: LoadedConfig }) {
+export default function SsoPanel({ config, onSaved }: {
+  config: LoadedConfig;
+  /** Told the redirect base URL once it is saved. */
+  onSaved?: (redirectBaseUrl: string) => void;
+}) {
   const [ssoEnabled, setSsoEnabled] = useState(Boolean(config.ssoEnabled));
   const [ssoIssuerUrl, setSsoIssuerUrl] = useState(String(config.ssoIssuerUrl || ''));
   const [ssoClientId, setSsoClientId] = useState(String(config.ssoClientId || ''));
@@ -43,6 +47,7 @@ export default function SsoPanel({ config }: { config: LoadedConfig }) {
       if (res.ok) {
         showToast('SSO settings saved', 'success');
         setSsoSaveCount(n => n + 1);
+        onSaved?.(ssoRedirectBaseUrl);
       } else {
         const data = await res.json();
         showToast(data.error || 'Failed to save SSO settings', 'error');

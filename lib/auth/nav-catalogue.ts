@@ -100,6 +100,53 @@ export function pagesForBase(base: BaseRole): NavPage[] {
   return NAV_PAGES.filter(p => p.bases.includes(base));
 }
 
+/** Pages a Manager sees for their own department only; prompts follow the same rule. */
+const OWN_DEPARTMENT_PAGES: readonly NavKey[] = ['pulse.sowhat', 'pulse.coaching', 'code.sowhat', 'code.coaching', 'audit', PROMPT_TEXT, 'boardpack'];
+
+/**
+ * What adding a page beyond the starting role's own opens, for the Roles page; null for a page
+ * the role has anyway, and for a person's own pages, which only ever show their own work.
+ */
+export function addedPageNote(base: BaseRole, key: NavKey): string | null {
+  if (baseReaches(base, key) || key === 'pulse.me' || key === 'code.me') return null;
+  if (key === 'finops.overview') return "Shows everyone's spend, as a Manager sees it";
+  if (key === 'finops.spendreview') return "Shows everyone's spend, person by person, as a Manager sees it";
+  if (key === PROMPT_TEXT) return "Shows what people in the person's own department typed, as a Manager sees it";
+  if (OWN_DEPARTMENT_PAGES.includes(key)) return "Shows the person's own department, as a Manager sees it";
+  return 'Shows the whole organisation, as a Manager sees it';
+}
+
+/** Pages that show other people's prompt text to someone who has them as a Manager does (lib/auth/content-access.ts). */
+const PROMPT_TEXT_PAGES: readonly NavKey[] = ['audit', 'alerts', 'finops.spendreview', 'pulse.overview', 'pulse.users', 'pulse.dept', 'code.users', 'admin.pulse'];
+
+/** What decides which pages a role has. */
+export interface RolePages { base: BaseRole; off: readonly NavKey[]; extra: readonly NavKey[] }
+
+/** Whether a role has a page the way a Manager does: a Manager's own, or one added to another role. */
+export function asManager(role: RolePages, key: NavKey): boolean {
+  return rolePages(role.base, role.off, role.extra).includes(key) && (role.base === 'manager' || !baseReaches(role.base, key));
+}
+
+/** The pages on which a role with "See prompt text" reads its own department's prompts. */
+export function promptTextPages(role: RolePages): string[] {
+  return NAV_PAGES.filter(p => PROMPT_TEXT_PAGES.includes(p.key) && asManager(role, p.key))
+    .map(p => (['Work Pulse', 'Developer Pulse'].includes(p.group) ? `${p.group} ${p.label}` : p.label));
+}
+
+/**
+ * The note beside "See prompt text" on the Roles page once it is ticked. Prompts show only on a page
+ * the role has as a Manager does, so the tick alone does nothing for a role that starts from any other.
+ */
+export function promptTextNote(base: BaseRole, on: readonly NavKey[]): string | null {
+  const off = pagesForBase(base).map(p => p.key).filter(k => !on.includes(k));
+  const pages = promptTextPages({ base, off, extra: on });
+  if (pages.length > 0) {
+    if (baseReaches(base, PROMPT_TEXT)) return null;
+    return `Shows what people in the person's own department typed, on ${pages.length > 1 ? `${pages.slice(0, -1).join(', ')} and ${pages.at(-1)}` : pages[0]}.`;
+  }
+  return "Shows nobody else's prompts on its own. Tick Audit Log too, and make sure each person has a confirmed department.";
+}
+
 /** What a role is, as far as page access goes. */
 export interface RoleAccess {
   key: string;

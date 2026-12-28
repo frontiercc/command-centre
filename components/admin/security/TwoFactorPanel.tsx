@@ -35,10 +35,10 @@ export default function TwoFactorPanel({ initialEnabled }: { initialEnabled: boo
         setMfaQrDataUrl(data.qrDataUrl);
         setMfaSetupCode('');
       } else {
-        showToast(data.error || 'Failed to start MFA setup', 'error');
+        showToast(data.error || 'Could not start two-factor set-up', 'error');
       }
     } catch {
-      showToast('Failed to start MFA setup', 'error');
+      showToast('Could not start two-factor set-up', 'error');
     } finally {
       setMfaLoading(false);
     }
@@ -86,10 +86,10 @@ export default function TwoFactorPanel({ initialEnabled }: { initialEnabled: boo
         setDisableMfaPassword('');
         showToast('Two-factor authentication disabled', 'success');
       } else {
-        showToast(data.message || 'Failed to disable MFA', 'error');
+        showToast(data.message || 'Could not turn off two-factor', 'error');
       }
     } catch {
-      showToast('Failed to disable MFA', 'error');
+      showToast('Could not turn off two-factor', 'error');
     } finally {
       setMfaLoading(false);
     }
@@ -108,12 +108,12 @@ export default function TwoFactorPanel({ initialEnabled }: { initialEnabled: boo
             {mfaEnabled ? (
               <>
                 <Pill tone="good">Enabled</Pill>
-                <span className="text-[14px] text-[#4D4D4D]">Your account is protected with two-factor authentication.</span>
+                <span className="text-[14px] text-[#4D4D4D]">Your account asks for a code when you sign in with a password. Single sign-on uses your provider&apos;s own checks.</span>
               </>
             ) : (
               <>
                 <Pill tone="neutral">Not enabled</Pill>
-                <span className="text-[14px] text-[#666666]">Add a second layer of security to your account.</span>
+                <span className="text-[14px] text-[#666666]">Ask for a code from an authenticator app when you sign in with a password.</span>
               </>
             )}
           </div>
@@ -123,7 +123,7 @@ export default function TwoFactorPanel({ initialEnabled }: { initialEnabled: boo
               onClick={() => { setShowDisableMfa(true); setDisableMfaPassword(''); }}
               className={B.danger}
             >
-              Disable 2FA
+              Turn off two-factor
             </button>
           ) : (
             !mfaSetupSecret && (
@@ -133,7 +133,7 @@ export default function TwoFactorPanel({ initialEnabled }: { initialEnabled: boo
                 disabled={mfaLoading}
                 className={B.primary}
               >
-                {mfaLoading ? 'Loading...' : 'Enable 2FA'}
+                {mfaLoading ? 'Loading...' : 'Turn on two-factor'}
               </button>
             )
           )}
@@ -193,7 +193,7 @@ export default function TwoFactorPanel({ initialEnabled }: { initialEnabled: boo
       {/* Recovery codes modal */}
       {mfaRecoveryCodes && (
         <Modal title="Save your recovery codes" labelId="recovery-codes-title" wide>
-          <p className="m-0 mb-4 text-[13px] text-[#666666] leading-5">These codes can be used to access your account if you lose your authenticator device. Each code can only be used once. <strong className="text-[#0A0A0A]">Save them now. They won&apos;t be shown again.</strong></p>
+          <p className="m-0 mb-4 text-[13px] text-[#666666] leading-5">If you lose your authenticator device, enter one of these at sign-in instead of the 6-digit code. Each code can only be used once. <strong className="text-[#0A0A0A]">Save them now. They won&apos;t be shown again.</strong></p>
           <div className="grid grid-cols-2 gap-2 mb-5">
             {mfaRecoveryCodes.map(code => (
               <code key={code} className="text-[14px] font-mono bg-[#FAFAFA] px-3 py-2 rounded-[10px] text-center text-[#333333] border border-[#EAEAEA]">{code}</code>
@@ -212,8 +212,8 @@ export default function TwoFactorPanel({ initialEnabled }: { initialEnabled: boo
       {/* Disable MFA modal */}
       {showDisableMfa && (
         <Modal
-          title="Disable two-factor authentication"
-          subtitle="Enter your password to confirm. This will remove MFA protection from your account."
+          title="Turn off two-factor"
+          subtitle="Enter your password to confirm. You will then sign in with just your password."
           labelId="disable-mfa-title"
         >
           <div className="flex flex-col gap-3">
@@ -234,7 +234,7 @@ export default function TwoFactorPanel({ initialEnabled }: { initialEnabled: boo
                 disabled={mfaLoading || !disableMfaPassword}
                 className={DANGER_SOLID}
               >
-                {mfaLoading ? 'Disabling...' : 'Disable 2FA'}
+                {mfaLoading ? 'Turning off...' : 'Turn off two-factor'}
               </button>
               <button
                 type="button"

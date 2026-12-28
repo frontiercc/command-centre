@@ -9,6 +9,7 @@ import { isRateLimited } from '@/lib/auth/rate-limit';
 import { logAuthEvent } from '@/lib/db/auth-events';
 import { getConfigValue } from '@/lib/config';
 import { isPlainEmail } from '@/lib/email/address';
+import { resetLinkOriginFrom } from '@/lib/email/reset-link';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,15 +22,7 @@ export const dynamic = 'force-dynamic';
 // example, or port 3001 reached directly). With no URL configured, no email is
 // sent and the reason is recorded, so an admin can see what to set.
 async function resetLinkOrigin(): Promise<string | null> {
-  for (const key of ['ssoRedirectBaseUrl', 'digestHubUrl'] as const) {
-    const configured = (await getConfigValue(key)).trim();
-    if (!configured) continue;
-    try {
-      const u = new URL(configured);
-      if (u.protocol === 'https:' || u.protocol === 'http:') return u.origin;
-    } catch { /* malformed — try the next source */ }
-  }
-  return null;
+  return resetLinkOriginFrom(await getConfigValue('ssoRedirectBaseUrl'), await getConfigValue('digestHubUrl'));
 }
 
 export async function POST(request: NextRequest) {

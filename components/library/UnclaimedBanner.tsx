@@ -45,9 +45,7 @@ export default function UnclaimedBanner({ count, inUse, onDismiss, onClaim }: { 
         </span>
       }
     >
-      {count === 1
-        ? 'This is in use across your organisation but nobody has claimed it yet. Be the first: add a description and own it.'
-        : 'These are in use across your organisation but nobody has claimed them yet. Be the first: add a description and own it.'}
+      {count === 1 ? 'Claim it: add a description and own it.' : 'Claim one: add a description and own it.'}
     </Notice>
   );
 }

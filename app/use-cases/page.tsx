@@ -9,7 +9,7 @@ import Link from 'next/link';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { refreshNoteFor, type SuggestionProducts } from '@/lib/usecases/suggestion-format';
-import ProcessCanvasCard from '@/components/usecases/ProcessCanvasCard';
+import ProcessCanvasCard, { addLabel } from '@/components/usecases/ProcessCanvasCard';
 import type { ProcessCanvas } from '@/lib/usecases/suggestion-store';
 import { surfaceLabels, surfaceOf } from '@/lib/usecases/dept-boxes';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
@@ -139,6 +139,10 @@ export default function UseCasesRegisterPage() {
 
   const [suggestions, setSuggestions] = useState<SuggestionDraft[] | null>(null);
   const [suggestionsFailed, setSuggestionsFailed] = useState(false);
+  /** Why nothing new can be suggested: content analysis is off, or Claude is not connected. */
+  const [noSuggestions, setNoSuggestions] = useState<string | null>(null);
+  /** The last suggestion dismissed, which can be brought back. */
+  const [dismissed, setDismissed] = useState<{ id: string; title: string } | null>(null);
   const [actingId, setActingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNote, setRefreshNote] = useState<string | null>(null);
@@ -175,6 +179,9 @@ export default function UseCasesRegisterPage() {
     fetch('/api/use-cases/suggestions')
       .then(r => {
         if (!r.ok) throw new Error("Couldn't load this page. Try again.");
+        const why = r.headers.get('X-Content-Analysis');
+        setNoSuggestions(why === 'off' ? 'Content analysis is switched off, so nothing is suggested. An admin can switch it on under Admin → Use Cases.'
+          : why === 'no_claude' ? 'Claude is not connected, so nothing is suggested. An admin can connect it under Admin → Access & Keys.' : null);
         return r.json();
       })
       .then((data: SuggestionDraft[]) => { setSuggestions(data); setSuggestionsFailed(false); })
@@ -198,7 +205,7 @@ export default function UseCasesRegisterPage() {
 
   const patchSuggestion = async (
     id: string,
-    action: 'add' | 'dismiss',
+    action: 'add' | 'dismiss' | 'restore',
   ): Promise<boolean> => {
     setActingId(id);
     try {
@@ -208,6 +215,8 @@ export default function UseCasesRegisterPage() {
         body: JSON.stringify({ action }),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Failed to ${action}`);
+      const s = suggestions?.find(x => x.id === id);
+      setDismissed(action === 'dismiss' && s ? { id, title: s.title } : null);
       loadList();
       loadSuggestions();
       return true;
@@ -351,13 +360,21 @@ export default function UseCasesRegisterPage() {
 
         {error && <Notice tone="error">{error}</Notice>}
         {refreshNote && <Notice tone="warn">{refreshNote}</Notice>}
+        {dismissed && (
+          <Notice
+            tone="info"
+            action={<button type="button" onClick={() => patchSuggestion(dismissed.id, 'restore')} disabled={actingId === dismissed.id} className={B.link}>Undo</button>}
+          >
+            Dismissed &ldquo;{dismissed.title}&rdquo;. It won&apos;t be suggested again.
+          </Notice>
+        )}
 
         {suggestions !== null && (
           <Panel
             title="Suggested use cases"
             badge={<Tag tone="judged">AI-suggested</Tag>}
             subtitle="Drawn from your organisation's own activity"
-            right={
+            right={noSuggestions ? undefined :
               <button type="button" onClick={handleRefreshSuggestions} disabled={refreshing} className={B.link}>
                 {refreshing ? 'Refreshing…' : 'Refresh suggestions'}
               </button>
@@ -365,7 +382,7 @@ export default function UseCasesRegisterPage() {
             flush
           >
             {visibleSuggestions.length === 0 ? (
-              <div className="p-4"><Muted>{suggestionsFailed ? LOAD_FAILED : 'No suggestions yet. Use Refresh suggestions to look for some.'}</Muted></div>
+              <div className="p-4"><Muted>{suggestionsFailed ? LOAD_FAILED : noSuggestions ?? 'No suggestions yet. Use Refresh suggestions to look for some.'}</Muted></div>
             ) : (<>
             <div className="px-4 pt-3 pb-1 flex flex-wrap gap-1.5">
               {chips.map(c => (
@@ -405,7 +422,7 @@ export default function UseCasesRegisterPage() {
                           disabled={actingId === s.id}
                           className={B.secondary}
                         >
-                          {actingId === s.id ? 'Working…' : 'Add'}
+                          {actingId === s.id ? 'Working…' : addLabel(s)}
                         </button>
                         <button
                           type="button"
@@ -478,7 +495,7 @@ export default function UseCasesRegisterPage() {
 
         {useCases && filtered.length === 0 && (
           <Empty
-            title="No use cases match these filters"
+            title={useCases.length === 0 ? 'No use cases yet' : 'No use cases match these filters'}
             action={useCases.length === 0 ? <Link href="/use-cases/new" className={B.primary}>Add use case</Link> : undefined}
           >
             {useCases.length === 0
@@ -503,7 +520,7 @@ export default function UseCasesRegisterPage() {
                 <thead>
                   <tr className={T.headRow}>
                     <th scope="col" className={T.th}>Use case</th>
-                    <th scope="col" className={cx(T.th, 'w-[170px]')} title="Matched sessions in the last 13 completed weeks, by vendor">Sessions, 13 weeks</th>
+                    <th scope="col" className={cx(T.th, 'w-[170px]')} title="Matched sessions in the last 13 completed weeks, by product">Sessions, 13 weeks</th>
                     <th scope="col" className={cx(T.th, 'w-[120px]')}>Lifecycle</th>
                     <th scope="col" className={cx(T.th, 'w-[240px]')}>Departments</th>
                   </tr>
@@ -541,8 +558,8 @@ export default function UseCasesRegisterPage() {
                             : uc.status === 'archived' ? <span className="text-[13px] text-[#8F8F8F]" title="Archived use cases are no longer tracked">Not tracked</span>
                             : <span className="text-[#8F8F8F]">Not set</span>}
                         </td>
-                        <td className={cx(T.tdMute, 'text-[13px] truncate')} title={uc.departments.join(', ')}>
-                          {uc.departments.length > 0 ? uc.departments.join(', ') : 'none'}
+                        <td className={cx(T.tdMute, 'text-[13px] truncate')} title={uc.departments.join(', ') || 'Everyone'}>
+                          {uc.departments.length > 0 ? uc.departments.join(', ') : 'Everyone'}
                         </td>
                       </tr>
                     );

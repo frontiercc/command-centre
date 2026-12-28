@@ -17,6 +17,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { getComplianceEvents, getComplianceEventById } from '@/lib/db/queries';
 import { getTypedClient } from '@/lib/db/client';
 import { getAdminSession, canAccessAuditLog } from '@/lib/auth/admin-auth';
+import { departmentMembersSql, loginJoinSql } from '@/lib/pulse/department-members';
 import { lacksDepartment, noDepartmentResponse } from '@/lib/auth/content-access';
 import { rawAll } from '@/lib/db/raw';
 import { canSeePromptText, grantPage } from '@/lib/auth/nav-access';
@@ -111,7 +112,7 @@ async function getCoworkEventsForAudit(filters: {
     const conditions: SQL[] = [];
 
     if (filters.userId) conditions.push(sql`cm.user_id = ${filters.userId}`);
-    if (filters.department) conditions.push(sql`COALESCE(au.department, u.department) = ${filters.department}`);
+    if (filters.department) conditions.push(sql`cm.user_id IN (${departmentMembersSql(filters.department)})`);
     if (filters.flaggedOnly) conditions.push(sql`cm.flagged = 1`);
     if (filters.dateFrom) conditions.push(sql`cm.occurred_at >= ${filters.dateFrom}`);
     if (filters.dateTo) conditions.push(sql`cm.occurred_at <= ${filters.dateTo}`);
@@ -170,10 +171,10 @@ async function getCoworkEventsForAudit(filters: {
          -- The page of prompts first; the per-session figures below are then read for
          -- those rows only. Joining a derived table over every Claude Code model call
          -- made each page add up the whole of code_assistant_meta.
-         SELECT cm.*, COALESCE(au.display_name, u.display_name) AS user_display_name, COALESCE(au.department, u.department) AS user_department
+         SELECT cm.*, COALESCE(au.display_name, u.display_name) AS user_display_name, COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) AS user_department
          FROM cowork_messages cm
          LEFT JOIN users u ON cm.user_id = u.id
-         LEFT JOIN admin_users au ON au.linked_cowork_user_id = cm.user_id
+         ${loginJoinSql(sql`cm.user_id`)}
          ${where}
          ORDER BY cm.occurred_at DESC LIMIT ${limit} OFFSET ${offset}
        ) cm
@@ -419,7 +420,7 @@ async function getSkillConnectorEventsForAudit(filters: {
     // — Skills ————————————————————————————————————————————————————————
     const skillConds: SQL[] = [];
     if (filters.userId) skillConds.push(sql`csi.user_id = ${filters.userId}`);
-    if (filters.department) skillConds.push(sql`COALESCE(au.department, u.department) = ${filters.department}`);
+    if (filters.department) skillConds.push(sql`csi.user_id IN (${departmentMembersSql(filters.department)})`);
     if (filters.dateFrom) skillConds.push(sql`csi.occurred_at >= ${filters.dateFrom}`);
     if (filters.dateTo) skillConds.push(sql`csi.occurred_at <= ${filters.dateTo}`);
     if (filters.search) skillConds.push(sql`csi.skill_name ${likeKeyword()} ${`%${filters.search}%`}`);
@@ -437,10 +438,10 @@ async function getSkillConnectorEventsForAudit(filters: {
     }>(client, sql`
       SELECT csi.id, csi.user_id, csi.session_id, csi.skill_name, csi.invocation_type, csi.source, csi.surface, csi.occurred_at,
              COALESCE(au.display_name, u.display_name) AS user_display_name,
-             COALESCE(au.department, u.department) AS user_department
+             COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) AS user_department
        FROM cowork_skill_invocations csi
        LEFT JOIN users u ON csi.user_id = u.id
-       LEFT JOIN admin_users au ON au.linked_cowork_user_id = csi.user_id
+       ${loginJoinSql(sql`csi.user_id`)}
        ${skillWhere}
        ORDER BY csi.occurred_at DESC LIMIT ${limit}
     `);
@@ -466,7 +467,7 @@ async function getSkillConnectorEventsForAudit(filters: {
     // — MCP connectors ————————————————————————————————————————————————
     const mcpConds: SQL[] = [sql`cmi.mcp_server NOT IN ('workspace', 'cowork', 'Claude_in_Chrome')`];
     if (filters.userId) mcpConds.push(sql`cmi.user_id = ${filters.userId}`);
-    if (filters.department) mcpConds.push(sql`COALESCE(au.department, u.department) = ${filters.department}`);
+    if (filters.department) mcpConds.push(sql`cmi.user_id IN (${departmentMembersSql(filters.department)})`);
     if (filters.dateFrom) mcpConds.push(sql`cmi.occurred_at >= ${filters.dateFrom}`);
     if (filters.dateTo) mcpConds.push(sql`cmi.occurred_at <= ${filters.dateTo}`);
     if (filters.search) {
@@ -488,10 +489,10 @@ async function getSkillConnectorEventsForAudit(filters: {
     }>(client, sql`
       SELECT cmi.id, cmi.user_id, cmi.session_id, cmi.mcp_server, cmi.mcp_tool, cmi.success, cmi.source, cmi.surface, cmi.occurred_at,
              COALESCE(au.display_name, u.display_name) AS user_display_name,
-             COALESCE(au.department, u.department) AS user_department
+             COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) AS user_department
        FROM cowork_mcp_invocations cmi
        LEFT JOIN users u ON cmi.user_id = u.id
-       LEFT JOIN admin_users au ON au.linked_cowork_user_id = cmi.user_id
+       ${loginJoinSql(sql`cmi.user_id`)}
        ${mcpWhere}
        ORDER BY cmi.occurred_at DESC LIMIT ${limit}
     `);
@@ -554,7 +555,7 @@ async function getChatEventsForAudit(filters: {
     const conditions: SQL[] = [sql`cm.surface = 'chat'`, sql`cm.message_type = 'cowork_user_message'`];
 
     if (filters.userId) conditions.push(sql`cm.user_id = ${filters.userId}`);
-    if (filters.department) conditions.push(sql`COALESCE(au.department, u.department) = ${filters.department}`);
+    if (filters.department) conditions.push(sql`cm.user_id IN (${departmentMembersSql(filters.department)})`);
     if (filters.flaggedOnly) conditions.push(sql`cm.flagged = 1`);
     if (filters.dateFrom) conditions.push(sql`cm.occurred_at >= ${filters.dateFrom}`);
     if (filters.dateTo) conditions.push(sql`cm.occurred_at <= ${filters.dateTo}`);
@@ -580,10 +581,10 @@ async function getChatEventsForAudit(filters: {
        SELECT cm.id, cm.session_id, cm.user_id, cm.content_full, cm.content_preview, cm.flagged, cm.flag_reason, cm.pii_verdict_reason,
               cm.occurred_at, cm.ingested_at, cm.source,
               COALESCE(au.display_name, u.display_name) as user_display_name,
-              COALESCE(au.department, u.department) as user_department
+              COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) as user_department
        FROM cowork_messages cm
        LEFT JOIN users u ON cm.user_id = u.id
-       LEFT JOIN admin_users au ON au.linked_cowork_user_id = cm.user_id
+       ${loginJoinSql(sql`cm.user_id`)}
        ${where}
        ORDER BY cm.occurred_at DESC LIMIT ${limit} OFFSET ${offset}
     `);
@@ -661,7 +662,8 @@ export async function GET(request: NextRequest) {
   const id = params.get('id');
   if (id) {
     const event = await getComplianceEventById(id);
-    if (!event) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    // A manager opens their own department's only: any other is as if it weren't there.
+    if (!event || (session.role !== 'admin' && event.department !== session.department)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     return out(event);
   }
 

@@ -260,7 +260,7 @@ export default function SkillDraftPanel({ view, useCaseId, onChanged }: Props) {
   if (!view.contentOn) {
     return (
       <Panel title="Skill">
-        <Muted>Skill drafting needs the content-informed suggestions switch on (<code className="font-mono">/admin/use-cases</code>).</Muted>
+        <Muted>Skill drafting needs Content analysis switched on, under Admin → Use Cases.</Muted>
       </Panel>
     );
   }
@@ -326,7 +326,7 @@ export default function SkillDraftPanel({ view, useCaseId, onChanged }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           <Pill>Draft: review before use</Pill>
           {draft.thin && <Pill tone="warn">Built from a small share of the evidence</Pill>}
-          {draft.downloadedAt !== null && <Pill tone="good">Codified · on the Skills and Connectors Board · awaiting first use</Pill>}
+          {draft.downloadedAt !== null && <Pill tone="good">Codified · on the Skills and Connectors Board</Pill>}
         </div>
 
         {draft.ownerQuestions.length > 0 && (
@@ -387,7 +387,7 @@ export default function SkillDraftPanel({ view, useCaseId, onChanged }: Props) {
 
       <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-t border-[#F2F2F2]">
         <button type="button" className={B.primary} disabled={busy !== null} onClick={downloadZip}>
-          {busy === 'download' ? 'Downloading…' : 'Download zip'}
+          {busy === 'download' ? 'Downloading…' : draft.downloadedAt === null ? 'Download and add to the Board' : 'Download zip'}
         </button>
         <button type="button" className={B.secondary} disabled={busy !== null} onClick={() => generate(true)}>Regenerate</button>
         {draft.downloadedAt === null && (

@@ -68,7 +68,7 @@ export default function SessionsPanel({ initialSessions }: { initialSessions: Ac
                     )}
                   </td>
                   <td className={T.td}>
-                    <RolePill role={s.role} />
+                    <RolePill role={s.role} label={s.roleName} />
                   </td>
                   <td className={cx(T.tdMute, 'text-[13px] whitespace-nowrap')}>{relativeTime(s.createdAt)}</td>
                   <td className={cx(T.tdMute, 'text-[13px] whitespace-nowrap tabular-nums')}>

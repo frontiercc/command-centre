@@ -29,7 +29,7 @@ export default function SupportPanel() {
     <Panel title="Support">
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <p className="m-0 flex-1 text-[14px] text-[#4D4D4D] leading-5">
-          Downloads a ZIP containing crash logs, error history, and system info for support purposes. Credentials are automatically redacted.
+          Downloads a ZIP containing crash logs, error history, and system info for support purposes. Archive credentials are taken out. The crash and error history is included as it was recorded, so read it before you share the file.
         </p>
         <button type="button" onClick={handleDownloadBundle} className={cx(B.secondary, 'shrink-0 self-start sm:self-auto')}>
           Download support bundle

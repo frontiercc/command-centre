@@ -40,7 +40,7 @@ export default function DigestPanel({ digest }: { digest: ReturnType<typeof useD
       <ToggleRow
         first
         label="Enable weekly digest"
-        hint={<>Sends a Monday-morning summary of last week&apos;s AI activity (Developer Pulse + Work Pulse + top anomaly) over email and/or Slack. Saved with the settings below.</>}
+        hint={<>Sends a Monday-morning summary of last week&apos;s AI activity (Developer Pulse + Work Pulse + top anomaly) by email, Slack or Microsoft Teams, whichever are set up below. Saved with the settings below.</>}
         ariaLabel="Enable weekly digest"
         checked={digestEnabled}
         onChange={setDigestEnabled}
@@ -69,7 +69,7 @@ export default function DigestPanel({ digest }: { digest: ReturnType<typeof useD
           />
         </Field>
 
-        <Field label="Recipients (email)" hint="Comma-separated. Requires SMTP to be configured (Security tab)." className="md:col-span-2">
+        <Field label="Recipients (email)" hint="Comma-separated. Needs Email (SMTP) set up on Admin → Access & Keys." className="md:col-span-2">
           <textarea
             value={digestRecipients}
             onChange={(e) => setDigestRecipients(e.target.value)}

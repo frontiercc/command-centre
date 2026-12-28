@@ -104,6 +104,11 @@ export default function AccessAuditPage() {
             <option value="finance/model-efficiency">FinOps: Model efficiency</option>
             <option value="highlights">Weekly Highlights</option>
             <option value="library">S&amp;C Board</option>
+            <option value="retention">Data clean-up</option>
+            <option value="audit log and alerts">Audit Log and alerts cleared</option>
+            <option value="prompts">Prompt exports</option>
+            <option value="user-data">Personal data exports</option>
+            <option value="finance/spend-review">FinOps: Spend Review</option>
           </select>
           <select
             value={action}

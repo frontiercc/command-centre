@@ -11,6 +11,7 @@ import { keptFigures } from '@/lib/kept-figures';
 import { getUseCaseSessions, getUseCaseSessionsThisWeek, getUseCasesWithHiddenActivity, noSessions } from '@/lib/usecases/platform-sessions';
 import { shownLifecycle } from '@/lib/usecases/lifecycle';
 import { openaiShown } from '@/lib/sources/openai-visibility';
+import { inRealSpelling } from '@/lib/usecases/departments';
 
 export const dynamic = 'force-dynamic';
 
@@ -105,7 +106,7 @@ export async function POST(request: NextRequest) {
     title: body.title,
     description: body.description ?? null,
     ownerUserId: body.ownerUserId ?? null,
-    departments: body.departments ?? [],
+    departments: await inRealSpelling(body.departments),
     surfaces: body.surfaces ?? [],
     keywords: body.keywords ?? [],
     skills: body.skills ?? [],

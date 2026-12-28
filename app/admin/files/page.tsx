@@ -51,6 +51,8 @@ export default function AdminFilesPage() {
   const [categoryMix, setCategoryMix] = useState<FileCategoryMixItem[]>([]);
   const [depts, setDepts] = useState<string[]>([]);
   const [products, setProducts] = useState<Array<{ id: string; label: string }>>([]);
+  /** More conversations hold files than the list shows. */
+  const [cut, setCut] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -78,7 +80,7 @@ export default function AdminFilesPage() {
       .then(r => { if (!r.ok) throw new Error('load failed'); return r.json(); })
       .then(d => {
         if (!request.current()) return;
-        setFiles(d.files ?? []); setDepts(d.depts ?? []); setProducts(d.products ?? []); setCategoryMix(d.fileCategoryMix ?? []);
+        setFiles(d.files ?? []); setDepts(d.depts ?? []); setProducts(d.products ?? []); setCategoryMix(d.fileCategoryMix ?? []); setCut(d.cut === true);
         request.ready();
       })
       .catch(() => { if (request.current()) { request.failed(); setError("Couldn't load this page. Try again."); } })
@@ -93,7 +95,10 @@ export default function AdminFilesPage() {
   const connected = useConnectedProducts();
   const openai = openAiConnected(connected);
   const claude = !connected || connected.claude || !openai;
-  const where = claude && openai ? 'Claude Cowork and ChatGPT' : openai ? 'ChatGPT' : 'Claude Cowork';
+  const where = claude && openai ? 'Claude Cowork, Claude Chat and ChatGPT' : openai ? 'ChatGPT' : 'Claude Cowork and Claude Chat';
+
+  // Projects are named only on older records, so the column shows only when a listed file has one.
+  const hasProjects = files.some(f => f.project_name);
 
   // Group by date for display
   const grouped = files.reduce<Record<string, FileUploadRow[]>>((acc, row) => {
@@ -113,7 +118,7 @@ export default function AdminFilesPage() {
       <PageBody className="max-w-[1000px]">
 
         {/* Filters */}
-        <Toolbar left={loading ? '…' : `${files.length} file${files.length === 1 ? '' : 's'}`}>
+        <Toolbar left={loading ? '…' : cut ? `The newest ${files.length.toLocaleString('en-GB')} files` : `${files.length.toLocaleString('en-GB')} file${files.length === 1 ? '' : 's'}`}>
           {/* Date range */}
           <Segmented
             label="Date range"
@@ -192,8 +197,12 @@ export default function AdminFilesPage() {
 
         {!loading && !error && files.length === 0 && (
           <Empty title="No file uploads found" icon="📎">
-            Files appear here when people attach documents in {where === 'Claude Cowork and ChatGPT' ? 'Claude Cowork or ChatGPT' : where}.
+            Files appear here when people attach documents in {where.replace(' and ', ' or ')}.
           </Empty>
+        )}
+
+        {!loading && !error && cut && (
+          <Notice tone="info">There are more files than are listed here. Search by name, or choose a department or product, to find older ones.</Notice>
         )}
 
         {!loading && !error && files.length > 0 && (
@@ -209,7 +218,7 @@ export default function AdminFilesPage() {
                         <th scope="col" className={T.th}>Product</th>
                         <th scope="col" className={T.th}>User</th>
                         <th scope="col" className={T.th}>Department</th>
-                        <th scope="col" className={T.th}>Project</th>
+                        {hasProjects && <th scope="col" className={T.th}>Project</th>}
                         <th scope="col" className={T.th}>Time</th>
                       </tr>
                     </thead>
@@ -237,9 +246,11 @@ export default function AdminFilesPage() {
                             <td className={T.tdMute}>
                               {row.department ?? <span className="text-[#B3B3B3]">No department</span>}
                             </td>
-                            <td className={cx(T.tdMute, 'text-[13px] max-w-[160px] truncate')}>
-                              {row.project_name ?? <span className="text-[#B3B3B3]">none</span>}
-                            </td>
+                            {hasProjects && (
+                              <td className={cx(T.tdMute, 'text-[13px] max-w-[160px] truncate')}>
+                                {row.project_name ?? <span className="text-[#B3B3B3]">none</span>}
+                              </td>
+                            )}
                             <td className={cx(T.tdMute, 'text-[13px] whitespace-nowrap tabular-nums')}>
                               {formatDate(row.started_at)}
                             </td>

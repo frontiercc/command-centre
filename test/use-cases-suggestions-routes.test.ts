@@ -116,6 +116,19 @@ describe('GET /api/use-cases/suggestions', () => {
   });
 });
 
+describe('with content analysis switched off', () => {
+  it('the list and the refresh say so', async () => {
+    const { saveConfig } = await import('@/lib/config');
+    await saveConfig({ useCasesEnabled: 'true', useCasesSuggestUseContent: 'false' });
+    const { GET } = await import('../app/api/use-cases/suggestions/route');
+    const list = await GET(makeRequest('/api/use-cases/suggestions'));
+    expect(list.headers.get('X-Content-Analysis')).toBe('off');
+    const { POST } = await import('../app/api/use-cases/suggestions/refresh/route');
+    expect(await (await POST(jsonRequest('/api/use-cases/suggestions/refresh', 'POST'))).json()).toMatchObject({ generated: 0, contentOff: true });
+    expect(mockRunProcessMiningJob).not.toHaveBeenCalled();
+  });
+});
+
 describe('POST /api/use-cases/suggestions/refresh', () => {
   it('returns 404 when useCasesEnabled is off', async () => {
     const { POST } = await import('../app/api/use-cases/suggestions/refresh/route');
@@ -244,6 +257,23 @@ describe('PATCH /api/use-cases/suggestions/[id]', () => {
     const listRes = await GET(makeRequest('/api/use-cases/suggestions'));
     const list = await listRes.json();
     expect(list.find((s: { id: string }) => s.id === created.id)).toBeUndefined();
+  });
+
+  it('restore: undoes a dismissal, and nothing else', async () => {
+    await enableUseCases();
+    const patch = async (id: string, action: string) => {
+      const { PATCH } = await import('../app/api/use-cases/suggestions/[id]/route');
+      return PATCH(jsonRequest(`/api/use-cases/suggestions/${id}`, 'PATCH', { action }), { params: Promise.resolve({ id }) });
+    };
+    const { listOpenSuggestions } = await import('@/lib/usecases/suggestion-store');
+    const gone = await seedSuggestion({ signalKey: 'k-r1', title: 'Dismissed by mistake' });
+    expect((await patch(gone.id, 'dismiss')).status).toBe(200);
+    expect(await listOpenSuggestions()).toEqual([]);
+    expect((await patch(gone.id, 'restore')).status).toBe(200);
+    expect((await listOpenSuggestions()).map(s => s.id)).toEqual([gone.id]);
+
+    const added = await seedSuggestion({ signalKey: 'k-r2', title: 'Already added', status: 'added' });
+    expect((await patch(added.id, 'restore')).status).toBe(409);
   });
 
   it('add: a legacy org-wide row still creates a candidate use case (origin emergent, capture_method suggested), marks the suggestion added, returns useCaseId', async () => {

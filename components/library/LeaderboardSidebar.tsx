@@ -6,22 +6,25 @@
 // The Board's leaderboard of people by skill and connector uses.
 import { useState } from 'react';
 import { Panel, Tag, Muted, cx } from '@/components/precision/ui';
-import { initials, num } from './board-helpers';
+import { initials, num, sinceLabel } from './board-helpers';
 import type { LeaderboardUser, UserRank } from './board-types';
 
 export default function LeaderboardSidebar({
   users,
   userRank,
+  since,
 }: {
   users: LeaderboardUser[];
   userRank: UserRank | null;
+  since: number | null;
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  if (!users.length) return <Panel title="Leaderboard" subtitle="Skill and connector uses, all time"><Muted>No skill or connector uses yet.</Muted></Panel>;
+  const subtitle = since ? `Skill and connector uses ${sinceLabel(since).replace('Since', 'since')}` : 'Skill and connector uses';
+  if (!users.length) return <Panel title="Leaderboard" subtitle="Skill and connector uses"><Muted>No skill or connector uses yet.</Muted></Panel>;
   return (
-    <Panel title="Leaderboard" subtitle="Skill and connector uses, all time" flush>
+    <Panel title="Leaderboard" subtitle={subtitle} flush>
       {users.map((u, i) => {
-        const isYou = userRank && u.total_count === userRank.total_count && u.skill_count === userRank.skill_count;
+        const isYou = userRank?.user_id === u.user_id;
         const isHovered = hoveredId === u.user_id;
         const hasDetails = u.top_skills.length > 0 || u.top_connectors.length > 0;
         return (

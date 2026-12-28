@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Bar, T, B, Muted, cx } from '@/components/precision/ui';
-import { fmt, num, openaiOnBoard, readWriteLine } from './board-helpers';
+import { fmt, num, openaiOnBoard, readWriteLine, sinceLabel } from './board-helpers';
 import { ICON, LineIcon, PanelTabs, ProductTags, VoteButton } from './board-parts';
 import { InstallButton, InstallPanel } from './InstallGuide';
 import type { LibraryEntry } from './board-types';
@@ -20,6 +20,7 @@ export default function TabbedTopList({
   skillTotal,
   connectorTotal,
   connectorAnthropic,
+  since,
   onVote,
 }: {
   skills: LibraryEntry[];
@@ -28,6 +29,8 @@ export default function TabbedTopList({
   connectorTotal: number;
   /** How many of connectorTotal are Anthropic's, which the Organisation connectors tile leaves out. */
   connectorAnthropic: number;
+  /** Epoch seconds of the earliest use counted. */
+  since: number | null;
   onVote: (id: number) => void;
 }) {
   const [tab, setTab] = useState<'skills' | 'connectors'>('skills');
@@ -55,11 +58,11 @@ export default function TabbedTopList({
         ]}
         value={tab}
         onChange={t => { setTab(t); setOpenId(null); }}
-        right="All time · organisation"
+        right={[sinceLabel(since), 'Whole organisation'].filter(Boolean).join(' · ')}
       />
 
       {allEntries.length === 0 ? (
-        <div className="p-4"><Muted>No {tab} logged yet.</Muted></div>
+        <div className="p-4"><Muted>No {tab} on the board yet.</Muted></div>
       ) : (
         <div className="overflow-x-auto">
           <table className={T.table}>
