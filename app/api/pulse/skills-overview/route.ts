@@ -7,6 +7,7 @@
 // COUNT/COUNT(DISTINCT) aggregate is Number()-coerced (bigint
 // comes back as a STRING on Postgres).
 import { NextRequest, NextResponse } from 'next/server';
+import { confirmedPersonDepartment } from '@/lib/auth/person-department';
 import { notBoardHiddenConnector, entryNotBoardHidden } from '@/lib/library/built-in-connectors';
 import { and, eq, gte, notInArray, sql } from 'drizzle-orm';
 import { canAccessOrgOverview, getAdminSession } from '@/lib/auth/admin-auth';
@@ -42,7 +43,6 @@ export async function GET(request: NextRequest) {
   const now = Math.floor(Date.now() / 1000);
   const thirtyDaysAgo = now - 30 * 24 * 3600;
 
-  const u = schema.users;
   const csi = schema.coworkSkillInvocations;
   const cmi = schema.coworkMcpInvocations;
 
@@ -139,8 +139,7 @@ export async function GET(request: NextRequest) {
     // The S&C Board's own department rule (app/api/library/route.ts): an entry an admin or manager
     // restricted to a department is shown only to that department, and to admins, managers and
     // viewers. The caller's department is the sign-in account's or the activity record's.
-    const usersDeptRows = userId ? await client.select({ department: u.department }).from(u).where(eq(u.id, userId)) : [];
-    const callerDepts = [...new Set([session.department, usersDeptRows[0]?.department ?? null].filter((d): d is string => Boolean(d)))];
+    const callerDepts = [...new Set([session.department, await confirmedPersonDepartment(userId)].filter((d): d is string => Boolean(d)))];
     const boardVisible = canAccessOrgOverview(session.role)
       ? sql`TRUE`
       : callerDepts.length

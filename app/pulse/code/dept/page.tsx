@@ -26,6 +26,7 @@ interface DeptListRow {
 
 interface DeptDetail {
   periodWork?: CodePeriodWork | null;
+  spendHidden?: boolean;
   tierWeeks?: Array<{ weekStart: number; t1: number; t2: number; t3: number }>;
   tierGrid?: Array<{ weekStart: number; t1: number; t2: number; t3: number }>;
   tierNames?: TierNames | null;
@@ -39,6 +40,9 @@ interface DeptDetail {
   journeyGrid: Array<{ week: number; tier: number; count: number; provisionalCount?: number }>;
   githubRepos: { count30d: number; names30d: string[]; basis?: 'all' | 'claude' | 'openai' } | null;
 }
+
+/** The department's total would show what one or two people spent. */
+const SPEND_NOTE = 'Hidden because it would show what one or two people spent. Admins and managers can see it.';
 
 function DeptContent() {
   const searchParams = useSearchParams();
@@ -164,6 +168,7 @@ function DeptContent() {
             {detail.periodWork ? (
               <CodeWorkPanel
                 w={detail.periodWork}
+                spendNote={SPEND_NOTE}
                 who={who(detail.dept)}
                 period={period}
                 onPeriod={setPeriod}
@@ -191,7 +196,7 @@ function DeptContent() {
 
             <WaysPanels subject={{ kind: 'dept', name: detail.dept }} vendor={codexView ? vendor : 'claude'} />
 
-            <CodeStatStrip metrics={detail.metrics} githubRepos={detail.githubRepos} view={codexView ? vendor : 'claude'} split={detail.metricsSplit} />
+            <CodeStatStrip metrics={detail.metrics} githubRepos={detail.githubRepos} view={codexView ? vendor : 'claude'} split={detail.metricsSplit} spendHidden={detail.spendHidden} spendNote={SPEND_NOTE} />
 
             <Panel title="Members" subtitle="30 days" flush>
               <CodeUserTable users={detail.members} showDepartment={false} githubBasis={detail.githubRepos?.basis ?? 'all'} />

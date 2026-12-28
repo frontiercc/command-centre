@@ -133,3 +133,25 @@ it('takes no time over long unbroken text, and keeps none of it', () => {
   expect(performance.now() - start).toBeLessThan(2500);
   expect(maskCommand(`echo ${'deadbeef'.repeat(100)} | xxd -r`).text).toBe('echo [long value left out] | xxd -r');
 });
+
+describe('a password written against its flag, whatever words are in it', () => {
+  it.each([
+    ['mysql -u root -pHunter2Secret db', 'mysql -u root -p[hidden] db'],
+    ['mysqladmin -u root -pMyToken=9 status', 'mysqladmin -u root -p[hidden] status'],
+    ['docker exec db mysql -uroot -pHunter2Secret app', 'docker exec db mysql -uroot -p[hidden] app'],
+    ['sshpass -pHunter2Secret ssh u@h', 'sshpass -p[hidden] ssh u@h'],
+    ['7z a -pHunter2Secret x.7z y', '7z a -p[hidden] x.7z y'],
+    ['mongosh -u a -pHunter2Secret', 'mongosh -u a -p[hidden]'],
+    ['openssl enc -aes-256-cbc -k Hunter2Secret -in a', 'openssl enc -aes-256-cbc -k [hidden] -in a'],
+    ['mysql -password Hunter2 db', 'mysql -password [hidden] db'],
+    ['docker run -p80:80 nginx', 'docker run -p80:80 nginx'],
+    ['openssl s_client -key a.pem -connect h:443', 'openssl s_client -key a.pem -connect h:443'],
+    ['unzip -PTopSecret a.zip', 'unzip -P[hidden] a.zip'],
+    ['redis-cli -aAcmeSecret ping', 'redis-cli -a[hidden] ping'],
+    ['sqlcmd -PAcmeSecret -S host', 'sqlcmd -P[hidden] -S host'],
+    ['ldapsearch -wAcmePassword cn=x', 'ldapsearch -w[hidden] cn=x'],
+    ['mysqlcheck -pAcmeSecret db', 'mysqlcheck -p[hidden] db'],
+    ['ssh -p22 host', 'ssh -p22 host'],
+    ['mkdir -p src/secrets', 'mkdir -p src/secrets'],
+  ])('%s', (command, stored) => { expect(maskCommand(command).text).toBe(stored); });
+});

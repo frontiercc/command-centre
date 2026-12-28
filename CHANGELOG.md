@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.2 (2026-12-28)
+
+- Security and privacy bug fixes. Please update.
+- Migration 0077.
+
 ## 1.10.1 (2026-12-24)
 
 - A person's spend is only shown to them, admins and managers.

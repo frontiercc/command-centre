@@ -21,7 +21,7 @@
  * in department_history.
  */
 import { randomUUID } from 'node:crypto';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import * as schema from '@/lib/db/schema.pg';
 import { getAllConfig, getConfigValue, setConfigValue } from '@/lib/config';
@@ -62,6 +62,7 @@ interface Person {
   emails: string[];
 }
 
+/** Anything else, a department telemetry sent included, is the directory's to overwrite. */
 const asSource = (s: string | null): DepartmentSource => (s === 'directory' || s === 'manual' ? s : null);
 
 /** Every person with at least one email: login account and monitored records joined. */
@@ -385,11 +386,21 @@ export async function recordManualDepartment(opts: {
   });
 }
 
-/** "Return to directory": the next lookup or sign-in may set the department again. */
+/**
+ * "Return to directory": the next lookup or sign-in may set the department again.
+ * A department that only telemetry sent stays marked as such: it
+ * is already the directory's to set, and clearing the mark would confirm it.
+ */
 export async function returnToDirectory(opts: { adminUserId?: string | null; userIds?: string[] }): Promise<void> {
   const db = await getTypedClient();
   const set = { department_source: null };
-  if (opts.adminUserId) await db.update(schema.adminUsers).set(set).where(eq(schema.adminUsers.id, opts.adminUserId));
+  if (opts.adminUserId) {
+    await db.update(schema.adminUsers).set(set)
+      .where(and(eq(schema.adminUsers.id, opts.adminUserId), ne(schema.adminUsers.department_source, 'telemetry')));
+  }
   const userIds = (opts.userIds ?? []).filter(Boolean);
-  if (userIds.length > 0) await db.update(schema.users).set(set).where(inArray(schema.users.id, userIds));
+  if (userIds.length > 0) {
+    await db.update(schema.users).set(set)
+      .where(and(inArray(schema.users.id, userIds), ne(schema.users.department_source, 'telemetry')));
+  }
 }

@@ -63,10 +63,10 @@ export async function applyAlertEvidenceRule<T extends AlertLike>(
   if (withText.length === 0) return alerts;
 
   const visible = await promptTextVisibleFor(session, withText.map(a => a.user_id));
-  // An alert with no person attached is readable only by a caller with no
-  // department restriction (an admin, or a manager with no department).
+  // An alert with no person attached is readable only by a caller who sees everyone: an admin.
+  // A manager with no confirmed department sees nobody's prompts, so not these either.
   const unrestricted = session.authenticated && canAccessAuditLog(session.role) && canSeePromptText(session)
-    && (session.role === 'admin' || !session.department);
+    && session.role === 'admin';
 
   let shown = false;
   const out = alerts.map(a => {

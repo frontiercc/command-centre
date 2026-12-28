@@ -8,6 +8,7 @@
 // HARD RULE (§3d): this is a STANDALONE ledger, never summed with FinOps spend
 // or the Developer Pulse value estimate.
 import { NextRequest, NextResponse } from 'next/server';
+import { csvCell } from '@/lib/csv';
 import { and, desc, eq } from 'drizzle-orm';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { grantPage } from '@/lib/auth/nav-access';
@@ -17,11 +18,6 @@ import { rollupCapabilityValue, type ValuedCapability } from '@/lib/pulse/capabi
 import { cleanTitle } from '@/lib/pulse/capability-title';
 
 export const dynamic = 'force-dynamic';
-
-function csvCell(v: unknown): string {
-  const s = v === null || v === undefined ? '' : String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
 
 export async function GET(request: NextRequest) {
   const session = await getAdminSession(request);

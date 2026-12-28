@@ -3,6 +3,7 @@
 
 // The Developer Pulse Users list. Built by lib/pulse/code/users-list.ts.
 import { NextRequest, NextResponse } from 'next/server';
+import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
 import { getAdminSession, canAccessCodePulse, isDeptScoped, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
 
   if (isDeptScoped(session.role) && !session.department) {
     return NextResponse.json(
-      { error: 'no_department', message: 'Your account has no department assigned. Ask your admin to set one.' },
+      { error: 'no_department', message: NO_DEPARTMENT_MESSAGE },
       { status: 422 }
     );
   }

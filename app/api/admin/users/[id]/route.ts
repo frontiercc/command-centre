@@ -20,7 +20,7 @@ import { logAuthEvent } from '@/lib/db/auth-events';
 import { recordManualDepartment } from '@/lib/directory/department-sync';
 import { tidyDepartment } from '@/lib/directory/department-rules';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
-import { FOLLOW_DEPARTMENT, RoleError, roleChoiceOf, resolveAccess, setAccountRole } from '@/lib/auth/roles';
+import { FOLLOW_DEPARTMENT, confirmDepartment, departmentUnconfirmed, RoleError, roleChoiceOf, resolveAccess, setAccountRole } from '@/lib/auth/roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +37,7 @@ async function toSafeUser(user: AdminUserRow) {
     /** The role the account has right now, its department's included. */
     roleName: (await resolveAccess(user)).name,
     department: user.department ?? null,
+    departmentUnconfirmed: departmentUnconfirmed(user),
     linkedCoworkUserId: user.linked_cowork_user_id ?? null,
     createdAt: user.created_at,
     updatedAt: user.updated_at,
@@ -62,7 +63,7 @@ export async function PATCH(
 
   const { id } = await params;
 
-  let body: { role?: string; password?: string; department?: string | null; linkedCoworkUserId?: string | null; sso_enabled?: 0 | 1 };
+  let body: { role?: string; password?: string; department?: string | null; linkedCoworkUserId?: string | null; sso_enabled?: 0 | 1; confirmDepartment?: true };
   try {
     body = await request.json();
   } catch {
@@ -74,9 +75,11 @@ export async function PATCH(
 
   const { role, password, department, linkedCoworkUserId, sso_enabled: ssoEnabledInput } = body;
 
-  if (!role && !password && department === undefined && linkedCoworkUserId === undefined && ssoEnabledInput === undefined) {
+  const confirming = body.confirmDepartment === true;
+
+  if (!role && !password && department === undefined && linkedCoworkUserId === undefined && ssoEnabledInput === undefined && !confirming) {
     return NextResponse.json(
-      { error: 'missing_fields', message: 'At least one of role, password, department, linkedCoworkUserId, or sso_enabled is required' },
+      { error: 'missing_fields', message: 'At least one of role, password, department, linkedCoworkUserId, sso_enabled, or confirmDepartment is required' },
       { status: 400 }
     );
   }
@@ -142,6 +145,14 @@ export async function PATCH(
         to: department ?? null,
       });
     }
+  }
+
+  if (confirming) {
+    await confirmDepartment(id);
+    await logAuthEvent({
+      eventType: 'admin_department_confirmed',
+      details: JSON.stringify({ targetUserId: id, targetEmail: target.email, department: target.department, updatedBy: session.email }),
+    });
   }
 
   if (linkedCoworkUserId !== undefined) {

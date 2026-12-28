@@ -12,6 +12,7 @@
 // PostgreSQL permits grouping by an output-column alias as an extension.
 import { STRIPPED_MARKER } from '@/lib/retention/cleanup';
 import { NextRequest, NextResponse } from 'next/server';
+import { logPromptRead } from '@/lib/auth/content-access';
 import { desc, eq, sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
 import { rawAll, rawGet } from '@/lib/db/raw';
@@ -123,6 +124,8 @@ export async function GET(request: NextRequest) {
     .where(eq(pc.classifier_status, 'failed'))
     .orderBy(desc(pc.classified_at))
     .limit(50);
+  // These show what people typed, so the read is on the record.
+  if (failures.length > 0) await logPromptRead(request, session, 'pulse/admin/health');
 
   const modelLogRaw = await rawAll<{
     classifier_model: string; first_used: number | string;

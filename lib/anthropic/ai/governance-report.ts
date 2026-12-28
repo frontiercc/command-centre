@@ -104,7 +104,7 @@ export async function generateGovernanceReport(
   const gptWork = fig('chatgpt_work');
   const chatgptWorkBlock = gptWork ? `
 
-**ChatGPT Work** (OpenAI's Compliance API): prompts are stored as text; ChatGPT's replies are recorded as model and time only, never as text.
+**ChatGPT Work** (OpenAI's Compliance API): prompts are stored as text; ChatGPT's replies as model, time and their first 50 words. Full replies are never kept.
 
 - **ChatGPT Work prompts in this period:** ${gptWork.promptsInPeriod}
 - **Flagged prompts in this period (PII/policy):** ${gptWork.flaggedInPeriod}${gptWork.flaggedInPeriod > 0 ? `\n\n**Action required:** ${gptWork.flaggedInPeriod} ChatGPT Work prompts were flagged for PII or policy concerns in this period. Review these in the Audit Log.` : ''}` : '';
@@ -146,8 +146,8 @@ export async function generateGovernanceReport(
 **Tier:** ${dataSources.mode === 'enterprise' ? 'Enterprise (telemetry + Anthropic APIs)' : 'Standard (telemetry only)'}
 
 ${otelPath
-  ? 'Cowork activity reaches this Command Centre as OpenTelemetry data pushed from client machines. User prompts are captured as text; tool usage, session and file metadata are captured alongside them. Assistant responses are NOT stored on this path.'
-  : 'Cowork messages are stored, but no Cowork telemetry has arrived over OpenTelemetry. The stored messages come from an earlier capture path that has been retired.'}
+  ? 'Cowork activity reaches this Command Centre as OpenTelemetry data pushed from client machines. User prompts are captured as text; tool usage, session and file metadata are captured alongside them. The first 50 words of each reply are kept where the product sends them; full replies never are.'
+  : 'No Cowork telemetry has arrived over OpenTelemetry. The stored messages came another way: Anthropic\'s Compliance API, or an earlier capture path that has been retired.'}
 
 - **Cowork sessions captured (all time):** ${coworkSessions}
 - **Cowork messages in this period:** ${messageCount}
@@ -161,7 +161,7 @@ ${flaggedCount > 0 ? `**Action required:** ${flaggedCount} Cowork messages were 
 **Data source:** ${captureLabel('cowork')}. No Cowork prompt content captured yet
 **Tier:** ${dataSources.mode === 'enterprise' ? 'Enterprise (telemetry + Anthropic APIs)' : 'Standard (telemetry only)'}
 
-Cowork session content is outside the scope of Anthropic's Compliance API and Audit Logs, so it can only reach this Command Centre from the client side.
+Cowork prompts reach this Command Centre from the client side over OpenTelemetry or, on Claude Enterprise, through Anthropic's Compliance API.
 ${otelPath
   ? 'Telemetry is arriving over OTLP but no Cowork prompt content has been recorded. That usually means no Cowork sessions have run since the collector was connected, or clients are exporting metrics without the logs pipeline that carries prompts.'
   : 'To capture Cowork activity, point clients at this hub over OTLP (see the OTel collector guide).'}
@@ -199,7 +199,7 @@ Cowork sessions seen in metadata (all time): ${coworkSessions}${chatgptWorkBlock
 
 **Data source:** ${codeSource}
 
-User prompts and tool-usage metadata are captured from Claude Code sessions${codex ? ', and Codex sessions from OpenAI\'s Compliance API' : ''}. Assistant responses are never stored, only model, token and tool metadata.
+User prompts and tool-usage metadata are captured from Claude Code sessions${codex ? ', and Codex sessions from OpenAI\'s Compliance API' : ''}. The first 50 words of each reply are kept where the product sends them; full replies never are.
 
 - **Claude Code events in this period:** ${totalCodeMessages}
 - **Events in the last 7 days:** ${codeEventCount7d}
@@ -233,7 +233,7 @@ ${codeFlaggedCount + (codex?.flaggedInPeriod ?? 0) > 0 ? `**Action required:** $
 
 **Data source:** ${gptChat ? (chatSources.length > 0 ? `${chatCaptureLabel} (Claude Chat); OpenAI's Compliance API (ChatGPT Chat)` : `OpenAI's Compliance API (ChatGPT Chat). No Claude Chat prompts have been captured`) : chatCaptureLabel}
 
-Only user-side content is available: user prompts are stored as text, and assistant replies are recorded as metadata only (Claude: model, artifact and generated-file counts${gptChat ? '; ChatGPT: model and time' : ''}), never as text.
+User prompts are stored as text. Claude Chat's replies are kept as metadata only: model, and artifact and generated-file counts and names.${gptChat ? ' For ChatGPT, the model, time and first 50 words of each reply are kept.' : ''} Full replies are never kept.
 
 - **${gptChat ? 'Claude ' : ''}Chat prompts in this period:** ${chatMessageCount}
 - **Flagged prompts in this period (PII/policy):** ${chatFlagged}${gptChat ? `
@@ -248,10 +248,10 @@ ${chatFlagged + (gptChat?.flaggedInPeriod ?? 0) > 0 ? `**Action required:** ${ch
 
 | Source | Status | Coverage |
 |--------|--------|----------|
-| OTLP push (OpenTelemetry) | ${otelPath ? 'Active' : 'Not detected'} | The primary path for Claude Cowork and Claude Code: user prompts as text, plus tool, session and model metadata. Assistant responses are not stored. |
-| Compliance API | ${chatSources.includes('compliance') ? 'Active' : dataSources.complianceApi ? 'Configured' : 'Not configured'} | Claude Chat prompts as text, assistant replies as metadata only, plus the org-wide activity feed. Requires a Claude Enterprise plan. |
+| OTLP push (OpenTelemetry) | ${otelPath ? 'Active' : 'Not detected'} | The primary path for Claude Cowork and Claude Code: user prompts as text, plus tool, session and model metadata. The first 50 words of a reply are kept where the telemetry carries it. |
+| Compliance API | ${chatSources.includes('compliance') ? 'Active' : dataSources.complianceApi ? 'Configured' : 'Not configured'} | Claude Chat prompts as text, with replies as metadata only; Claude Cowork and Claude Code sessions' prompts and the first 50 words of each reply; and the org-wide activity feed when it is on. Requires a Claude Enterprise plan. |
 | Analytics API | ${dataSources.analyticsApi ? 'Configured' : 'Not configured'} | Org-wide per-user engagement snapshots (Enterprise only). |${(dataSources.openai && openaiVisible) || openaiPresent ? `
-| OpenAI Compliance API | ${openaiSyncErrors > 0 ? 'Configured, last sync had errors' : openaiPresent ? 'Active' : 'Configured, no data yet'}${openaiLastSyncAt ? ` (last sync ${new Date(openaiLastSyncAt * 1000).toISOString().slice(0, 10)})` : ''} | ChatGPT Chat, ChatGPT Work and Codex prompts as text; replies as model and time only; hourly costs and Codex turns. Requires ChatGPT Enterprise or Edu. |` : ''}`;
+| OpenAI Compliance API | ${openaiSyncErrors > 0 ? 'Configured, last sync had errors' : openaiPresent ? 'Active' : 'Configured, no data yet'}${openaiLastSyncAt ? ` (last sync ${new Date(openaiLastSyncAt * 1000).toISOString().slice(0, 10)})` : ''} | ChatGPT Chat, ChatGPT Work and Codex prompts as text; the first 50 words of each reply, with its model and time; hourly costs and Codex turns. Requires ChatGPT Enterprise or Edu. |` : ''}`;
 
   // Build compliance sections (deterministic, code-generated). buildGdprSection
   // / buildComplianceGaps are now async — they call getChatFlaggedCount(),

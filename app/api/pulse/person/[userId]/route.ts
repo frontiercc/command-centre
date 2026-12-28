@@ -5,6 +5,7 @@
 // simple selects (RBAC dept-scope check) through the query builder, so no
 // rawAll is needed.
 import { NextRequest, NextResponse } from 'next/server';
+import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { eq } from 'drizzle-orm';
 import { getAdminSession, isDeptScoped, canAccessCoworkPulse, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { canViewSpendReview } from '@/lib/finance/spend-review-access';
@@ -57,7 +58,7 @@ export async function GET(
   if (isDeptScoped(session.role)) {
     if (!session.department) {
       return NextResponse.json(
-        { error: 'no_department', message: 'Your account has no department assigned. Ask your admin to set one.' },
+        { error: 'no_department', message: NO_DEPARTMENT_MESSAGE },
         { status: 422 }
       );
     }

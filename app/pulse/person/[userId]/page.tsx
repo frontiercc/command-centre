@@ -92,7 +92,7 @@ export default function Person360Page() {
     if (!userId) return;
     fetch(`/api/pulse/person/${encodeURIComponent(userId)}`)
       .then(async r => {
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Couldn't load this page. Try again.");
+        if (!r.ok) { const b = await r.json().catch(() => ({})); throw new Error(b.message || b.error || "Couldn't load this page. Try again."); }
         return r.json();
       })
       .then(setData)

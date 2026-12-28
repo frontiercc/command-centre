@@ -167,7 +167,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
       });
       if (res.ok) {
         const data = await res.json();
-        setAdminUsers(prev => prev.map(u => u.id === userId ? { ...u, department: data.user.department } : u));
+        setAdminUsers(prev => prev.map(u => u.id === userId ? { ...u, department: data.user.department, departmentUnconfirmed: data.user.departmentUnconfirmed, roleName: data.user.roleName } : u));
         setSettingDeptFor(null);
         setNewDeptValue('');
         setDeptAddingNew(false);
@@ -180,6 +180,30 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
       showToast('Failed to update department', 'error');
     }
   };
+
+  /** Confirms departments that only the people's own computers have sent. */
+  const handleConfirmDepartments = async (ids: string[]) => {
+    try {
+      let done = 0;
+      for (const id of ids) {
+        const res = await fetch(`/api/admin/users/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ confirmDepartment: true }),
+        });
+        if (!res.ok) continue;
+        done++;
+        const { user } = await res.json();
+        // Their role can change with it.
+        setAdminUsers(prev => prev.map(u => u.id === id ? { ...u, departmentUnconfirmed: user.departmentUnconfirmed, role: user.role, roleChoice: user.roleChoice, roleName: user.roleName } : u));
+      }
+      setSelectedUserIds(new Set());
+      showToast(ids.length === 1 && done === 1 ? 'Department confirmed' : `Departments confirmed for ${done} of ${ids.length} people`, done === ids.length ? 'success' : 'error');
+    } catch {
+      showToast('Failed to confirm departments', 'error');
+    }
+  };
+  const selectedUnconfirmed = adminUsers.filter(u => u.departmentUnconfirmed && selectedUserIds.has(u.id)).map(u => u.id);
 
   const handleChangePassword = async (userId: string) => {
     if (newPw.length < MIN_PASSWORD_LENGTH) {
@@ -432,6 +456,11 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                   >
                     {bulkEnablingSso ? 'Enabling...' : 'Enable SSO for selected'}
                   </button>
+                  {selectedUnconfirmed.length > 0 && (
+                    <button type="button" onClick={() => handleConfirmDepartments(selectedUnconfirmed)} className={B.secondary}>
+                      Confirm departments
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setSelectedUserIds(new Set())}
@@ -504,6 +533,14 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                           {user.role !== 'admin'
                             ? (user.department || <span className="text-[#B3B3B3]">All</span>)
                             : <span className="text-[#B3B3B3]">not applicable</span>}
+                          {user.departmentUnconfirmed && (
+                            <span className="block mt-1 whitespace-nowrap text-[12px] text-[#B54708]" title="Sent by their own computer. It gives no access until you confirm it.">
+                              Not confirmed{' '}
+                              <button type="button" onClick={() => handleConfirmDepartments([user.id])} aria-label={`Confirm the department for ${user.email}`} className={ROW_LINK}>
+                                Confirm
+                              </button>
+                            </span>
+                          )}
                         </td>
                         <td className={T.td}>
                           <PersonSelect

@@ -20,6 +20,8 @@ const WEEKS: Record<PulsePeriod, number> = { week: 1, month: 4, quarter: 13 };
 
 export interface CodePeriodWork {
   period: PulsePeriod;
+  /** Monday starts: the first week read, the comparison included, and the last. */
+  window: { priorStart: number; lastWeek: number };
   label: string;
   prior: string;
   sessions: { now: number; before: number };
@@ -107,6 +109,7 @@ export async function buildCodePeriodWork(opts: {
 
   return {
     period: opts.period,
+    window: { priorStart, lastWeek },
     label: PERIOD_SHAPE[opts.period].label,
     prior: PERIOD_SHAPE[opts.period].prior,
     sessions: { now: sum(inWindow, 'session_count'), before: sum(before, 'session_count') },

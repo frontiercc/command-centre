@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { NextRequest, NextResponse } from 'next/server';
+import { csvCell } from '@/lib/csv';
 import { getAllConfig } from '@/lib/config';
 import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { grantPage } from '@/lib/auth/nav-access';
@@ -11,17 +12,8 @@ import { currentPeriod } from '@/lib/finance/period';
 
 export const dynamic = 'force-dynamic';
 
-function escapeCSV(val: unknown): string {
-  if (val === null || val === undefined) return '';
-  const s = String(val);
-  if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
 function rowToCSV(cols: unknown[]): string {
-  return cols.map(escapeCSV).join(',');
+  return cols.map(csvCell).join(',');
 }
 
 const money = (n: number) => n.toFixed(2);

@@ -180,7 +180,7 @@ When Human time is on for Code, the same call also receives lines added and remo
 
 ### Session descriptions
 
-For Claude Cowork sessions and Claude Chat and ChatGPT conversations that the frontier views can show (Tier 3 work or a capability in the last 30 days), a background job writes one sentence describing what the work was. The call carries up to eight of the session's prompts, each masked and truncated to 600 characters, with the classifier's kind of work and the connector names. A reply is accepted only if it is a single sentence of at most 220 characters with no line breaks and every number in it appears in the prompts; one repair attempt is allowed, and a session is abandoned after three refused attempts. The accepted sentence is masked again, labelled "AI summary", shown only to administrators, managers and the person concerned, and deleted when the Cowork retention window for its session passes. Switching descriptions off stops new ones and hides existing ones.
+For Claude Cowork sessions and Claude Chat and ChatGPT conversations that the frontier views can show (Tier 3 work or a capability in the last 30 days), a background job writes one sentence describing what the work was. The call carries up to eight of the session's prompts, each masked and truncated to 600 characters, with the classifier's kind of work and the connector names. A reply is accepted only if it is a single sentence of at most 220 characters with no line breaks and every number in it appears in the prompts; one repair attempt is allowed, and a session is abandoned after three refused attempts. The accepted sentence is masked again, labelled "AI summary", shown only to administrators, managers and the person concerned, and deleted when its session's retention window passes: the Claude Chat window for a Chat conversation, the Cowork window for the rest. Switching descriptions off stops new ones and hides existing ones.
 
 ### Did the AI's answers work first time?
 
@@ -247,7 +247,7 @@ A report is generated on request by an administrator, manager or viewer, who cho
 - up to 50 stored daily usage snapshots;
 - the twenty most recent alerts in the report's scope (the selected department, where one is chosen), each with its title, explanation, the person's display name (or email address where no name is set) and the evidence recorded with it.
 
-For a personal-data alert, that evidence includes up to 200 characters of the matched prompt or reply opening as received, unmasked. For an intent alert, it includes the model's assessment, which can quote the prompt.
+For a personal-data alert, that evidence includes up to 200 characters of the matched prompt or reply opening as received, unmasked. For an intent alert, it includes the model's assessment, which can quote the prompt. Both are removed from the alert when retention removes the prompt.
 
 The Spend Review section is available to administrators and managers only. It names the ten largest spenders, with their department, spend, main kind of work and suggested better routes, and the people who work most efficiently against colleagues on the same kind of work. For the current month, where the Admin API key can read spend limits, it also names the people at or near their Anthropic spend limit, with their spend against it, and those with a pending request for more usage. Where no name is set, it gives the email address.
 

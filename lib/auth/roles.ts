@@ -21,7 +21,7 @@
  * instances pick it up within that time.
  */
 import { randomBytes } from 'crypto';
-import { eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { departmentKey, tidyDepartment } from '@/lib/directory/department-rules';
@@ -112,6 +112,28 @@ export interface AccountRoleFields {
   custom_role?: string | null;
   role_from_department?: number | null;
   department?: string | null;
+  /** Required, so no loader can leave it out: 'telemetry' is a department nobody has confirmed. */
+  department_source: string | null;
+}
+
+/** A department only the person's own computer has sent: it gives them no role and opens no department until the directory or an admin confirms it. */
+export function departmentUnconfirmed(user: AccountRoleFields): boolean {
+  return user.role !== 'admin' && !!user.department && user.department_source === 'telemetry';
+}
+
+/** An admin confirms the department telemetry sent. NULL, not 'manual', so the directory sync can still correct it. */
+export async function confirmDepartment(userId: string): Promise<void> {
+  const db = await getTypedClient();
+  const [account] = await db.update(schema.adminUsers)
+    .set({ department_source: sql`NULLIF(${schema.adminUsers.department_source}, 'telemetry')` })
+    .where(eq(schema.adminUsers.id, userId))
+    .returning({ person: schema.adminUsers.linked_cowork_user_id, department: schema.adminUsers.department });
+  // The activity record too, when it holds the same department.
+  if (account?.person && account.department) {
+    await db.update(schema.users)
+      .set({ department_source: sql`NULLIF(${schema.users.department_source}, 'telemetry')` })
+      .where(and(eq(schema.users.id, account.person), eq(schema.users.department, account.department)));
+  }
 }
 
 /**
@@ -127,7 +149,7 @@ export async function resolveAccess(user: AccountRoleFields): Promise<RoleAccess
   const { roles, departments } = await load();
   const own = (user.custom_role && roles.get(user.custom_role)) || roles.get(user.role) || builtInDefault(user.role);
   let def = own;
-  if (Number(user.role_from_department) === 1 && user.department) {
+  if (Number(user.role_from_department) === 1 && user.department && !departmentUnconfirmed(user)) {
     const fromDept = departments.get(departmentKey(user.department));
     const deptDef = fromDept ? roles.get(fromDept) : undefined;
     if (deptDef && deptDef.base !== 'admin') def = deptDef;
@@ -151,10 +173,11 @@ export async function listRoles(): Promise<RoleSummary[]> {
   const { roles } = await load();
   const db = await getTypedClient();
   // Same rule as resolveAccess: an account following its department takes the
-  // department's role when there is one.
+  // department's role when there is one and the department is confirmed.
   const counts = await db.execute(sql`
     SELECT CASE
-             WHEN au.role <> 'admin' AND au.role_from_department = 1 AND dr.role_key IS NOT NULL THEN dr.role_key
+             WHEN au.role <> 'admin' AND au.role_from_department = 1 AND au.department_source IS DISTINCT FROM 'telemetry'
+              AND dr.role_key IS NOT NULL THEN dr.role_key
              ELSE COALESCE(au.custom_role, au.role)
            END AS key,
            count(*) AS n

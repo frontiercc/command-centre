@@ -125,17 +125,17 @@ describe('editable roles', () => {
 
     // Telemetry creates accounts that follow their department.
     await sql.run(`INSERT INTO admin_users (id, email, password_hash, role, department) VALUES ('t1', 'tel@test.local', '__otel_pending__', 'pulse', 'Finance')`);
-    const tel = await sql.get<{ role: string; custom_role: string | null; role_from_department: number; department: string }>(
-      `SELECT role, custom_role, role_from_department, department FROM admin_users WHERE id = 't1'`);
+    const tel = await sql.get<{ role: string; custom_role: string | null; role_from_department: number; department: string; department_source: string | null }>(
+      `SELECT role, custom_role, role_from_department, department, department_source FROM admin_users WHERE id = 't1'`);
     expect(tel?.role_from_department).toBe(1);
     expect((await resolveAccess(tel!)).key).toBe(analyst.key);
     expect((await resolveAccess(tel!)).base).toBe('viewer');
 
     // Someone an admin gave a role keeps it; an admin stays admin.
-    expect((await resolveAccess({ role: 'manager', role_from_department: 0, department: 'Finance' })).key).toBe('manager');
-    expect((await resolveAccess({ role: 'admin', role_from_department: 1, department: 'Finance' })).key).toBe('admin');
+    expect((await resolveAccess({ role: 'manager', role_from_department: 0, department: 'Finance', department_source: null })).key).toBe('manager');
+    expect((await resolveAccess({ role: 'admin', role_from_department: 1, department: 'Finance', department_source: null })).key).toBe('admin');
     // Another department: their own role.
-    expect((await resolveAccess({ role: 'pulse', role_from_department: 1, department: 'Sales' })).key).toBe('pulse');
+    expect((await resolveAccess({ role: 'pulse', role_from_department: 1, department: 'Sales', department_source: null })).key).toBe('pulse');
 
     // Deleting the role: the department loses it, its people return to their own role.
     await deleteRole(analyst.key);
@@ -151,7 +151,7 @@ describe('editable roles', () => {
     expect(await setAccountRole(a.id, r.key)).toBe('manager');
     await deleteRole(r.key);
     invalidateRoleCache();
-    const row = await sql.get<{ role: string; custom_role: string | null; role_from_department: number; department: string }>(
+    const row = await sql.get<{ role: string; custom_role: string | null; role_from_department: number, department_source: null; department: string }>(
       `SELECT role, custom_role, role_from_department, department FROM admin_users WHERE id = ?`, [a.id]);
     expect(row?.custom_role).toBeNull();
     expect((await resolveAccess(row!)).key).toBe('manager');
@@ -397,7 +397,7 @@ describe('editable roles', () => {
     await account('legal2@test.local', 'pulse', ' legal ', { follow: true });
     await setDepartmentRole('LEGAL', 'viewer');
     await setDepartmentRole('Legal', 'manager');
-    for (const department of ['Legal', ' legal ', 'LEGAL']) expect((await resolveAccess({ role: 'pulse', role_from_department: 1, department })).key).toBe('manager');
+    for (const department of ['Legal', ' legal ', 'LEGAL']) expect((await resolveAccess({ role: 'pulse', role_from_department: 1, department, department_source: null })).key).toBe('manager');
     expect(await sql.all(`SELECT 1 FROM department_roles WHERE lower(department) = 'legal'`)).toHaveLength(1);
     expect((await listDepartments()).filter(d => d.toLowerCase() === 'legal')).toHaveLength(1);
     const before = (await listRoles()).find(r => r.key === 'manager')!;

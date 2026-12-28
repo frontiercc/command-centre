@@ -6,6 +6,7 @@
 // the classifier's tier is never sent to the client), and scored history.
 // POST drives the workflow: draw a cycle, submit a blind review, or score.
 import { NextRequest, NextResponse } from 'next/server';
+import { logPromptRead } from '@/lib/auth/content-access';
 import { errorResponse } from '@/lib/api/errors';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
@@ -49,6 +50,8 @@ export async function GET(request: NextRequest) {
       .innerJoin(schema.coworkMessages, eq(schema.coworkMessages.id, schema.pulseClassifications.cowork_message_id))
       .where(and(eq(schema.pulseAuditItems.cycle_id, Number(open.id)), isNull(schema.pulseAuditItems.human_tier)));
     items = rows.map(r => ({ id: Number(r.id), content: r.content, taskType: r.taskType }));
+    // These show what people typed, so the read is on the record.
+    if (items.length > 0) await logPromptRead(request, session, 'pulse/admin/audit');
   }
 
   const history = (await client

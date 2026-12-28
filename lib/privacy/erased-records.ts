@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Takes an erased person out of the places that hold finished text rather than rows keyed to them:
-// closed FinOps months (chargeback_periods.snapshot_json), saved reports, and alerts about no one
-// person that name them (a data export, an unusual pattern). They become "Erased person"; every
+// closed FinOps months (chargeback_periods.snapshot_json), saved reports, coaching actions a team lead
+// marked done ("Ask <name> to show the team..."), decisions, questions to Ask the data, and alerts
+// about no one person that name them (a data export, an unusual pattern). They become "Erased person"; every
 // amount and total stays exactly as it was.
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { and, eq, isNotNull, like, lte, ne, sql, type SQL } from 'drizzle-orm';
 import { schema } from '@/lib/db/schema';
 import { getTypedClient } from '@/lib/db/client';
@@ -85,6 +87,11 @@ function mapText(value: unknown, clean: (text: string) => string): unknown {
   return value;
 }
 
+/** Stored JSON with `clean` applied inside its text values, so it always stays valid JSON. */
+function cleanJson(json: string, clean: (text: string) => string): string {
+  try { return JSON.stringify(mapText(JSON.parse(json), clean)); } catch { return clean(json); }
+}
+
 /** Department and cost centre names in use. */
 async function labelsInUse(tx: Client): Promise<string[]> {
   const rows = await rawAll<{ label: string }>(tx, sql`SELECT DISTINCT department AS label FROM users WHERE department IS NOT NULL
@@ -118,6 +125,32 @@ export async function eraseFromFinishedRecords(tx: Client, person: ErasedPerson,
       content_summary: row.summary === null ? null : clean(row.summary),
       generated_by: row.by === null ? null : clean(row.by),
     }).where(eq(r.id, row.id));
+  }
+
+  const anyNamed = (...cols: AnyPgColumn[]) => sql`(${sql.join(terms.flatMap(t => cols.map((c): SQL => sql`position(lower(${t}) in lower(COALESCE(${c}, ''))) > 0`)), sql` OR `)})`;
+  const cleanOrNull = (text: string | null) => (text === null ? null : clean(text));
+
+  // Coaching actions marked done, in both Pulses: the action and its figures stay, without the name.
+  const c = schema.coachingActions;
+  for (const row of await tx.select({ surface: c.surface, department: c.department, key: c.action_key, text: c.action_text, note: c.note }).from(c)
+    .where(and(anyNamed(c.action_text, c.note), before === undefined ? undefined : lte(c.done_at, before)))) {
+    await tx.update(c).set({ action_text: clean(row.text), note: cleanOrNull(row.note) })
+      .where(and(eq(c.surface, row.surface), eq(c.department, row.department), eq(c.action_key, row.key)));
+  }
+
+  // Decisions: the card as it stood that day, and the note typed beside it.
+  const d = schema.decisionLog;
+  for (const row of await tx.select({ card: d.card, department: d.department, headline: d.headline, figures: d.figures_json, note: d.note }).from(d)
+    .where(and(anyNamed(d.headline, d.figures_json, d.note), before === undefined ? undefined : lte(d.decided_at, before)))) {
+    await tx.update(d).set({ headline: clean(row.headline), figures_json: cleanJson(row.figures, clean), note: cleanOrNull(row.note) })
+      .where(and(eq(d.card, row.card), eq(d.department, row.department)));
+  }
+
+  // Questions to Ask the data, and the lookups made for them. Answers are never stored.
+  const q = schema.askLog;
+  for (const row of await tx.select({ id: q.id, question: q.question, lookups: q.lookups_json }).from(q)
+    .where(and(anyNamed(q.question, q.lookups_json), before === undefined ? undefined : lte(q.asked_at, before)))) {
+    await tx.update(q).set({ question: clean(row.question), lookups_json: cleanJson(row.lookups, clean) }).where(eq(q.id, row.id));
   }
 
   // Alerts keep the identifier, as evidence; the erasure alert is worded without a name.

@@ -7,6 +7,7 @@
 // in their own department. Department is resolved the same way the events
 // route does — COALESCE(admin_users.department, users.department).
 import { NextRequest, NextResponse } from 'next/server';
+import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { inArray } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
@@ -76,7 +77,7 @@ export function lacksDepartment(session: AdminSessionResult): boolean {
 /** The refusal sent to a manager with no department on a prompt-content route. */
 export function noDepartmentResponse(): NextResponse {
   return NextResponse.json(
-    { error: 'no_department', message: 'Your account has no department assigned. Ask your admin to set one.' },
+    { error: 'no_department', message: NO_DEPARTMENT_MESSAGE },
     { status: 403 },
   );
 }

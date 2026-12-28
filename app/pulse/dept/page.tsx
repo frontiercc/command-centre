@@ -9,7 +9,7 @@ import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import {
   WorkPanel, TaskList, DeeperPanel, ByHandPanel, PeoplePanel, ProducedPanel, ColleagueToolsPanel,
-  CapabilitiesPanel, SpendPanel, EmptyPeriodPanels, SpendFailed,
+  CapabilitiesPanel, SpendPanel, EmptyPeriodPanels, SpendFailed, SpendHidden,
   type ByHand, type MonthSpend, type PersonRow, type Who, type DrillKind,
 } from '@/components/pulse/MyPulsePanels';
 import { Frame } from '@/components/pulse/WorkPulseOverview';
@@ -36,6 +36,7 @@ interface DeptData {
   period?: MyPeriod | null;
   memberRows?: PersonRow[];
   spendThisMonth?: MonthSpend | null;
+  spendHidden?: boolean;
   tierNames?: TierNames | null;
   dept: string;
   members: Array<{ id: string; display_name: string | null; email: string }>;
@@ -262,7 +263,7 @@ export default function DeptPickerPage() {
                     />
                     {d.spendThisMonth
                       ? <SpendPanel s={d.spendThisMonth} product={product} who={who} reviewHref={null} />
-                      : (d.failed ?? []).includes('spend') ? <SpendFailed who={who} /> : null}
+                      : (d.failed ?? []).includes('spend') ? <SpendFailed who={who} /> : d.spendHidden ? <SpendHidden /> : null}
                   </div>
 
                   {/* 11. What colleagues elsewhere use */}
@@ -277,7 +278,7 @@ export default function DeptPickerPage() {
                   <PeoplePanel rows={d.memberRows ?? []} dept={d.dept} names={names} thenVsNow={thenVsNow} />
                   {d.spendThisMonth
                     ? <SpendPanel s={d.spendThisMonth} product={product} who={who} reviewHref={null} />
-                    : (d.failed ?? []).includes('spend') ? <SpendFailed who={who} /> : null}
+                    : (d.failed ?? []).includes('spend') ? <SpendFailed who={who} /> : d.spendHidden ? <SpendHidden /> : null}
                 </>
               )}
 

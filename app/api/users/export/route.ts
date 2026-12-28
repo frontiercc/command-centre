@@ -4,13 +4,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { exportUserData, insertAlert } from '@/lib/db/queries';
 import { requireAdmin } from '@/lib/auth/admin-auth';
+import { logAccess } from '@/lib/audit/log';
 import { personLabel } from '@/lib/alerts/person-label';
 
 // Disable Next.js route caching — all API routes read live data from the database
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
-  if (!(await requireAdmin(request))) {
+  const session = await requireAdmin(request);
+  if (!session) {
     return NextResponse.json({ error: 'Forbidden: admin role required' }, { status: 403 });
   }
   const userId = request.nextUrl.searchParams.get('id');
@@ -22,6 +24,8 @@ export async function GET(request: NextRequest) {
   if (!data) {
     return NextResponse.json({ error: 'User not found' }, { status: 404 });
   }
+
+  await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'user-data', action: 'EXPORT', outcome: 'success', detail: `user=${userId}` });
 
   // The alert has no person attached, so the Alerts page cannot swap a name
   // in: write the name, never the raw id.

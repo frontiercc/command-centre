@@ -24,6 +24,8 @@ export interface AdminUser {
   /** The role the account has right now, its department's included. */
   roleName?: string;
   department: string | null;
+  /** Only their own computer has named it: it gives no access until an admin or the directory confirms it. */
+  departmentUnconfirmed?: boolean;
   linkedCoworkUserId: string | null;
   createdAt: string;
   lastLoginAt: string | number | null;

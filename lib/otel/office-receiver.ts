@@ -217,6 +217,7 @@ export async function processOfficeSpans(payload: unknown): Promise<ProcessResul
           .update(schema.users)
           .set({
             department: sql`COALESCE(${schema.users.department}, (SELECT department FROM admin_users WHERE email = ${key} AND department IS NOT NULL LIMIT 1))`,
+            department_source: sql`CASE WHEN ${schema.users.department} IS NULL THEN COALESCE((SELECT department_source FROM admin_users WHERE email = ${key} AND department IS NOT NULL LIMIT 1), ${schema.users.department_source}) ELSE ${schema.users.department_source} END`,
           })
           .where(eq(schema.users.id, resolved.userId));
       }

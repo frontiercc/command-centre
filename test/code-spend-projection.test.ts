@@ -62,6 +62,7 @@ let sessionResult: { authenticated: boolean; role?: string; userId?: string; ema
 vi.mock('@/lib/auth/admin-auth', () => ({
   getAdminSession: vi.fn(() => sessionResult),
   canAccessOrgOverview: vi.fn((role: string | undefined) => role === 'admin'),
+  canAccessPulseAdmin: vi.fn((role: string | undefined) => role === 'admin'),
 }));
 
 let sql: TestSql;

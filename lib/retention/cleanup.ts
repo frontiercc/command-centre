@@ -19,6 +19,9 @@ import { getConfigValue, setConfigValue } from '@/lib/config';
 import { STRIPPED_MARKER } from '@/lib/retention/marker';
 import { keepFirstDates } from '@/lib/pulse/first-dates';
 
+/** What an intent alert says once its prompt's words are gone: the AI's explanation can quote them. */
+export const REASONING_REMOVED = 'The explanation was removed with the prompt, under the retention policy.';
+
 // Postgres caps one statement at 65,535 bind parameters, so an id list handed
 // to inArray() must be split. In strip mode cowork_messages rows are never
 // deleted, so the "older than cutoff" id list grows with all history and
@@ -319,15 +322,35 @@ export async function runRetentionCleanup(): Promise<CleanupResult> {
     // from, are copied out of the prompts and sessions about to go (lib/pulse/first-dates.ts).
     await keepFirstDates(tx, { workBefore: Math.max(coworkCutoff, chatCutoff), codeBefore: codeCutoff });
 
+    // An alert quotes its prompt, and the AI's reasoning about it: both go when the prompt's words
+    // do, open alerts included, in BOTH modes. What was found, and its masked value, stay. Runs
+    // before any prompt is deleted, so each is judged by its prompt's own date: an alert raised by a
+    // later sync is newer than its prompt. One whose prompt is already gone goes by its own date.
+    const cutoffFor = (surface: ReturnType<typeof sql>) => sql`CASE ${surface} WHEN 'code' THEN ${codeCutoff}::bigint WHEN 'chat' THEN ${chatCutoff}::bigint ELSE ${coworkCutoff}::bigint END`;
+    await tx.execute(sql`
+      UPDATE alerts a SET raw_evidence = a.raw_evidence - 'evidence' - 'ai_assessment',
+        explanation = CASE WHEN a.alert_type = 'intent' THEN ${REASONING_REMOVED} ELSE a.explanation END
+      WHERE a.raw_evidence ? 'message_id'
+        AND (a.raw_evidence ? 'evidence' OR a.raw_evidence ? 'ai_assessment' OR (a.alert_type = 'intent' AND a.explanation <> ${REASONING_REMOVED}))
+        AND COALESCE(
+          (SELECT m.content_preview = ${STRIPPED_MARKER} OR m.occurred_at < ${cutoffFor(sql`m.surface`)} FROM cowork_messages m WHERE m.id = a.raw_evidence->>'message_id'),
+          a.generated_at < ${cutoffFor(sql`a.raw_evidence->>'surface'`)})`);
+
     await purgePulseChildren('cowork', coworkCutoff);
     await purgePulseChildren('code', codeCutoff);
     await purgePulseChildren('chat', chatCutoff);
 
     // Session descriptions are model-written from the session's prompts, so
-    // they go with those prompts in BOTH modes, on the Cowork window
-    // (occurred_at = the session's latest prompt; migration 0028).
-    await tx.delete(schema.coworkSessionDescriptions)
-      .where(lt(schema.coworkSessionDescriptions.occurred_at, coworkCutoff));
+    // they go with those prompts in BOTH modes (occurred_at = the session's
+    // latest prompt; migration 0028): Claude Chat's on the Chat window, the
+    // rest on the Cowork window. Runs before any prompt is deleted, so a
+    // Chat session can still be told apart.
+    const sd = schema.coworkSessionDescriptions;
+    const isChat = sql`EXISTS (SELECT 1 FROM cowork_messages m WHERE m.session_id = ${sd.session_id} AND m.surface = 'chat')`;
+    await tx.delete(sd).where(and(lt(sd.occurred_at, chatCutoff), isChat));
+    await tx.delete(sd).where(and(lt(sd.occurred_at, coworkCutoff), sql`NOT ${isChat}`));
+    // One whose prompts are all gone already goes by the shorter of the two.
+    await tx.delete(sd).where(and(lt(sd.occurred_at, Math.max(coworkCutoff, chatCutoff)), sql`NOT EXISTS (SELECT 1 FROM cowork_messages m WHERE m.session_id = ${sd.session_id})`));
 
     // Use case session judgements carry a model-written reason about the
     // session's prompts, so they go with those prompts in BOTH modes, each on
