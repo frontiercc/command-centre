@@ -35,6 +35,7 @@
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { cleanOutputName, cleanPromptText, PROMPT_READ_CHARS, type SessionClues } from '@/lib/usecases/prompt-text';
 import { chunk } from '@/lib/usecases/impact-rollup';
@@ -132,7 +133,7 @@ export async function gatherDeptCorpora(
              md5(LEFT(cm.content_full, ${PROMPT_READ_CHARS})) AS text
         FROM cowork_messages cm
         JOIN users u ON u.id = cm.user_id
-        LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id
+        ${loginJoinSql(sql`u.id`)}
        WHERE ${surface === 'code' ? sql`cm.surface = 'code'` : isWorkPulseSurface(sql`cm.surface`)} AND cm.message_type = ${MESSAGE_TYPE[surface]}
          AND cm.occurred_at >= ${since} AND cm.session_id IS NOT NULL
          AND cm.content_full IS NOT NULL AND TRIM(LEFT(cm.content_full, ${PROMPT_READ_CHARS})) != ''
@@ -148,14 +149,13 @@ export async function gatherDeptCorpora(
   // Read and cleaned a page at a time, so the hub answers other requests in between.
   const cleaned: CleanRow[] = [];
   for (const page of chunk(picked, PAGE)) {
-    const deptsById = new Map<string, string[]>(); // someone with two accounts can count in two departments
-    for (const p of page) deptsById.set(p.id, [...(deptsById.get(p.id) ?? []), p.dept]);
+    const deptById = new Map(page.map(p => [p.id, p.dept]));
     const rows = await rawAll<Omit<DeptRow, 'dept'> & { id: string }>(client, sql`
       SELECT id, user_id, session_id, LEFT(content_full, ${PROMPT_READ_CHARS}) AS content_full, occurred_at
-        FROM cowork_messages WHERE id = ANY(${sql.param([...deptsById.keys()])}::text[])`);
+        FROM cowork_messages WHERE id = ANY(${sql.param([...deptById.keys()])}::text[])`);
     for (const { id, ...row } of rows) {
       const text = cleanPromptText(row.content_full);
-      if (text) for (const dept of deptsById.get(id)!) cleaned.push({ row: { ...row, content_full: '', dept }, text });
+      if (text) cleaned.push({ row: { ...row, content_full: '', dept: deptById.get(id)! }, text });
     }
   }
 

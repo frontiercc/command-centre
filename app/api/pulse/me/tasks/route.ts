@@ -11,12 +11,14 @@
  * (lib/auth/content-access.ts), and a read of someone else's is logged.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { inArray, sql, type SQL } from 'drizzle-orm';
 import { getAdminSession, isDeptScoped } from '@/lib/auth/admin-auth';
 import { grantPage, personPage } from '@/lib/auth/nav-access';
 import { promptTextVisibleFor, summariesVisibleFor, logPromptRead } from '@/lib/auth/content-access';
 import { ownUserId } from '@/lib/auth/own-user';
 import { getTypedClient } from '@/lib/db/client';
+import { isDepartmentColleague } from '@/lib/auth/colleague-department';
+import { departmentMembersSql, unnamedToColleagues } from '@/lib/pulse/department-members';
 import { rawAll } from '@/lib/db/raw';
 import { schema } from '@/lib/db/schema';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
@@ -61,8 +63,9 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
       const members = await client.select({ id: schema.users.id, name: schema.users.display_name, email: schema.users.email })
-        .from(schema.users).where(eq(schema.users.department, askedDept));
-      userIds = members.map(m => m.id);
+        .from(schema.users).where(sql`${schema.users.id} IN (${departmentMembersSql(askedDept)})`);
+      const unnamed = isDeptScoped(session.role) ? await unnamedToColleagues(client, askedDept, mine) : new Set<string>();
+      userIds = members.map(m => m.id).filter(id => !unnamed.has(id));
       for (const m of members) names.set(m.id, m.name ?? m.email ?? m.id);
       const shown = userIds.length === 0 ? [] : await client.select({ id: schema.adminUsers.linked_cowork_user_id, name: schema.adminUsers.display_name })
         .from(schema.adminUsers).where(inArray(schema.adminUsers.linked_cowork_user_id, userIds));
@@ -72,9 +75,7 @@ export async function GET(request: NextRequest) {
       if (asked && asked !== mine) {
         if (session.role === 'admin' || session.role === 'manager') userId = asked;
         else if (isDeptScoped(session.role) && session.department) {
-          const target = await client.select({ department: schema.adminUsers.department })
-            .from(schema.adminUsers).where(eq(schema.adminUsers.linked_cowork_user_id, asked)).limit(1);
-          if (target[0]?.department !== session.department) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+          if (!(await isDepartmentColleague(client, asked, session.department, 'never'))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
           userId = asked;
         } else return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }

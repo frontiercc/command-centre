@@ -257,14 +257,17 @@ export function TaskList({ kind, period, userId, who, onClose, names, vendor = '
   const [rows, setRows] = useState<TaskRow[] | null>(null);
   const [visible, setVisible] = useState(true);
   useEffect(() => {
+    // An answer to an earlier choice of period or type is dropped.
+    let live = true;
     setRows(null);
     const qs = new URLSearchParams({ kind, period, vendor });
     if (dept) qs.set('dept', dept);
     else if (userId) qs.set('userId', userId);
     fetch(`/api/pulse/me/tasks?${qs}`)
       .then(r => (r.ok ? r.json() : { items: [], textVisible: false }))
-      .then(d => { setRows(d.items ?? []); setVisible(!!d.textVisible); })
-      .catch(() => setRows([]));
+      .then(d => { if (live) { setRows(d.items ?? []); setVisible(!!d.textVisible); } })
+      .catch(() => { if (live) setRows([]); });
+    return () => { live = false; };
   }, [kind, period, userId, vendor, dept]);
   const tiers = tierList(names);
   const title = kind === 'capabilities' ? 'New ways of working'
@@ -477,7 +480,7 @@ export function ColleagueToolsPanel({ q, who, department, period, team = false }
   team?: boolean;
 }) {
   const t = q.colleagueTools;
-  const skills = t.filter(x => x.type === 'skill').length, conns = t.length - skills;
+  const { skills, connectors: conns } = q.untriedTools;
   const parts = [skills ? plural(skills, 'skill', 'skills') : null, conns ? plural(conns, 'connector', 'connectors') : null].filter(Boolean).join(' and ');
   // A person is compared with their own department; a department with the people in other teams.
   const where = team ? 'in other teams' : department ? `in ${department}` : 'across the organisation';

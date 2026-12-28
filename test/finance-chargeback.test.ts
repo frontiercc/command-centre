@@ -215,4 +215,24 @@ describe('buildChargeback — token breakdown + cache savings', () => {
     expect(report.cacheSavingsUsd!).toBeCloseTo(9.0, 6);
     expect(report.cacheSavingsUsd!).toBeGreaterThan(report.grandTotalUsd);
   });
+
+  it("counts Claude Cowork's cached tokens too, skips a model with no price and leaves Office out (April)", async () => {
+    const call = (id: string, model: string | null, cached: number, product: string | null = null) => sql.run(
+      `INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, source, product, model, cost_usd, token_usage, occurred_at)
+       VALUES (?, 's-cache', 'u-legal-1', 'cowork_api_request', 'cowork', 'otel', ?, ?, '0.5', ?, ?)`,
+      [id, product, model, JSON.stringify({ inputTokens: 0, outputTokens: 0, cacheReadTokens: cached, cacheCreationTokens: 0 }), APRIL_15 - 3600]);
+    await call('cc-1', 'claude-haiku-4-5', 2_000_000);
+    await call('cc-2', 'mystery-x', 5_000_000);
+    await call('cc-3', null, 5_000_000);
+    await call('cc-4', 'claude-haiku-4-5', 5_000_000, 'excel');
+    try {
+      const report = await buildChargeback('2026-04', APRIL_15);
+      // Claude Code's 9.00 above, plus 2,000,000 x (1 - 0.1)/1e6.
+      expect(report.cacheSavingsUsd).toBeCloseTo(9.0 + 1.8, 6);
+      expect(report.surfaces.cowork.tokens!.cacheRead).toBe(12_000_000);
+      expect(report.coworkCostCoverage).toEqual({ withCost: 3, total: 3 });
+    } finally {
+      await sql.run(`DELETE FROM cowork_messages WHERE session_id = 's-cache'`);
+    }
+  });
 });

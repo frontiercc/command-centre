@@ -22,6 +22,8 @@
 import { and, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm';
 import { personProductKey } from '@/lib/openai/sources';
 import { getTypedClient } from '@/lib/db/client';
+import { rawAll } from '@/lib/db/raw';
+import { departmentMemberIds, loginJoinSql } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { messageVendor } from '@/lib/pulse/vendor-filter';
 import type { Vendor } from '@/lib/dashboard/vendor';
@@ -377,31 +379,12 @@ async function readUseCases(client: Client, sessionIds: string[]): Promise<Map<s
 
 /** Department and display name for each person (admin_users wins, as elsewhere). */
 async function readPeople(client: Client, userIds: string[]): Promise<Map<string, { name: string; dept: string | null }>> {
-  const u = schema.users;
-  const au = schema.adminUsers;
-  const rows = await client
-    .select({ id: u.id, udn: u.display_name, email: u.email, udept: u.department, adn: au.display_name, adept: au.department })
-    .from(u)
-    .leftJoin(au, eq(au.linked_cowork_user_id, u.id))
-    .where(inArray(u.id, userIds));
-  const out = new Map<string, { name: string; dept: string | null }>();
-  for (const r of rows) {
-    if (out.has(r.id)) continue;
-    out.set(r.id, { name: r.adn || r.udn || r.email || r.id, dept: r.udept || r.adept || null });
-  }
-  return out;
-}
-
-async function readDeptMembers(client: Client, dept: string): Promise<string[]> {
-  const u = schema.users;
-  const au = schema.adminUsers;
-  const direct = await client.select({ id: u.id }).from(u).where(eq(u.department, dept));
-  const linked = await client
-    .select({ id: au.linked_cowork_user_id })
-    .from(au)
-    .innerJoin(u, eq(u.id, au.linked_cowork_user_id))
-    .where(eq(au.department, dept));
-  return [...new Set([...direct.map(r => r.id), ...linked.map(r => r.id).filter((x): x is string => !!x)])];
+  const rows = await rawAll<{ id: string; name: string; dept: string | null }>(client, sql`
+    SELECT u.id, COALESCE(NULLIF(au.display_name, ''), NULLIF(u.display_name, ''), NULLIF(u.email, ''), u.id) AS name,
+           COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) AS dept
+    FROM users u ${loginJoinSql(sql`u.id`)}
+    WHERE u.id = ANY(${sql.param(userIds)}::text[])`);
+  return new Map(rows.map(r => [r.id, { name: r.name, dept: r.dept }]));
 }
 
 // ─── The view ────────────────────────────────────────────────────────────────
@@ -427,7 +410,7 @@ export async function buildFrontierView(
   const scope: FrontierView['scope'] = 'userId' in target ? 'person' : 'dept';
   const empty: FrontierView = { scope, bestWork: [], mainstay: null, capabilities: [], capabilityPending: 0, feed: [], tier3People: 0 };
 
-  const userIds = 'userId' in target ? [target.userId] : await readDeptMembers(client, target.dept);
+  const userIds = 'userId' in target ? [target.userId] : await departmentMemberIds(client, target.dept);
   if (!userIds.length) return empty;
 
   // Whole history for these people (step-ups need it); everything else is windowed below.
@@ -498,7 +481,7 @@ export async function buildFrontierView(
     if (scope === 'dept') {
       list = allSessions.filter(s => s.occurredAt >= monthSince);
     } else {
-      const members = await readDeptMembers(client, dept);
+      const members = await departmentMemberIds(client, dept);
       list = members.length ? groupSessions(await readClassRows(client, members, monthSince, vendor)) : [];
     }
     peerSessionsByDept.set(dept, list);

@@ -156,6 +156,18 @@ describe('getSystemHealth (postgres)', () => {
     expect(h.integrations[0]).toMatchObject({ status: 'failing', lastFailedAt: NOW - 60, lastError: '401 authentication_error' });
   });
 
+  it('through Amazon Bedrock the AI features row is about the Bedrock key only', async () => {
+    config.aiProvider = 'bedrock';
+    unreadable.push('anthropicAiApiKey'); // an old Anthropic key, no longer used
+    config.bedrockApiKey = 'bedrock-test';
+    let h = await health.getSystemHealth(NOW);
+    expect(h.integrations.map(i => [i.label, i.status])).toEqual([['Amazon Bedrock (AI features)', 'not_run']]);
+    delete config.bedrockApiKey;
+    unreadable.push('bedrockApiKey');
+    h = await health.getSystemHealth(NOW);
+    expect(h.integrations.map(i => [i.label, i.status])).toEqual([['Amazon Bedrock (AI features)', 'failing']]);
+  });
+
   it('a stored key the server cannot decrypt shows as failing, not as missing', async () => {
     unreadable.push('githubToken');
     const h = await health.getSystemHealth(NOW);

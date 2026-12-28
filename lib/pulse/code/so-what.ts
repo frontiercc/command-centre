@@ -21,6 +21,7 @@ import type { DecisionRecord } from '@/lib/pulse/code/decision-log';
 import type { Finds, StandardJob, Wave, RarelyUsed, KeyPeople } from '@/lib/pulse/code/so-what-finds';
 import { LOOK_AGAIN_DAYS } from '@/lib/pulse/code/decision-log';
 import type { TierNames } from '@/lib/pulse/tier-names';
+import { NO_TOOL_BOTH_TIMES, pickTools, thenAndNow, type ByTool } from '@/lib/pulse/like-for-like';
 
 export type CardKind = 'hire' | 'backfill' | 'standard_job' | 'expand' | 'rarely_used' | 'key_people';
 
@@ -341,7 +342,14 @@ export function followUpSentence(then: CardFigures, now: CardFigures, w: GroupWo
 export const EVERYONE = 'Everyone';
 
 /** The one figure a found card is judged on later, so its decision gets a follow-up too. */
-export interface Measure { label: string; value: number; unit: string; lowerIsBetter: boolean }
+export interface Measure {
+  label: string;
+  value: number;
+  unit: string;
+  lowerIsBetter: boolean;
+  /** For a time, the compared tools' own times, so a later look compares each tool with itself. */
+  byTool?: ByTool;
+}
 
 /** The shell every found card shares: no two-group chart, one move, two buttons. */
 function foundCard(
@@ -351,9 +359,12 @@ function foundCard(
   headline: string,
   body: string[],
   caption: string,
-  measure: Measure,
+  /** Left out on a decided card whose figure cannot be read now; it then needs `since`. */
+  measure: Measure | undefined,
   decision: DecisionRecord | undefined,
   nowS: number,
+  /** The follow-up's sentence, for a figure that takes more than its value then and now. */
+  since: (then: Measure) => string = then => measureSentence(then, measure ?? then),
 ): Card {
   const then = decision ? (decision.figures as { measure?: Measure }).measure : undefined;
   const due = decision ? nowS >= decision.lookAgainAt : false;
@@ -378,7 +389,7 @@ function foundCard(
           at: decision.decidedAt,
           note: decision.note,
           lookAgainAt: decision.lookAgainAt,
-          followUp: due && then ? { then: {} as CardFigures, now: {} as CardFigures, sentence: measureSentence(then, measure) } : null,
+          followUp: due && then ? { then: {} as CardFigures, now: {} as CardFigures, sentence: since(then) } : null,
         }
       : null,
     refusal: null,
@@ -397,25 +408,42 @@ export function measureSentence(then: Measure, now: Measure): string {
   return `Since then, ${now.label.toLowerCase()} has gone from ${fig(then)} to ${fig(now)}, which is ${better ? 'the way this card aimed for' : 'the opposite of what this card aimed for'}.`;
 }
 
-const fig = (m: Measure) => (m.unit === ' weeks' ? weeksWord(m.value) : `${Math.round(m.value * 10) / 10}${m.unit}`);
+const fig = (m: Measure) => {
+  if (m.unit === ' weeks') return weeksWord(m.value);
+  const value = Math.round(m.value * 10) / 10;
+  return `${value}${value === 1 && m.unit === ' minutes' ? ' minute' : m.unit}`;
+};
 
-/** Make a recurring job the standard way: the people who hand it over whole finish it far quicker. */
+/** Make a recurring job the standard way: the people who mostly do top-tier work finish it far quicker. */
 export function standardJobCard(j: StandardJob, decision: DecisionRecord | undefined, nowS: number, w: GroupWords = groupWords()): Card {
+  const figure = { label: 'The time the slower side spends on it', unit: ' minutes', lowerIsBetter: true };
+  const measure = j.shallowMinutes === null ? undefined
+    : { ...figure, value: j.shallowMinutes, byTool: pickTools(j.shallowByTool, tool => j.compared.includes(tool)) };
+  const does = `${people(j.people)} ${j.people === 1 ? 'does' : 'do'} this work${j.onlyIn ? ` in ${j.onlyIn}` : ''}.`;
   return foundCard(
     'standard_job',
     `standard_job:${j.workType}`,
     EVERYONE,
     `Make ${j.label.toLowerCase()} a standard skill.`,
-    [
-      `${people(j.people)} ${j.people === 1 ? 'does' : 'do'} this work. The ${j.deepPeople} who do it as ${w.deep} spend ${minutesWord(j.deepMinutes)} on it. The other ${j.shallowPeople} spend ${minutesWord(j.shallowMinutes)}.`,
-      j.hoursAMonth < 1
+    j.deepMinutes === null || j.shallowMinutes === null ? [
+      `${does} The two groups did not use the same tool for it, so their times cannot be compared.`,
+    ] : [
+      `${does} ${j.deepPeople === 1 ? `The one person who mostly does ${w.deep} spends` : `The ${j.deepPeople} who mostly do ${w.deep} spend`} ${minutesWord(j.deepMinutes)} on it. ${j.shallowPeople === 1 ? 'The other person spends' : `The other ${j.shallowPeople} spend`} ${minutesWord(j.shallowMinutes)}.`,
+      // A decided card stays after the first group stops being quicker.
+      j.deepMinutes >= j.shallowMinutes
+        ? 'Moving the rest across would not free any time now.'
+        : j.hoursAMonth < 1
         ? 'Moving them across frees under an hour a month.'
         : `Moving them across frees about ${Math.round(j.hoursAMonth)} ${Math.round(j.hoursAMonth) === 1 ? 'hour' : 'hours'} a month.`,
     ],
-    `Measured time in the tool, last ${WINDOW_DAYS} days.`,
-    { label: 'The time the slower side spends on it', value: j.shallowMinutes, unit: ' minutes', lowerIsBetter: true },
+    `Measured time in the tool, last ${WINDOW_DAYS} days.${j.compared.length > 1 ? ' Each tool is compared with itself.' : ''}`,
+    measure,
     decision,
     nowS,
+    then => {
+      const pair = thenAndNow(then, j.shallowByTool, j.shallowOverall);
+      return pair ? measureSentence({ ...then, value: pair.then }, { ...figure, value: pair.now }) : NO_TOOL_BOTH_TIMES;
+    },
   );
 }
 
@@ -428,7 +456,7 @@ function weeksWord(weeks: number): string {
 
 /** Minutes said the way a person would say them. */
 function minutesWord(mins: number): string {
-  if (mins < 90) return `${Math.round(mins)} minutes`;
+  if (mins < 90) return `${Math.round(mins)} ${Math.round(mins) === 1 ? 'minute' : 'minutes'}`;
   const hours = Math.round((mins / 60) * 10) / 10;
   return `${hours} hours`;
 }

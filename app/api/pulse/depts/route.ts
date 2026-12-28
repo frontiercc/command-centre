@@ -17,6 +17,7 @@ import { getAdminSession, canAccessCoworkPulse, isDeptScoped } from '@/lib/auth/
 import { rawAll } from '@/lib/db/raw';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
+import { personDepartmentsSql } from '@/lib/pulse/department-members';
 
 
 export const dynamic = 'force-dynamic';
@@ -54,8 +55,8 @@ export async function GET(request: NextRequest) {
   const only = vendor === 'all' ? sql`` : sql`AND vendor = ${vendor}`;
 
   // Departments with member count and per-dept metric averages.
-  // Metrics are aggregated from user-scoped pulse_metrics rows joined through
-  // users.department so this works immediately without waiting for dept-level
+  // Metrics are aggregated from user-scoped pulse_metrics rows joined through each
+  // person's department (lib/pulse/department-members.ts) so this works immediately without waiting for dept-level
   // aggregator runs (scope_type='dept').
   const rows = await rawAll<RawDeptRow>(client, sql`
      SELECT
@@ -66,7 +67,7 @@ export async function GET(request: NextRequest) {
        AVG(tm.ors)                    AS avg_ors,
        SUM(pm.tier_2_count + pm.tier_3_count) AS deep_tasks,
        SUM(pm.tier_1_count + pm.tier_2_count + pm.tier_3_count) AS all_tasks
-     FROM users u
+     FROM (${personDepartmentsSql()}) u
      LEFT JOIN (
        -- Most recent user-level metric per user (for DDS/OTI)
        SELECT scope_id AS user_id, dds, oti, tier_1_count, tier_2_count, tier_3_count
@@ -94,7 +95,7 @@ export async function GET(request: NextRequest) {
            GROUP BY scope_id
          )
      ) tm ON tm.department = u.department
-     WHERE u.department IS NOT NULL AND u.department != ''
+     WHERE TRUE
        ${ownDept !== null ? sql`AND u.department = ${ownDept}` : sql``}
      GROUP BY u.department
      ORDER BY u.department

@@ -14,7 +14,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse, logError } from '@/lib/api/errors';
 import { requireAdmin } from '@/lib/auth/admin-auth';
-import { getConfigValue } from '@/lib/config';
+import { messageHubUrl } from '@/lib/hub-url';
 import { buildDigest } from '@/lib/digest/build';
 import { sendDigest } from '@/lib/digest/deliver';
 import { SAMPLE_DIGEST_DATA } from '@/lib/digest/sample';
@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
   try {
     const built = await buildDigest();
     const data = built ?? SAMPLE_DIGEST_DATA;
-    const hubUrl = (await getConfigValue('digestHubUrl')) || 'http://localhost:3001';
+    const hubUrl = await messageHubUrl();
     const result = await sendDigest(data, hubUrl);
 
     // Keep which channel failed ("email:" / "slack:"); the library's text goes to the log.

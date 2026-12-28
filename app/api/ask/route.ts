@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
     const cfg = await getAllConfig();
     if (cfg.askEnabled !== true) return NextResponse.json({ error: 'Ask the data is turned off. An admin can turn it on in Admin, Ask the data.' }, { status: 409 });
     const apiKey = await getClaudeCredential();
-    if (!apiKey) return NextResponse.json({ error: 'No Claude API key is set. Add one in Admin → Access & Keys.' }, { status: 409 });
+    if (!apiKey) return NextResponse.json({ error: 'Claude is not connected. Connect it in Admin → Access & Keys.' }, { status: 409 });
 
     const nowS = Math.floor(Date.now() / 1000);
     const retentionDays = Math.max(1, Math.round(Number(cfg.askLogRetentionDays) || 90));

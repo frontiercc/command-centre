@@ -19,6 +19,7 @@
 // numbers, so they pass through unchanged.
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { personDepartmentsSql } from '@/lib/pulse/department-members';
 import { isWorkPulseSurface, classifiableSource, classifyChatgptOn, awaitsGrade } from '@/lib/pulse/work-surfaces';
 import { productExpr } from '@/lib/dashboard/product-sql';
 import type { Vendor } from '@/lib/dashboard/vendor';
@@ -55,7 +56,7 @@ export async function buildUsersList(deptFilter: string | undefined, vendor: Ven
        u.id,
        u.display_name,
        u.email,
-       u.department,
+       pd.department,
        pm.dds,
        pm.oti,
        pm.ors,
@@ -71,6 +72,7 @@ export async function buildUsersList(deptFilter: string | undefined, vendor: Ven
        COALESCE(pend.n, 0) AS pending_count,
        COALESCE(fail.n, 0) AS failed_count
      FROM users u
+     LEFT JOIN (${personDepartmentsSql()}) pd ON pd.id = u.id
      -- Each figure is worked out for everyone in one pass, not person by person.
      JOIN (
        SELECT user_id, MAX(occurred_at) AS last_active_at FROM cowork_messages
@@ -96,7 +98,7 @@ export async function buildUsersList(deptFilter: string | undefined, vendor: Ven
          SELECT MAX(computed_at) FROM ${metricsTable}
          WHERE scope_id = u.id AND scope_type = 'user' AND granularity = 'rolling' ${metricsVendor}
        )
-     ${deptFilter ? sql`WHERE u.department = ${deptFilter}` : sql``}
+     ${deptFilter ? sql`WHERE pd.department = ${deptFilter}` : sql``}
      ORDER BY pm.dds DESC NULLS LAST, u.display_name ASC
   `);
 

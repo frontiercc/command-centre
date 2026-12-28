@@ -5,11 +5,12 @@
 
 // The Skills and Connectors Board. Owns the filters, loading and voting; each panel is in
 // components/library.
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { PageBody, Toolbar, B, Notice, Muted } from '@/components/precision/ui';
+import { useFigures } from '@/components/shared/useFigures';
 import AnthropicCatalog from '@/components/library/AnthropicCatalog';
 import BoardFilters from '@/components/library/BoardFilters';
 import DeptBreakdown from '@/components/library/DeptBreakdown';
@@ -22,6 +23,7 @@ import TabbedTopList from '@/components/library/TabbedTopList';
 import ToolRiskPanels from '@/components/library/ToolRiskPanels';
 import UnclaimedBanner from '@/components/library/UnclaimedBanner';
 import { ICON, LineIcon } from '@/components/library/board-parts';
+import { boardLists } from '@/components/library/board-lists';
 import type { LibraryData } from '@/components/library/board-types';
 
 export default function LibraryPage() {
@@ -39,7 +41,10 @@ export default function LibraryPage() {
   const [q, setQ] = useState('');
   const [searchInput, setSearchInput] = useState('');
 
+  // Only the newest request may answer: a filter changed quickly must not show the last one's entries.
+  const [, begin] = useFigures('entries');
   const fetchData = useCallback(async () => {
+    const request = begin('entries');
     setLoading(true);
     const p = new URLSearchParams({ per_page: '200' });
     if (typeFilter)    p.set('type', typeFilter);
@@ -64,18 +69,22 @@ export default function LibraryPage() {
           return r.json() as Promise<LibraryData>;
         });
       }));
+      if (!request.current()) return;
       setData({ ...first, entries: [...first.entries, ...rest.flatMap(d => d.entries)] });
       setFailed(false);
     } catch {
+      if (!request.current()) return;
       // A failed load says so, and never leaves the last filter's entries on show.
       setData(null);
       setFailed(true);
     } finally {
-      setLoading(false);
+      if (request.current()) setLoading(false);
     }
-  }, [typeFilter, claimedFilter, sourceFilter, deptFilter, sort, q]);
+  }, [begin, typeFilter, claimedFilter, sourceFilter, deptFilter, sort, q]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  // The Board under the filters as they are now, for a vote answered later.
+  const reload = useRef(fetchData);
+  useEffect(() => { reload.current = fetchData; fetchData(); }, [fetchData]);
 
   useEffect(() => {
     const t = setTimeout(() => setQ(searchInput), 300);
@@ -108,18 +117,12 @@ export default function LibraryPage() {
         entries: prev.entries.map(e => e.id === id ? { ...e, user_voted: voted ? 1 : 0, vote_count: count } : e),
       } : prev);
     } else {
-      fetchData();
+      reload.current();
     }
   };
 
   const isFiltered = !!(typeFilter || claimedFilter || sourceFilter || deptFilter || q);
-  const allOrg           = data?.entries.filter(e => e.source === 'org') ?? [];
-  const anthropicEntries = data?.entries.filter(e => e.source === 'anthropic') ?? [];
-  const allOrgSkills          = allOrg.filter(e => e.type === 'skill');
-  const allOrgConnectors      = allOrg.filter(e => e.type === 'connector');
-  const anthropicConnectors   = anthropicEntries.filter(e => e.type === 'connector');
-  const topSkills             = allOrgSkills;
-  const topConnectors         = [...allOrgConnectors, ...anthropicConnectors];
+  const lists = boardLists(data?.entries ?? []);
 
   if (loading && !data) return (
     <>
@@ -182,11 +185,11 @@ export default function LibraryPage() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <div className="lg:col-span-2 flex flex-col gap-4 min-w-0">
                 <TabbedTopList
-                  skills={topSkills}
-                  connectors={topConnectors}
-                  skillTotal={allOrgSkills.length}
-                  connectorTotal={topConnectors.length}
-                  connectorAnthropic={anthropicConnectors.length}
+                  skills={lists.skills}
+                  connectors={lists.connectors}
+                  skillTotal={lists.skills.length}
+                  connectorTotal={lists.connectors.length}
+                  connectorAnthropic={lists.anthropicConnectorCount}
                   onVote={handleVote}
                 />
                 <DeptBreakdown rows={data.dept_breakdown} />
@@ -200,7 +203,7 @@ export default function LibraryPage() {
             </div>
 
             {/* Anthropic catalogue: skills only; connectors appear in the list above */}
-            <AnthropicCatalog entries={anthropicEntries.filter(e => e.type === 'skill')} onVote={handleVote} />
+            <AnthropicCatalog entries={lists.anthropicSkills} onVote={handleVote} />
           </>
         )}
       </PageBody>

@@ -154,6 +154,17 @@ describe('buildDigest', () => {
     expect(result!.code!.activeUsers).toBe(1); // only user-1 had session_count > 0
   });
 
+  it("counts engaged hours as the person's time plus Claude working; the connector keeps its own meaning", async () => {
+    await insertCodeOrgWeek(completedWeekStart, { spend_usd: 250, commit_count: 8, pr_count: 3, active_time_user_s: 7200, session_count: 20 });
+    await sql.run(`UPDATE code_metrics SET active_time_cli_s = 10800 WHERE scope_type = 'organisation'`);
+    expect((await buildDigest(NOW))!.code!.engagedHours).toBe(5);
+
+    const { getConnectorSummary } = await import('@/lib/connector/data');
+    const { code } = (await getConnectorSummary(NOW)) as { code: Record<string, unknown> };
+    expect(code.engagedHours).toBe(2);
+    expect(code).not.toHaveProperty('keyboardHours');
+  });
+
   it('computes full data set with deltas for both surfaces', async () => {
     // Code: prior week 100, completed week 130 -> +30%
     await insertCodeOrgWeek(priorCompletedWeekStart(), { spend_usd: 100, commit_count: 4, pr_count: 1, active_time_user_s: 3600, session_count: 8 });

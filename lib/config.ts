@@ -70,8 +70,6 @@ export interface AppConfig {
   iso42001AssessmentStatus: string;
   // Risk scoring thresholds
   riskTokenMultiplier: number;
-  riskFileAccessLimit: number;
-  riskInactivityDays: number;
   riskSensitivity: 'conservative' | 'balanced' | 'aggressive';
   riskAlertAnomalyEnabled: boolean;
   riskAlertPolicyEnabled: boolean;
@@ -168,6 +166,8 @@ export interface AppConfig {
   pulseAggregatorLastRun: string;
   /** Job-written: graded-at time the all-products past weeks were last brought up to date from. */
   pulseWeeksGradedSince: string;
+  /** Job-written: a one-off recount of every past week that has still to finish (lib/pulse/aggregator/hourly.ts). */
+  pulseWeeksSettling: string;
   /** Job-written: graded-at time the per-vendor past weeks were last brought up to date from. */
   pulseVendorWeeksGradedSince: string;
   pulseAggregatorDailyLastRun: string;
@@ -458,8 +458,6 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   iso42001Owner: 'iso_42001_owner',
   iso42001AssessmentStatus: 'iso_42001_assessment_status',
   riskTokenMultiplier: 'risk_token_multiplier',
-  riskFileAccessLimit: 'risk_file_access_limit',
-  riskInactivityDays: 'risk_inactivity_days',
   riskSensitivity: 'risk_sensitivity',
   riskAlertAnomalyEnabled: 'risk_alert_anomaly_enabled',
   riskAlertPolicyEnabled: 'risk_alert_policy_enabled',
@@ -512,6 +510,7 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   pulseSessionDescriptionsLastRun: 'pulse_session_descriptions_last_run',
   pulseAggregatorLastRun: 'pulse_aggregator_last_run',
   pulseWeeksGradedSince: 'pulse_weeks_graded_since',
+  pulseWeeksSettling: 'pulse_weeks_settling',
   pulseVendorWeeksGradedSince: 'pulse_vendor_weeks_graded_since',
   pulseAggregatorDailyLastRun: 'pulse_aggregator_daily_last_run',
   coworkSessionAggLastRun: 'cowork_session_agg_last_run',
@@ -894,8 +893,6 @@ export async function getAllConfig(): Promise<AppConfig> {
     iso42001Owner: resolve('iso42001Owner'),
     iso42001AssessmentStatus: resolve('iso42001AssessmentStatus', 'not-started'),
     riskTokenMultiplier: parseInt(resolve('riskTokenMultiplier', '3'), 10),
-    riskFileAccessLimit: parseInt(resolve('riskFileAccessLimit', '50'), 10),
-    riskInactivityDays: parseInt(resolve('riskInactivityDays', '14'), 10),
     riskSensitivity: (['conservative', 'balanced', 'aggressive'].includes(resolve('riskSensitivity', 'balanced'))
       ? resolve('riskSensitivity', 'balanced') : 'balanced') as 'conservative' | 'balanced' | 'aggressive',
     riskAlertAnomalyEnabled: resolve('riskAlertAnomalyEnabled', 'true') === 'true',
@@ -954,6 +951,7 @@ export async function getAllConfig(): Promise<AppConfig> {
     pulseSessionDescriptionsLastRun: resolve('pulseSessionDescriptionsLastRun'),
     pulseAggregatorLastRun: resolve('pulseAggregatorLastRun'),
     pulseWeeksGradedSince: resolve('pulseWeeksGradedSince'),
+    pulseWeeksSettling: resolve('pulseWeeksSettling'),
     pulseVendorWeeksGradedSince: resolve('pulseVendorWeeksGradedSince'),
     pulseAggregatorDailyLastRun: resolve('pulseAggregatorDailyLastRun'),
     coworkSessionAggLastRun: resolve('coworkSessionAggLastRun'),
@@ -1018,7 +1016,7 @@ export async function getAllConfig(): Promise<AppConfig> {
     // keep these in sync so the admin card never displays a send hour the
     // scheduler doesn't actually use.
     digestSendHourUtc: parseInt(resolve('digestSendHourUtc', '7'), 10),
-    digestHubUrl: resolve('digestHubUrl', 'http://localhost:3001'),
+    digestHubUrl: resolve('digestHubUrl'),
     digestLastSentWeek: resolve('digestLastSentWeek'),
     digestWeekState: resolve('digestWeekState'),
     // High-Priority Alerts -> Slack
@@ -1174,7 +1172,7 @@ export async function isOtelConfigured(): Promise<boolean> {
 
 export interface DataSourceStatus {
   coworkContent: boolean;
-  otelCowork: boolean;        // OTel Cowork data received (users with source='otel')
+  otelCowork: boolean;        // OTel Cowork data received (people Claude telemetry has arrived from: users.source='otel')
   complianceApi: boolean;
   analyticsApi: boolean;
   aiFeatures: boolean;
@@ -1210,7 +1208,7 @@ export async function getDataSourceStatus(): Promise<DataSourceStatus> {
   const openaiShown = (await getConfigValue('openaiShown')) !== 'false';
   const mode = complianceApi || analyticsApi ? 'enterprise' : 'max';
 
-  // Check if OTel Cowork data is present (users with source='otel')
+  // Check if OTel Cowork data is present (people Claude telemetry has arrived from: users.source='otel')
   let otelCowork = false;
   try {
     const otelUserRows = await db

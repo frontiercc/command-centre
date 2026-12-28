@@ -85,10 +85,14 @@ export async function getConnectorSummary(now: number = Math.floor(Date.now() / 
     };
   }
 
+  // engagedHours keeps the meaning it has always had here, the person's own time
+  // (active_time_user_s, the trend metric of the same name), so consumers' series don't jump.
+  const { keyboardHours = null, ...code } = digest.code ?? {};
+
   return {
     weekStart: digest.weekStart,
     weekEnd: digest.weekEnd,
-    code: digest.code,
+    code: digest.code ? { ...code, engagedHours: keyboardHours } : null,
     cowork: digest.cowork,
     anomaly: digest.anomaly
       ? { severity: digest.anomaly.severity, title: digest.anomaly.userLinked ? null : digest.anomaly.title }

@@ -17,6 +17,7 @@ import { getConfigValue } from '@/lib/config';
 import { grantPage, roleCacheKey, sessionCan } from '@/lib/auth/nav-access';
 import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
 import { getTypedClient } from '@/lib/db/client';
+import { readPersonDepartments } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { weekStart, weekStarts } from '@/lib/pulse/period';
 import {
@@ -231,7 +232,6 @@ async function buildCio(session: Awaited<ReturnType<typeof getAdminSession>>, se
       display_name: schema.users.display_name,
       email: schema.users.email,
       team_id: schema.users.team_id,
-      department: schema.users.department,
       content_preview: schema.coworkMessages.content_preview,
     })
     .from(pe)
@@ -247,8 +247,12 @@ async function buildCio(session: Awaited<ReturnType<typeof getAdminSession>>, se
   // follows the Audit Log rule (admin, or manager in their own department);
   // everyone keeps the title, person, date and tier.
   const promptVisible = await promptTextVisibleFor(session, capabilityRows.map(r => r.user_id));
-  const capabilityLog = capabilityRows.map(r =>
-    r.user_id && promptVisible.has(r.user_id) ? r : { ...r, body: null, content_preview: null });
+  const departments = await readPersonDepartments(client, [...new Set(capabilityRows.flatMap(r => r.user_id ?? []))]);
+  const capabilityLog = capabilityRows.map(r => ({
+    ...r,
+    department: departments.get(r.user_id ?? '') ?? null,
+    ...(r.user_id && promptVisible.has(r.user_id) ? {} : { body: null, content_preview: null }),
+  }));
   // Whether this viewer is shown prompt text: recorded by the request on every visit, kept or not.
   const promptRead = promptVisible.size > 0;
 

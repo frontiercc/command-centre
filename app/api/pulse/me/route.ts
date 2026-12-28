@@ -20,6 +20,7 @@ import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
 import { ownUserId } from '@/lib/auth/own-user';
 import { rawGet } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
+import { isDepartmentColleague, loginOrder } from '@/lib/auth/colleague-department';
 import { schema } from '@/lib/db/schema';
 import { getCoworkFrictionIndex } from '@/lib/pulse/aggregator';
 import { hasOpenAiData } from '@/lib/dashboard/queries';
@@ -67,17 +68,7 @@ export async function GET(request: NextRequest) {
       // Verify the requested user is in the same department: their sign-in account's department,
       // else their own record's (as Person 360 and the Users list do), so a colleague with no
       // sign-in account can be opened too.
-      const targetAdminRows = await client
-        .select({ department: schema.adminUsers.department })
-        .from(schema.adminUsers)
-        .where(eq(schema.adminUsers.linked_cowork_user_id, queryUserId))
-        .limit(1);
-      const targetUserRows = targetAdminRows[0] ? [] : await client
-        .select({ department: schema.users.department })
-        .from(schema.users)
-        .where(eq(schema.users.id, queryUserId))
-        .limit(1);
-      if ((targetAdminRows[0]?.department ?? targetUserRows[0]?.department ?? null) === session.department) {
+      if (await isDepartmentColleague(client, queryUserId, session.department, 'no-login')) {
         userId = queryUserId;
       } else {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -206,6 +197,7 @@ async function buildMe(
     .select({ department: schema.adminUsers.department, source: schema.adminUsers.department_source })
     .from(schema.adminUsers)
     .where(eq(schema.adminUsers.linked_cowork_user_id, userId))
+    .orderBy(...loginOrder)
     .limit(1);
   // Not one that only their own computer has named: the comparisons below read that department's figures.
   const department = adminRows[0]?.source === 'telemetry' ? null : adminRows[0]?.department ?? null;

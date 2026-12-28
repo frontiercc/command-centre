@@ -5,7 +5,8 @@
  * The choices So what finds on its own, rather than the ones a leader asks about. Each is a move,
  * what it gets, and the proof, read from figures this product already holds.
  *
- *  - A recurring job where the people who hand it over whole finish it far quicker than the rest.
+ *  - A recurring job where the people who mostly do top-tier work finish it far quicker than the
+ *    rest, Claude Code compared with Claude Code and Codex with Codex.
  *  - How long each wave of new people took to start handing whole work over.
  *  - People who were given it and have hardly touched it since.
  *  - Teams where one or two people hold all the handed-over work.
@@ -17,6 +18,8 @@ import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
+import { codeSessionVendorClause } from '@/lib/dashboard/product-sql';
+import { likeForLike, overallAverage, pickTools, type ByTool } from '@/lib/pulse/like-for-like';
 import { keptFirstDates, firstDatesCompleteFrom, measurableWaves } from '@/lib/pulse/first-dates';
 import { getCodeWorkTypeDefinitions } from '@/lib/pulse/code/tier-config';
 import { codeWorkTypeLabel } from '@/lib/pulse/code/work-type-labels';
@@ -26,7 +29,7 @@ import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import type { Vendor } from '@/lib/dashboard/vendor';
 
 const DAY = 86400;
-/** A job needs this many sessions on each side before its timings are worth comparing. */
+/** A job needs this many sessions on each side, in one tool, before that tool's timings are worth comparing. */
 export const JOB_MIN_SESSIONS = 10;
 /** ...and the quicker side has to be at least this much quicker to be worth a move. */
 export const JOB_MIN_SAVING = 0.15;
@@ -42,12 +45,21 @@ export interface StandardJob {
   label: string;
   people: number;
   deepPeople: number;
-  deepMinutes: number;
+  /** Measured minutes a session on each side, each tool compared with itself. Null only on a decided
+   *  card where the two sides no longer share a tool. */
+  deepMinutes: number | null;
   shallowPeople: number;
   shallowSessions: number;
-  shallowMinutes: number;
+  shallowMinutes: number | null;
   /** Hours a month freed if the slower side worked like the quicker one. */
   hoursAMonth: number;
+  /** The tools compared, and the one tool's name when the other did this work too. */
+  compared: string[];
+  onlyIn: string | null;
+  /** The slower side by tool, and its tools together: what a decision's follow-up reads. Only where
+   *  there are JOB_MIN_SESSIONS sessions from MIN_GROUP people; null when all together fall short. */
+  shallowByTool: ByTool;
+  shallowOverall: number | null;
 }
 
 export interface Wave {
@@ -86,6 +98,7 @@ export interface Finds {
 interface SessionRow {
   user_id: string;
   department: string | null;
+  tool: 'claude_code' | 'codex';
   work_type: string;
   tier: number | string;
   sessions: number | string;
@@ -115,43 +128,60 @@ const keepNone: Kept = () => false;
 /** The team the organisation-wide cards are filed under (EVERYONE in lib/pulse/code/so-what.ts). */
 const EVERYONE = 'Everyone';
 
-/** Jobs where the people who hand them over whole finish far quicker, worth making the standard way. */
+const TOOL_NAME: Record<SessionRow['tool'], string> = { claude_code: 'Claude Code', codex: 'Codex' };
+
+/**
+ * Jobs the people who mostly do top-tier work finish far quicker, worth making the standard way. A
+ * Codex session and a Claude Code one are not the same length, so each tool is compared with itself
+ * and the hours added up: which tool a group prefers never reads as a better way of working.
+ */
 export function standardJobs(rows: SessionRow[], deepPeople: Set<string>, labels: Map<string, string | undefined>, kept: Kept = keepNone): StandardJob[] {
-  const side = () => ({ sessions: 0, minutes: 0, who: new Set<string>() });
-  const by = new Map<string, { deep: ReturnType<typeof side>; shallow: ReturnType<typeof side> }>();
+  type Side = Record<string, { sessions: number; minutes: number; who: Set<string> }>;
+  const by = new Map<string, { deep: Side; shallow: Side }>();
   for (const r of rows) {
     if (n(r.timed) === 0) continue;
-    const e = by.get(r.work_type) ?? { deep: side(), shallow: side() };
-    const s = deepPeople.has(r.user_id) ? e.deep : e.shallow;
+    const e = by.get(r.work_type) ?? { deep: {}, shallow: {} };
+    const side = deepPeople.has(r.user_id) ? e.deep : e.shallow;
+    const s = (side[r.tool] ??= { sessions: 0, minutes: 0, who: new Set<string>() });
     s.sessions += n(r.timed);
     s.minutes += n(r.active_secs) / 60;
     s.who.add(r.user_id);
     by.set(r.work_type, e);
   }
-  const mean = (s: { sessions: number; minutes: number }) => s.minutes / s.sessions;
-  return [...by.entries()]
-    .filter(([workType, v]) =>
-      (v.deep.sessions >= JOB_MIN_SESSIONS && v.shallow.sessions >= JOB_MIN_SESSIONS &&
-        v.deep.who.size >= MIN_GROUP && v.shallow.who.size >= MIN_GROUP &&
-        mean(v.deep) < mean(v.shallow) * (1 - JOB_MIN_SAVING))
+  const people = (side: Side, tools: string[]) => new Set(tools.flatMap(t => [...(side[t]?.who ?? [])])).size;
+  const out: StandardJob[] = [];
+  for (const [workType, { deep, shallow }] of by) {
+    const isKept = kept(`standard_job:${workType}`, EVERYONE);
+    const allTools = [...new Set([...Object.keys(deep), ...Object.keys(shallow)])];
+    const enough = (side: Side) => pickTools(side, t => side[t].sessions >= JOB_MIN_SESSIONS && side[t].who.size >= MIN_GROUP);
+    let pair = likeForLike(enough(deep), enough(shallow), enough(shallow));
+    const qualifies = !!pair && pair.a < pair.b * (1 - JOB_MIN_SAVING);
+    if (!qualifies) {
       // A decided job is still read while both sides have sessions to time.
-      || (kept(`standard_job:${workType}`, EVERYONE) && v.deep.sessions > 0 && v.shallow.sessions > 0))
-    .map(([workType, v]) => {
-      const deepMinutes = mean(v.deep);
-      const shallowMinutes = mean(v.shallow);
-      return {
-        workType,
-        label: codeWorkTypeLabel(workType, labels.get(workType)),
-        people: v.deep.who.size + v.shallow.who.size,
-        deepPeople: v.deep.who.size,
-        deepMinutes,
-        shallowPeople: v.shallow.who.size,
-        shallowSessions: v.shallow.sessions,
-        shallowMinutes,
-        hoursAMonth: Math.max(0, (v.shallow.sessions * (shallowMinutes - deepMinutes)) / 60),
-      };
-    })
-    .sort((a, b) => b.hoursAMonth - a.hoursAMonth || a.workType.localeCompare(b.workType));
+      if (!isKept || Object.keys(deep).length === 0 || Object.keys(shallow).length === 0) continue;
+      pair ??= likeForLike(deep, shallow, shallow);
+    }
+    const tools = pair?.tools ?? allTools;
+    const deepCount = people(deep, tools);
+    const shallowCount = people(shallow, tools);
+    out.push({
+      workType,
+      label: codeWorkTypeLabel(workType, labels.get(workType)),
+      people: deepCount + shallowCount,
+      deepPeople: deepCount,
+      deepMinutes: pair?.a ?? null,
+      shallowPeople: shallowCount,
+      shallowSessions: pair?.sessions ?? 0,
+      shallowMinutes: pair?.b ?? null,
+      hoursAMonth: pair ? Math.max(0, (pair.sessions * (pair.b - pair.a)) / 60) : 0,
+      compared: pair?.tools ?? [],
+      onlyIn: pair?.tools.length === 1 && allTools.length > 1 ? TOOL_NAME[pair.tools[0] as SessionRow['tool']] : null,
+      shallowByTool: Object.fromEntries(Object.entries(enough(shallow)).map(([t, v]) => [t, { sessions: v.sessions, minutes: v.minutes }])),
+      shallowOverall: Object.values(shallow).reduce((a, s) => a + s.sessions, 0) >= JOB_MIN_SESSIONS && people(shallow, allTools) >= MIN_GROUP
+        ? overallAverage(shallow) : null,
+    });
+  }
+  return out.sort((a, b) => b.hoursAMonth - a.hoursAMonth || a.workType.localeCompare(b.workType));
 }
 
 /** Teams where one or two people hold most of the handed-over work. */
@@ -199,7 +229,8 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
   const client = await getTypedClient();
 
   const rows = await rawAll<SessionRow>(client, sql`
-    SELECT csc.user_id, ${departmentSql()} AS department, csc.work_type, csc.tier,
+    SELECT csc.user_id, ${departmentSql()} AS department,
+           CASE WHEN ${sql.raw(codeSessionVendorClause('openai', 'css.'))} THEN 'codex' ELSE 'claude_code' END AS tool, csc.work_type, csc.tier,
            COUNT(*) AS sessions, COUNT(*) FILTER (WHERE css.active_secs > 0) AS timed,
            SUM(css.active_secs) FILTER (WHERE css.active_secs > 0) AS active_secs
     FROM code_session_classifications csc
@@ -209,7 +240,7 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
     WHERE csc.status = 'classified' AND css.last_at >= ${since}
       AND csc.work_type <> ${AUTOMATED_WORK_TYPE}
       AND ${codeSessionVendor(sql`css.session_id`, vendor)}
-    GROUP BY 1, 2, 3, 4
+    GROUP BY 1, 2, 3, 4, 5
   `);
 
   // Who hands whole pieces of work over, by the same rule the rest of the page uses.

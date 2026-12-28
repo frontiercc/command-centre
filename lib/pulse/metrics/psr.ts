@@ -5,6 +5,7 @@
 // schema.<table>, count/bigint→Number (Policy B) at every aggregate read.
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { departmentMembersSql } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 
 // ─── Per-team PSR ─────────────────────────────────────────────────────────────
@@ -91,15 +92,13 @@ export async function suggestBaselineProcessCount(teamId?: string): Promise<numb
 
 /**
  * Department-scoped equivalent of suggestBaselineProcessCount — same
- * distinct-task-type-over-30-days signal, but membership resolved via
- * admin_users.department (linked_cowork_user_id -> pulse_classifications.user_id),
- * matching computeDeptPsr's existing join pattern below.
+ * distinct-task-type-over-30-days signal, over the department's people
+ * (lib/pulse/department-members.ts), as computeDeptPsr below.
  */
 export async function suggestBaselineProcessCountForDept(department: string): Promise<number> {
   const db = await getTypedClient();
   const pc = schema.pulseClassifications;
   const cm = schema.coworkMessages;
-  const au = schema.adminUsers;
 
   const thirtyDaysAgo = Math.floor(Date.now() / 1000) - 30 * 24 * 60 * 60;
 
@@ -107,8 +106,7 @@ export async function suggestBaselineProcessCountForDept(department: string): Pr
     .select({ cnt: sql<number | string>`count(distinct ${pc.task_type})` })
     .from(pc)
     .innerJoin(cm, eq(cm.id, pc.cowork_message_id))
-    .innerJoin(au, eq(au.linked_cowork_user_id, pc.user_id))
-    .where(and(eq(pc.classifier_status, 'classified'), gte(cm.occurred_at, thirtyDaysAgo), eq(au.department, department)));
+    .where(and(eq(pc.classifier_status, 'classified'), gte(cm.occurred_at, thirtyDaysAgo), sql`${pc.user_id} IN (${departmentMembersSql(department)})`));
 
   return Number(rows[0]?.cnt ?? 0);
 }
@@ -117,7 +115,6 @@ export async function computeDeptPsr(department: string): Promise<number | null>
   const db = await getTypedClient();
   const pb = schema.pulseBaselines;
   const pe = schema.pulseEvents;
-  const au = schema.adminUsers;
 
   // Baseline is stored using department name as the team_id key
   const baselineRows = await db
@@ -135,8 +132,7 @@ export async function computeDeptPsr(department: string): Promise<number | null>
   const resultRows = await db
     .select({ cnt: sql<number | string>`count(*)` })
     .from(pe)
-    .innerJoin(au, eq(au.linked_cowork_user_id, pe.user_id))
-    .where(and(eq(pe.event_type, 'capability_creation'), eq(pe.status, 'confirmed'), eq(au.department, department)));
+    .where(and(eq(pe.event_type, 'capability_creation'), eq(pe.status, 'confirmed'), sql`${pe.user_id} IN (${departmentMembersSql(department)})`));
 
   return Number(resultRows[0]?.cnt ?? 0) / denominator;
 }

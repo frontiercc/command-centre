@@ -12,6 +12,7 @@
 import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
+import { getConfigValue } from '@/lib/config';
 import { STRIPPED_MARKER } from '@/lib/retention/marker';
 import { missReasonLabel, MISSED_OUTCOMES, REPLY_OUTCOMES, toolName, type OutcomeSurface, type ReplyOutcome } from '@/lib/pulse/reply-outcomes-prompt';
 
@@ -34,6 +35,15 @@ export interface ReplyOutcomes {
   reasons: Array<{ reason: string; label: string; count: number }>;
   /** Answers in the window that will get no reading: a finished session's last one, or one in a session already read. */
   notJudged: number;
+  /**
+   * Why there are no judged answers, null when there are some:
+   *   no_replies  no reply opening is stored for these prompts, so there is nothing to judge
+   *   one_prompt  replies are stored, but nobody asked anything after one, which is what is judged
+   *   not_read    they were read and none could be judged
+   *   switched_off  the sessions still to be read are ChatGPT's or Codex's, and an admin has switched judging them off
+   *   waiting     a session has still to be read
+   */
+  none: 'no_replies' | 'one_prompt' | 'not_read' | 'switched_off' | 'waiting' | null;
 }
 
 export interface PersonMiss {
@@ -67,7 +77,7 @@ export function vendorFilter(vendor: OutcomeVendor | undefined, col = sql`source
 
 export function emptyOutcomes(surface: OutcomeSurface): ReplyOutcomes {
   return {
-    surface, answers: 0, missed: 0, reasons: [], notJudged: 0,
+    surface, answers: 0, missed: 0, reasons: [], notJudged: 0, none: 'no_replies',
     byOutcome: Object.fromEntries(REPLY_OUTCOMES.map(o => [o.name, 0])) as Record<ReplyOutcome, number>,
   };
 }
@@ -97,19 +107,31 @@ export async function getReplyOutcomes(opts: { surface: OutcomeSurface; sinceS: 
   out.reasons = [...reasons.entries()]
     .map(([reason, count]) => ({ reason, label: missReasonLabel(reason), count }))
     .sort((a, b) => b.count - a.count);
-  const unread = await rawAll<{ n: number | string }>(db, sql`
+  // The switches the judge follows (lib/pulse/reply-outcomes.ts).
+  const openaiOff = (await getConfigValue(opts.surface === 'code' ? 'codeClassifyCodex' : 'pulseClassifyChatgpt')) === 'false';
+  const unread = await rawAll<{ n: number | string; replies: number | string; followed: number | string; to_read: number | string; to_read_openai: number | string }>(db, sql`
     WITH p AS (
-      SELECT m.session_id, m.occurred_at, m.reply_opening, m.reply_outcome,
+      SELECT m.session_id, m.occurred_at, m.reply_opening, m.reply_outcome, m.source,
              LEAD(m.id) OVER (PARTITION BY m.session_id ORDER BY m.occurred_at, m.seq) AS next_id
       FROM cowork_messages m
       WHERE m.surface = ${opts.surface} AND m.message_type IN ('code_user_message', 'cowork_user_message') AND m.product IS NULL
         AND m.occurred_at >= ${opts.sinceS} AND ${NOT_A_NOTE} ${people(opts.userIds, sql`m.user_id`)} ${vendorFilter(opts.vendor, sql`m.source`)}
     )
-    SELECT COUNT(*) AS n FROM p LEFT JOIN reply_outcome_sessions r ON r.session_id = p.session_id
-    WHERE p.reply_opening IS NOT NULL AND p.reply_outcome IS NULL
-      AND (r.last_at >= p.occurred_at OR (p.next_id IS NULL AND p.occurred_at < ${(opts.nowS ?? Math.floor(Date.now() / 1000)) - QUIET_S}))
+    SELECT COUNT(*) FILTER (WHERE p.reply_outcome IS NULL
+             AND (r.last_at >= p.occurred_at OR (p.next_id IS NULL AND p.occurred_at < ${(opts.nowS ?? Math.floor(Date.now() / 1000)) - QUIET_S}))) AS n,
+           COUNT(*) AS replies, COUNT(p.next_id) AS followed,
+           COUNT(p.next_id) FILTER (WHERE r.last_at IS NULL OR r.last_at < p.occurred_at) AS to_read,
+           COUNT(p.next_id) FILTER (WHERE (r.last_at IS NULL OR r.last_at < p.occurred_at) AND p.source IN ${OPENAI_SOURCES}) AS to_read_openai
+    FROM p LEFT JOIN reply_outcome_sessions r ON r.session_id = p.session_id
+    WHERE p.reply_opening IS NOT NULL
   `);
-  out.notJudged = Number(unread[0]?.n ?? 0);
+  const u = unread[0];
+  out.notJudged = Number(u?.n ?? 0);
+  out.none = out.answers > 0 ? null
+    : Number(u?.replies ?? 0) === 0 ? 'no_replies'
+      : Number(u?.followed ?? 0) === 0 ? 'one_prompt'
+        : Number(u?.to_read ?? 0) === 0 ? 'not_read'
+          : openaiOff && Number(u?.to_read) === Number(u?.to_read_openai) ? 'switched_off' : 'waiting';
   return out;
 }
 

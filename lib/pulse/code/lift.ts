@@ -11,8 +11,8 @@
  * Method: take the last 8 COMPLETED calendar weeks of org-scope code_metrics
  * (granularity='week'; the current in-progress week is always excluded — see
  * lib/pulse/trends.ts convention). Split those weeks into an upper and lower
- * half by active_time_user_s (AI engaged time), then compare mean commits/week
- * between the two halves:
+ * half by AI engaged time (the person's time plus Claude working, as Engaged
+ * hours counts it), then compare mean commits/week between the two halves:
  *
  *   liftPct = (mean commits in high-AI-time weeks) / (mean commits in
  *              low-AI-time weeks) − 1
@@ -22,9 +22,9 @@
  * undefined/infinite and would mislead).
  *
  * Async Drizzle on Postgres. `period_start`
- * is bigint(mode:'number') and `active_time_user_s`/`commit_count` are plain
- * `integer` columns on the Postgres schema — Drizzle's typed column codecs
- * already hand back JS numbers for all three, so no manual
+ * is bigint(mode:'number'), as are the two active-time columns, and `commit_count` is a plain
+ * `integer` column on the Postgres schema — Drizzle's typed column codecs
+ * already hand back JS numbers for all of them, so no manual
  * Number() coercion is needed (this is a plain filtered SELECT, not a raw
  * SUM/COUNT aggregate).
  */
@@ -46,6 +46,7 @@ const MIN_COMPLETED_WEEKS = 6;
 interface WeekRow {
   period_start: number;
   active_time_user_s: number;
+  active_time_cli_s: number;
   commit_count: number;
 }
 
@@ -68,6 +69,7 @@ export async function computeObservedLift(codexPresent = false, includeCodex = f
     .select({
       period_start: t.period_start,
       active_time_user_s: t.active_time_user_s,
+      active_time_cli_s: t.active_time_cli_s,
       commit_count: t.commit_count,
     })
     .from(t)
@@ -99,7 +101,7 @@ export async function computeObservedLift(codexPresent = false, includeCodex = f
   for (const r of codexRows) {
     const w = byWeek.get(r.period_start);
     if (w) w.commit_count += r.commit_count;
-    else byWeek.set(r.period_start, { period_start: r.period_start, active_time_user_s: 0, commit_count: r.commit_count });
+    else byWeek.set(r.period_start, { period_start: r.period_start, active_time_user_s: 0, active_time_cli_s: 0, commit_count: r.commit_count });
   }
   return computeFromRows([...byWeek.values()].sort((a, b) => b.period_start - a.period_start));
 }
@@ -108,7 +110,8 @@ function computeFromRows(rows: WeekRow[]): ObservedLift | null {
   const completed = rows.slice(0, LOOKBACK_WEEKS);
   if (completed.length < MIN_COMPLETED_WEEKS) return null;
 
-  const sorted = [...completed].sort((a, b) => a.active_time_user_s - b.active_time_user_s);
+  const engaged = (w: WeekRow) => w.active_time_user_s + w.active_time_cli_s;
+  const sorted = [...completed].sort((a, b) => engaged(a) - engaged(b));
   const half = Math.floor(sorted.length / 2);
   const lowHalf = sorted.slice(0, half);
   const highHalf = sorted.slice(sorted.length - half);

@@ -3,8 +3,9 @@
 
 // Async Drizzle on Postgres, following the blessed query pattern: getTypedClient() +
 // schema.<table>, count/bigint→Number (Policy B) at every aggregate read.
-import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { departmentMemberIds } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { classificationVendor, connectorVendor, skillVendor } from '@/lib/pulse/vendor-filter';
 import type { Vendor } from '@/lib/dashboard/vendor';
@@ -238,14 +239,7 @@ export async function computeTeamOrsDetail(teamId: string): Promise<OrsDetail | 
  */
 export async function computeDeptOrsDetail(department: string, vendor: Vendor = 'all'): Promise<OrsDetail | null> {
   const db = await getTypedClient();
-  const au = schema.adminUsers;
-
-  const memberRows = (await db
-    .select({ id: au.linked_cowork_user_id })
-    .from(au)
-    .where(and(eq(au.department, department), isNotNull(au.linked_cowork_user_id)))) as Array<{ id: string }>;
-
-  return computeOrsForMembers(memberRows.map((r) => r.id), vendor);
+  return computeOrsForMembers(await departmentMemberIds(db, department), vendor);
 }
 
 /** @deprecated Use computeTeamOrsDetail for component breakdown. */

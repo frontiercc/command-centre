@@ -14,6 +14,13 @@ export function priorPeriodChange(now: number | null | undefined, before: number
   return (now - before) / before;
 }
 
+/** The same change in words, for a sentence: "down 18% on the 30 days before". It rounds as the badge does, so the two always agree. */
+export function priorPeriodWords(pct: number | null): string | null {
+  if (pct == null) return null;
+  const abs = Math.round(Math.abs(pct) * 100);
+  return abs < 1 ? 'no change on the 30 days before' : `${pct > 0 ? 'up' : 'down'} ${abs}% on the 30 days before`;
+}
+
 export default function PriorPeriodBadge({ pct }: { pct: number | null }) {
   if (pct == null) return <span className="text-[13px] text-[#8F8F8F]">Nothing in the 30 days before to compare with</span>;
   const abs = Math.round(Math.abs(pct) * 100);

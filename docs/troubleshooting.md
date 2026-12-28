@@ -22,7 +22,7 @@ The commands are for Docker Compose installations: run them from the `command-ce
 
 **Pages still empty.** They fill in a few minutes after loading, once the scheduled jobs run. Reload to see new items in the sidebar.
 
-**The Dashboard says the briefing needs a Claude API key.** The briefing is written by Claude. Add your key under **Admin → Access & Keys**, test it, then select **Save settings**.
+**The Dashboard says the briefing needs a connection to Claude.** The briefing is written by Claude. Add your Claude API key, or your Amazon Bedrock region and key, under **Admin → Access & Keys**, test it, then select **Save settings**.
 
 **Dev Framework Alignment scores missing.** Its demo scores are hidden by default. In `.env`, remove the `#` from `# CCC_DX_ALLOW_MOCK=1`, then run `docker compose up -d`. Do not do this on an installation with real data.
 

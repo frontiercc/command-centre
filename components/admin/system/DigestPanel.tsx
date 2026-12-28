@@ -65,7 +65,7 @@ export default function DigestPanel({ digest }: { digest: ReturnType<typeof useD
             value={digestHubUrl}
             onChange={(e) => setDigestHubUrl(e.target.value)}
             className={cx(B.input, 'w-full')}
-            placeholder="http://localhost:3001"
+            placeholder="https://command-centre.example.com"
           />
         </Field>
 

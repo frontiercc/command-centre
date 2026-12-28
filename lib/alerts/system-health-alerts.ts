@@ -37,6 +37,7 @@ import { and, eq, gte, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { insertAlert } from '@/lib/db/queries';
+import { isBedrockProvider } from '@/lib/bedrock/settings';
 import { JOB_CATALOG, jobLabel } from '@/lib/health/job-catalog';
 import { planSilenceAlerts, silenceSettingsFrom, type SilenceSurface } from '@/lib/alerts/telemetry-silence';
 import { OPENAI_SOURCES } from '@/lib/openai/sources';
@@ -81,8 +82,8 @@ export interface PlannedAlert {
   since?: number;
 }
 
-/** Pure: which alerts the current job_runs state calls for (before dedup). */
-export function planSystemHealthAlerts(rows: JobRunRow[], nowS: number): PlannedAlert[] {
+/** Pure: which alerts the current job_runs state calls for (before dedup). `viaBedrock`: the AI jobs reach Claude through Amazon Bedrock. */
+export function planSystemHealthAlerts(rows: JobRunRow[], nowS: number, { viaBedrock = false } = {}): PlannedAlert[] {
   const out: PlannedAlert[] = [];
   const failingJobs: { label: string; error: string; since: number }[] = [];
   for (const r of rows) {
@@ -90,14 +91,15 @@ export function planSystemHealthAlerts(rows: JobRunRow[], nowS: number): Planned
     if (failures <= 0) continue;
     const label = jobLabel(r.job_name);
     const error = (r.last_error ?? 'no error text recorded').slice(0, 500);
-    const integration = KEY_JOBS[r.job_name];
+    const bedrock = viaBedrock && KEY_JOBS[r.job_name] === 'Anthropic API';
+    const integration = bedrock ? 'Amazon Bedrock' : KEY_JOBS[r.job_name];
     if (integration && looksLikeRejectedKey(r.last_error)) {
       out.push({
         rule: 'key_rejected',
         subject: r.job_name,
         since: r.last_succeeded_at ?? 0,
         title: `${integration} key rejected`,
-        explanation: `${label} failed because the ${integration} rejected its credentials: ${error}. Check the key under Admin → Access & Keys and use its Test button.`,
+        explanation: `${label} failed because ${bedrock ? '' : 'the '}${integration} rejected its credentials: ${error}. Check the key under Admin → Access & Keys and use its Test button.`,
       });
       continue;
     }
@@ -212,7 +214,7 @@ export async function runSystemHealthAlerts(nowS: number = Math.floor(Date.now()
     last_error: r.last_error ?? null,
     consecutive_failures: Number(r.consecutive_failures ?? 0),
   }));
-  let planned = planSystemHealthAlerts(rows, nowS);
+  let planned = planSystemHealthAlerts(rows, nowS, { viaBedrock: isBedrockProvider(await getConfigValue('aiProvider')) });
   if (planned.some(p => p.rule === 'retention_stale')) {
     const { cleanupIsRunning } = await import('@/lib/retention/lock');
     if (await cleanupIsRunning(client)) planned = planned.filter(p => p.rule !== 'retention_stale');

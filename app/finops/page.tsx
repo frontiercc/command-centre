@@ -273,6 +273,7 @@ export default function CostChargebackPage() {
                 surfaces={report.surfaces}
                 missing={report.missing}
                 openaiOnly={openaiOnly}
+                chatNotIncluded={report.chatNotIncluded}
                 right={
                   <>
                     {hasTokens(report.surfaces.total.tokens) && (

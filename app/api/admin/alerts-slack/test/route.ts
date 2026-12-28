@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError } from '@/lib/api/errors';
 import { requireAdmin } from '@/lib/auth/admin-auth';
 import { getConfigValue } from '@/lib/config';
+import { messageHubUrl } from '@/lib/hub-url';
 import { renderAlertSlack } from '@/lib/alerts/render-slack';
 import { postToSlackWebhook } from '@/lib/slack/webhook';
 import type { Alert } from '@/lib/db/queries';
@@ -48,7 +49,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'No Slack webhook URL configured. Save one first' }, { status: 400 });
   }
 
-  const hubUrl = (await getConfigValue('digestHubUrl')) || 'http://localhost:3001';
+  const hubUrl = await messageHubUrl();
   const payload = renderAlertSlack(sampleAlert(), hubUrl);
   const result = await postToSlackWebhook(webhookUrl, payload);
 

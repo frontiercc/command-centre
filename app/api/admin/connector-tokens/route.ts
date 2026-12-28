@@ -35,11 +35,12 @@ function buildEndpoints(hubUrl: string) {
 // The public address shown beside the connector endpoints. Read from the
 // saved hub URLs in the same order as the password-reset link (SSO redirect
 // base, then the digest hub URL), never from the Host header. These URLs are
-// display-only. When the request itself arrived over HTTPS through a reverse
+// display-only. With none saved the page is sent paths alone and shows them at
+// the address in the admin's own browser. When the request itself arrived over HTTPS through a reverse
 // proxy (X-Forwarded-Proto: https) and the saved URL says http, the hub is
 // served over HTTPS, so the scheme is shown as https; the host is never
 // taken from the request.
-async function connectorHubOrigin(request: NextRequest): Promise<string> {
+async function connectorHubOrigin(request: NextRequest): Promise<string | null> {
   const forwardedProto = (request.headers.get('x-forwarded-proto') ?? '')
     .split(',')[0].trim().toLowerCase();
   for (const key of ['ssoRedirectBaseUrl', 'digestHubUrl'] as const) {
@@ -52,7 +53,7 @@ async function connectorHubOrigin(request: NextRequest): Promise<string> {
       return u.origin;
     } catch { /* malformed: try the next source */ }
   }
-  return 'http://localhost:3001';
+  return null;
 }
 
 // Disable Next.js route caching — all API routes read live data from the database
@@ -71,7 +72,7 @@ export async function GET(request: NextRequest) {
     const hubUrl = await connectorHubOrigin(request);
     return NextResponse.json({
       tokens: await listConnectorTokens(),
-      endpoints: buildEndpoints(hubUrl),
+      endpoints: buildEndpoints(hubUrl ?? ''),
     });
   } catch (err) {
     return errorResponse('api/admin/connector-tokens', err);

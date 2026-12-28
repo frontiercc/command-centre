@@ -104,8 +104,6 @@ export async function POST(request: NextRequest) {
     'iso42001Owner',
     'iso42001AssessmentStatus',
     'riskTokenMultiplier',
-    'riskFileAccessLimit',
-    'riskInactivityDays',
     'riskSensitivity',
     'riskAlertAnomalyEnabled',
     'riskAlertPolicyEnabled',
@@ -317,13 +315,11 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Validate risk scoring thresholds
-  for (const key of ['riskTokenMultiplier', 'riskFileAccessLimit', 'riskInactivityDays']) {
-    if (values[key as keyof AppConfig]) {
-      const val = parseInt(String(values[key as keyof AppConfig]), 10);
-      if (isNaN(val) || val < 1) {
-        return NextResponse.json({ error: `${key} must be a positive integer` }, { status: 400 });
-      }
+  // Validate the risk scoring threshold
+  if (values.riskTokenMultiplier) {
+    const val = parseInt(String(values.riskTokenMultiplier), 10);
+    if (isNaN(val) || val < 1) {
+      return NextResponse.json({ error: 'riskTokenMultiplier must be a positive integer' }, { status: 400 });
     }
   }
 

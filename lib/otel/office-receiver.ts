@@ -207,7 +207,11 @@ export async function processOfficeSpans(payload: unknown): Promise<ProcessResul
       });
       if (resolved.created) result.usersCreated++;
       if (resolved.existing) {
-        await client.update(schema.users).set({ last_seen_at: nowS }).where(eq(schema.users.id, resolved.userId));
+        await client
+          .update(schema.users)
+          // Telemetry has arrived for them, whichever route first brought them, as the Cowork and Code receivers record it.
+          .set({ last_seen_at: nowS, source: sql`CASE WHEN ${schema.users.source} = 'agent' THEN 'agent' ELSE 'otel' END` })
+          .where(eq(schema.users.id, resolved.userId));
         await client
           .update(schema.adminUsers)
           .set({ linked_cowork_user_id: resolved.userId })

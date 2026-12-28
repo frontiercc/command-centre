@@ -22,7 +22,7 @@ import {
   getSessionsPerWeekByProduct,
   getAutomatedCodeRunsPerWeek,
   getFlaggedByProduct,
-  getDailyPanelsByProduct,
+  getPeopleByDayByProduct,
   getDepartmentBreakdownByProduct,
   getTopUsersByProduct,
   DASHBOARD_PANEL_DAYS,
@@ -51,7 +51,7 @@ export async function buildDashboard(vendorParam: string | null) {
 
   // Stage 2: every figure and setting, read at the same time. Each is read once:
   // the active-people figures for this week, last week and the vendor split
-  // share one query, and the adoption trend and the people-a-day panel another.
+  // share one query.
   const [
     licensedSeatsSetting,
     coworkActiveCount,
@@ -62,7 +62,7 @@ export async function buildDashboard(vendorParam: string | null) {
     securityMetrics,
     eventsLast24h,
     coworkSessions,
-    dailyPanels,
+    peopleByDay,
     surfaceBreakdown,
     departmentBreakdown,
     topUsers,
@@ -85,7 +85,7 @@ export async function buildDashboard(vendorParam: string | null) {
     getSecurityMetrics(),
     getEventsLast24h(),
     getCoworkSessionCountThisWeek(),
-    getDailyPanelsByProduct(14, DASHBOARD_PANEL_DAYS, nowS),
+    getPeopleByDayByProduct(DASHBOARD_PANEL_DAYS, nowS),
     getSurfaceBreakdown(),
     getDepartmentBreakdownByProduct(vendor),
     getTopUsersByProduct(5, shown),
@@ -109,7 +109,6 @@ export async function buildDashboard(vendorParam: string | null) {
   const activeUsersThisWeek = peopleFor(activeByWeek.thisWeek);
   const activeUsersLastWeek = peopleFor(activeByWeek.lastWeek);
   const activeByVendor = activeByWeek.thisWeek;
-  const { adoptionTrend, peopleByDay } = dailyPanels;
   // A box's figure for the chosen vendor.
   const pick = (s: { total: number; claude: number; openai: number }) => (vendor === 'all' ? s.total : s[vendor]);
   return ({
@@ -142,7 +141,6 @@ export async function buildDashboard(vendorParam: string | null) {
     officeShown: officeShownSetting !== 'false',
     // Each box's Claude and OpenAI figures, for the line under it in the All view.
     products: { sessions: sessionsByProduct, flagged: flaggedByProduct, activeUsers: activeByVendor },
-    adoptionTrend,
     surfaceBreakdown,
     departmentBreakdown,
     topUsers,
@@ -153,7 +151,7 @@ export async function buildDashboard(vendorParam: string | null) {
     },
     dataSourceStatus,
     licensedSeats,
-    // People a day per product, last 14 days, oldest first (additive).
+    // People a day per product, last 30 days, oldest first.
     peopleByDay,
     // Department adoption target (Admin → System), a percentage; null when switched off.
     adoptionTargetPct: parseTarget(adoptionTargetSetting, 50),

@@ -12,13 +12,13 @@
  * A failure is thrown, so System health shows it.
  */
 import { getConfigValue, setConfigValue } from '@/lib/config';
+import { messageHubUrl } from '@/lib/hub-url';
 import { isSmtpConfigured } from '@/lib/email/smtp';
 import { weekStart } from '@/lib/pulse/period';
 import { buildDigest } from '@/lib/digest/build';
 import { sendDigest, type DigestChannel } from '@/lib/digest/deliver';
 
 const DEFAULT_SEND_HOUR_UTC = 7;
-const DEFAULT_HUB_URL = 'http://localhost:3001';
 const MAX_TRIES = 3;
 const RETRY_AFTER_S = 60 * 60;
 
@@ -80,7 +80,7 @@ export async function runDigestJob(now: number = Math.floor(Date.now() / 1000)):
     return { skipped: true };
   }
 
-  const hubUrl = (await getConfigValue('digestHubUrl')) || DEFAULT_HUB_URL;
+  const hubUrl = await messageHubUrl();
   const state = await getWeekState(now);
   const result = await sendDigest(data, hubUrl, state.sent);
 

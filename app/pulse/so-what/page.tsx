@@ -7,7 +7,7 @@
 // read from Work Pulse's platforms.
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import TargetsBlock from '@/components/pulse/TargetsBlock';
 import type { TargetRow } from '@/lib/pulse/targets-core';
@@ -15,6 +15,7 @@ import { useSearchParams } from 'next/navigation';
 import { useSessionAccess } from '@/components/shared/useSessionRole';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
+import { useFigures } from '@/components/shared/useFigures';
 import { PageBody, Panel, Notice, Tag, B, cx } from '@/components/precision/ui';
 import { linkCls } from '@/components/pulse/WorkPulseOverview';
 import type { Card, Choice, GroupWords, SoWhat } from '@/lib/pulse/cowork/so-what';
@@ -101,7 +102,16 @@ function SoWhatBody() {
   const [note, setNote] = useState('');
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
 
+  // The team and question last asked, and whether the cards held answer them.
+  const last = useRef<[string, string, string]>(['', '', '']);
+  const [wanted, setWanted] = useState('');
+  const [state, begin] = useFigures(wanted);
+
   const load = useCallback((dept: string, question: string, asked: string) => {
+    last.current = [dept, question, asked];
+    const key = last.current.join('|');
+    setWanted(key);
+    const request = begin(key);
     setLoading(true);
     setError(null);
     const q = new URLSearchParams();
@@ -114,10 +124,10 @@ function SoWhatBody() {
         if (!r.ok) throw new Error(body.error || "Couldn't load this page. Try again.");
         return body as SoWhat & { department: string | null; targets?: TargetRow[] };
       })
-      .then(d => { setData(d); setDepartment(d.department ?? ''); })
-      .catch(e => { setData(null); setError(e.message); })
-      .finally(() => setLoading(false));
-  }, []);
+      .then(d => { if (request.current()) { setData(d); setDepartment(d.department ?? ''); request.ready(); } })
+      .catch(e => { if (request.current()) { setData(null); setError(e.message); request.failed(); } })
+      .finally(() => { if (request.current()) setLoading(false); });
+  }, [begin]);
 
   useEffect(() => {
     load(params.get('department') ?? '', params.get('ask') === 'backfill' ? 'backfill' : 'hire', params.get('hires') ?? '');
@@ -147,10 +157,11 @@ function SoWhatBody() {
     setBusy(null);
     setNoteFor(null);
     setNote('');
-    load(department, ask, hires);
+    // Whatever is being asked now: the team may have changed while this saved.
+    load(...last.current);
   };
 
-  const cards = data?.cards ?? [];
+  const cards = state === 'ready' ? data?.cards ?? [] : [];
 
   return (
     <>

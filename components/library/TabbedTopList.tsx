@@ -42,7 +42,8 @@ export default function TabbedTopList({
   const totalPages = Math.ceil(allEntries.length / TAB_PAGE_SIZE);
   const entries = allEntries.slice(page * TAB_PAGE_SIZE, (page + 1) * TAB_PAGE_SIZE);
   const globalOffset = page * TAB_PAGE_SIZE;
-  const max = (tab === 'skills' ? skills : connectors)[0]?.invocation_count ?? 1;
+  // The most used of the list, wherever the chosen sort puts it.
+  const max = Math.max(1, ...allEntries.map(e => e.invocation_count));
 
   return (
     <section className="bg-white border border-[#EAEAEA] rounded-[14px] min-w-0" onClick={() => setOpenId(null)}>

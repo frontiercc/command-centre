@@ -5,7 +5,9 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import TopBar from '@/components/layout/TopBar';
-import { PageBody, Toolbar, Panel, PanelFoot, T, Tag, Pill, B, Empty, Muted, cx } from '@/components/precision/ui';
+import { useFigures } from '@/components/shared/useFigures';
+import { setDayRange } from '@/lib/ui/day-range';
+import { PageBody, Toolbar, Panel, PanelFoot, T, Tag, Pill, B, Empty, Muted, Notice, cx } from '@/components/precision/ui';
 
 interface AuditRow {
   id: number;
@@ -22,26 +24,35 @@ interface AuditRow {
 export default function AccessAuditPage() {
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [emailInput, setEmailInput] = useState('');
   const [actorEmail, setActorEmail] = useState('');
   const [resource, setResource] = useState('');
   const [action, setAction] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
+  // The email filter applies once the typing stops.
+  useEffect(() => {
+    const timer = setTimeout(() => setActorEmail(emailInput.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [emailInput]);
+
+  // Only the newest request may answer: a filter changed quickly must not show the last one's entries.
+  const [state, begin] = useFigures('entries');
   const fetchLogs = useCallback(() => {
+    const request = begin('entries');
     const p = new URLSearchParams();
     if (actorEmail) p.set('actorEmail', actorEmail);
     if (resource)   p.set('resource', resource);
     if (action)     p.set('action', action);
-    if (dateFrom)   p.set('dateFrom', String(Math.floor(new Date(dateFrom).getTime() / 1000)));
-    if (dateTo)     p.set('dateTo', String(Math.floor(new Date(dateTo).getTime() / 1000)));
+    setDayRange(p, dateFrom, dateTo);
     setLoading(true);
     fetch(`/api/access-audit?${p}`)
-      .then(r => r.json())
-      .then(setRows)
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, [actorEmail, resource, action, dateFrom, dateTo]);
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(d => { if (request.current()) { setRows(d); request.ready(); } })
+      .catch(e => { if (request.current()) { console.error(e); request.failed(); } })
+      .finally(() => { if (request.current()) setLoading(false); });
+  }, [begin, actorEmail, resource, action, dateFrom, dateTo]);
 
   useEffect(() => { fetchLogs(); }, [fetchLogs]);
 
@@ -50,8 +61,7 @@ export default function AccessAuditPage() {
     if (actorEmail) p.set('actorEmail', actorEmail);
     if (resource)   p.set('resource', resource);
     if (action)     p.set('action', action);
-    if (dateFrom)   p.set('dateFrom', String(Math.floor(new Date(dateFrom).getTime() / 1000)));
-    if (dateTo)     p.set('dateTo', String(Math.floor(new Date(dateTo).getTime() / 1000)));
+    setDayRange(p, dateFrom, dateTo);
     p.set('format', 'csv');
     window.location.href = `/api/access-audit?${p}`;
   };
@@ -65,8 +75,8 @@ export default function AccessAuditPage() {
         <Toolbar>
           <input
             type="text"
-            value={actorEmail}
-            onChange={e => setActorEmail(e.target.value)}
+            value={emailInput}
+            onChange={e => setEmailInput(e.target.value)}
             placeholder="Filter by email..."
             aria-label="Filter by email"
             className={cx(B.input, 'w-full sm:w-52')}
@@ -121,6 +131,8 @@ export default function AccessAuditPage() {
 
         {loading ? (
           <Muted>Loading...</Muted>
+        ) : state === 'failed' ? (
+          <Notice tone="error" title="Couldn’t load this.">Try refreshing the page.</Notice>
         ) : rows.length === 0 ? (
           <Empty title="No access log entries found for these filters." />
         ) : (
@@ -170,7 +182,7 @@ export default function AccessAuditPage() {
               </table>
             </div>
             <PanelFoot>
-              {rows.length} {rows.length === 500 ? '(limit reached: use filters or export CSV for full history)' : 'entries'}
+              {rows.length >= 500 ? 'The latest 500 entries. Export CSV for all of them.' : `${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}`}
             </PanelFoot>
           </Panel>
         )}

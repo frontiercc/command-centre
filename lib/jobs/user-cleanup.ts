@@ -4,10 +4,11 @@
 // Async Drizzle on Postgres. App-clock timestamps; affected-row
 // counts via a local rowcount helper (matches lib/db/queries.ts's local
 // `rowsAffected`).
-import { and, eq, gte, isNotNull, isNull, lt, or } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
+import { PREPOPULATED_USER_SOURCE } from '@/lib/sources/first-seen';
 
 /** deactivation_reason written by this job. Only this reason is ever undone automatically. */
 export const STALE_OTEL_AUTO_REASON = 'stale_otel_auto';
@@ -23,7 +24,7 @@ function rowsAffected(result: unknown): number {
 }
 
 /**
- * Soft-deactivate OTel-enrolled users who have been inactive beyond the
+ * Soft-deactivate OTel-enrolled users, and people an admin loaded ahead of time, who have been inactive beyond the
  * configured threshold (default 30 days). Runs daily via scheduler.
  *
  * A never-seen user (last_seen_at IS NULL — e.g. bulk-prepopulated via
@@ -65,7 +66,7 @@ export async function runUserCleanup(): Promise<UserCleanupResult> {
     .update(t)
     .set({ deactivated_at: nowS, deactivation_reason: STALE_OTEL_AUTO_REASON })
     .where(and(
-      eq(t.source, 'otel'),
+      inArray(t.source, ['otel', PREPOPULATED_USER_SOURCE]),
       isNull(t.deactivated_at),
       or(
         and(isNotNull(t.last_seen_at), lt(t.last_seen_at, cutoff)),

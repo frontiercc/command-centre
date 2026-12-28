@@ -29,15 +29,16 @@ const noHiddenLinks = (t: string) => t.replace(/\](?=[(\[:])/g, '] ');
 const text = (t: string, extra: object = {}) => ({ type: 'TextBlock', text: noHiddenLinks(t), wrap: true, ...extra });
 const heading = (t: string) => text(t, { weight: 'Bolder', spacing: 'Medium' });
 
-function card(body: object[], url: string, label: string): AdaptiveCard {
+/** `url` is null when no Hub address is saved: the card then has no button. */
+function card(body: object[], url: string | null, label: string): AdaptiveCard {
   return {
     $schema: SCHEMA, type: 'AdaptiveCard', version: VERSION, body,
-    actions: [{ type: 'Action.OpenUrl', title: label, url }],
+    ...(url ? { actions: [{ type: 'Action.OpenUrl', title: label, url }] } : {}),
     msteams: { width: 'Full' },
   };
 }
 
-export function renderAlertTeams(alert: Alert, hubUrl: string): AdaptiveCard {
+export function renderAlertTeams(alert: Alert, hubUrl: string | null): AdaptiveCard {
   const when = new Date(alert.generated_at * 1000).toLocaleString('en-GB', {
     day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short',
   });
@@ -52,10 +53,10 @@ export function renderAlertTeams(alert: Alert, hubUrl: string): AdaptiveCard {
         { title: 'Raised', value: when },
       ],
     },
-  ], `${hubUrl}/alerts`, 'View in Command Centre');
+  ], hubUrl && `${hubUrl}/alerts`, 'View in Command Centre');
 }
 
-export function renderDigestTeams(data: DigestData, hubUrl: string): AdaptiveCard {
+export function renderDigestTeams(data: DigestData, hubUrl: string | null): AdaptiveCard {
   const body: object[] = [text(`Your AI week: ${formatDateRange(data.weekStart, data.weekEnd)}`, { size: 'Large', weight: 'Bolder' })];
   if (data.code) {
     const c = data.code;
@@ -98,5 +99,5 @@ export function renderDigestTeams(data: DigestData, hubUrl: string): AdaptiveCar
   if (data.briefingExcerpt) body.push(text(cut(data.briefingExcerpt, TEXT_MAX), { isSubtle: true, spacing: 'Medium' }));
   const caveats = data.code ? estimateCaveatLines(data.code) : [];
   if (caveats.length) body.push(text(caveats.join(' '), { isSubtle: true, size: 'Small' }));
-  return card(body, `${hubUrl}/pulse/code`, 'Open Command Centre');
+  return card(body, hubUrl && `${hubUrl}/pulse/code`, 'Open Command Centre');
 }

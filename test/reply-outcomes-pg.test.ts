@@ -381,6 +381,46 @@ describe('sessions the judge cannot read', () => {
 });
 
 describe('getReplyOutcomes and getPersonMisses', () => {
+  it('says why nothing has been judged, so nobody waits for what cannot come', async () => {
+    const { noneYet } = await import('@/components/pulse/ReplyOutcomesPanel');
+    const none = async (userId: string) => (await summary.getReplyOutcomes({ surface: 'code', sinceS: NOW - 30 * 86_400, userIds: [userId], nowS: NOW })).none;
+    await session('nr', 'code', 'u1', NOW - 3 * HOUR, ['a', 'b'], { replies: false });
+    expect(await none('u1')).toBe('no_replies');
+    await session('o1', 'code', 'u2', NOW - 3 * HOUR, ['only one']);
+    await session('o2', 'code', 'u2', NOW - 4 * HOUR, ['only one']);
+    expect(await none('u2')).toBe('one_prompt');
+    await session('w', 'code', 'u2', NOW - 60, ['a', 'b']);
+    expect(await none('u2')).toBe('waiting');
+    await sql.run(`INSERT INTO reply_outcome_sessions (session_id, surface, source, user_id, last_at, turns, judged, status, attempts, model, judged_at)
+      VALUES ('w', 'code', 'otel', 'u2', ?, 2, 0, 'failed', 3, 'm', ?)`, [NOW - 60, NOW]);
+    expect(await none('u2')).toBe('not_read');
+    await sql.run(`UPDATE cowork_messages SET reply_outcome = 'first_time' WHERE id = 'w-m0'`);
+    expect(await none('u2')).toBeNull();
+    // Only a session still to be read is worth waiting for.
+    expect(noneYet('waiting', 'Codex')).toContain('two hours');
+    expect(noneYet('no_replies', 'Codex')).toBe('No replies are stored for Codex, so there are no answers to judge.');
+    expect(noneYet('one_prompt', 'Codex')).not.toContain('two hours');
+  });
+
+  it('says judging is switched off, not to wait, where an admin has switched it off', async () => {
+    const { noneYet } = await import('@/components/pulse/ReplyOutcomesPanel');
+    const none = async (surface: 'code' | 'cowork', vendor: 'all' | 'openai') => (await summary.getReplyOutcomes({ surface, vendor, sinceS: NOW - 30 * 86_400, nowS: NOW })).none;
+    await session('cdx', 'code', 'u1', NOW - 60, ['a', 'b'], { source: 'codex' });
+    await session('gpt', 'cowork', 'u1', NOW - 60, ['a', 'b'], { source: 'chatgpt_chat' });
+    expect(await none('code', 'openai')).toBe('waiting');
+    await setConfigValue('codeClassifyCodex', 'false');
+    expect(await none('code', 'openai')).toBe('switched_off');
+    expect(await none('cowork', 'openai')).toBe('waiting');
+    await setConfigValue('pulseClassifyChatgpt', 'false');
+    expect(await none('cowork', 'openai')).toBe('switched_off');
+    // Claude Code's own unread session is still worth waiting for.
+    await session('cc', 'code', 'u1', NOW - 60, ['a', 'b']);
+    expect(await none('code', 'all')).toBe('waiting');
+    await setConfigValue('codeClassifyCodex', 'true');
+    await setConfigValue('pulseClassifyChatgpt', 'true');
+    expect(noneYet('switched_off', 'Claude Code and Codex', 'Codex')).toBe('Judging is switched off for Codex.');
+  });
+
   it('adds up outcomes per surface and person, and groups the same miss', async () => {
     await session('c1', 'code', 'u1', NOW - 3 * HOUR, ['Fix the build', 'No, the other job', 'ok']);
     await session('c2', 'code', 'u1', NOW - 4 * HOUR, ['Fix the build', 'No, the other job', 'ok']);

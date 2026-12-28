@@ -18,9 +18,10 @@
  * Called by: /api/pulse/cio (fileCategoryMix in the response).
  */
 
-import { gte, isNotNull, and, or } from 'drizzle-orm';
+import { gte, isNotNull, and, or, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { fileProductExpr, type FileProduct } from '@/lib/sources/file-product';
 
 export type FileCategory =
   | 'Code & scripts'
@@ -74,9 +75,12 @@ export function categorizeFilePath(p: string): FileCategory {
 /**
  * Org-wide files-by-category mix over the last `windowDays` days.
  * Counts every file entry across cowork_sessions.files_touched JSON arrays
- * (skipping NULL/invalid JSON rows). Sorted descending by count.
+ * (skipping NULL/invalid JSON rows). Sorted descending by count. `filter` narrows it to one
+ * product's sessions and to names containing `search` (lower case), as Admin, File Uploads does.
  */
-export async function getFileCategoryMix(windowDays = 30): Promise<Array<{ category: FileCategory; count: number; share: number }>> {
+export async function getFileCategoryMix(
+  windowDays = 30, filter: { product?: FileProduct | null; search?: string | null } = {},
+): Promise<Array<{ category: FileCategory; count: number; share: number }>> {
   const client = await getTypedClient();
   const t = schema.coworkSessions;
   const now = Math.floor(Date.now() / 1000);
@@ -88,6 +92,7 @@ export async function getFileCategoryMix(windowDays = 30): Promise<Array<{ categ
     .where(and(
       gte(t.started_at, since),
       or(isNotNull(t.files_touched), isNotNull(t.files_uploaded)),
+      filter.product ? sql`${sql.raw(fileProductExpr('cowork_sessions.'))} = ${filter.product}` : undefined,
     ));
 
   const counts = new Map<FileCategory, number>();
@@ -104,6 +109,7 @@ export async function getFileCategoryMix(windowDays = 30): Promise<Array<{ categ
     if (!Array.isArray(files)) return;
     for (const f of files) {
       if (typeof f !== 'string') continue;
+      if (filter.search && !f.toLowerCase().includes(filter.search)) continue;
       const category = categorizeFilePath(f);
       counts.set(category, (counts.get(category) ?? 0) + 1);
       total++;

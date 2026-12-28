@@ -95,6 +95,16 @@ describe('buildInsightFacts', () => {
     expect(m.deltaPct).toBeCloseTo(((75 - 27) / 27) * 100, 6);
   });
 
+  it('counts today as the part of a day that has passed, as the projection does', async () => {
+    const { buildFinopsProjection, monthShareElapsed } = await import('@/lib/finance/finops-projection');
+    // Midday on 15 June: 14.5 of 30 days, though it is day 15.
+    const at = Date.UTC(2026, 5, 15, 12) / 1000;
+    const projection = buildFinopsProjection(93, true, at)!;
+    expect(projection.daysElapsed).toBe(15);
+    const m = buildInsightFacts(current, prior, projection, monthShareElapsed(at)).biggestMover!;
+    expect(m.deltaUsd).toBeCloseTo(75 - 54 * (14.5 / 30), 6);
+  });
+
   it('leaves the biggest mover out before day 7 of a month in progress', () => {
     const projection: SpendProjection = { projected: 900, daysElapsed: 3, daysInMonth: 31 };
     expect(buildInsightFacts(current, prior, projection).biggestMover).toBeNull();

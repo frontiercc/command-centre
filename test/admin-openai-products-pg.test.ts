@@ -82,6 +82,44 @@ describe('User Insights with ChatGPT and Codex', () => {
   });
 });
 
+describe('User Insights counts prompts, whichever product and wherever the figures come from', () => {
+  it('leaves out model calls and tool results, and grades activity the same on the list and the page', async () => {
+    const q = await import('@/lib/db/queries');
+    await sql.run(`INSERT INTO users (id, email) VALUES ('quiet', 'quiet@test.local'), ('few', 'few@test.local'),
+      ('chatty', 'chatty@test.local'), ('api-chat', 'api-chat@test.local'), ('api-few', 'api-few@test.local'), ('api-cowork', 'api-cowork@test.local')`);
+    // Quiet: rows, but nobody typed. Few: one Claude Code prompt among many Cowork rows.
+    for (let i = 0; i < 8; i++) for (const who of ['quiet', 'few']) {
+      await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, source, occurred_at)
+        VALUES (?, ?, ?, 'cowork_api_request', 'cowork', 'otel', ?)`, [`${who}-r${i}`, `s-${who}`, who, NOW - 3600]);
+    }
+    await msg('few-1', 'few', 'code', 'otel');
+    // Someone who only uses Claude Chat: five prompts from the store, five from the Analytics API.
+    for (let i = 0; i < 5; i++) await msg(`chatty-${i}`, 'chatty', 'chat', 'compliance');
+    await sql.run(`INSERT INTO analytics_snapshots (id, user_id, snapshot_date, messages_sent, surface_chat, surface_cowork) VALUES
+      ('s1', 'api-chat', ?, 5, 5, 0), ('s2', 'api-few', ?, 4, 4, 0), ('s3', 'api-cowork', ?, 0, 0, 9)`, [TODAY, TODAY, TODAY]);
+
+    const [health, counts, main] = await Promise.all([q.getAllUserAdoptionHealth(), q.getAllUserMessageCounts7d(), q.getAllUserPrimarySurfaces()]);
+    const expected: Array<[string, string, number, string]> = [
+      ['quiet', 'inactive', 0, 'None'], ['few', 'shallow', 1, 'Claude Code'], ['chatty', 'active', 5, 'Claude Chat'],
+      ['api-chat', 'active', 5, 'Claude Chat'], ['api-few', 'shallow', 4, 'Claude Chat'], ['api-cowork', 'active', 9, 'Claude Cowork'],
+    ];
+    for (const [id, grade, n, product] of expected) {
+      expect([id, health.get(id) ?? 'inactive', counts.get(id) ?? 0, main.get(id) ?? 'None']).toEqual([id, grade, n, product]);
+      expect([id, await q.getUserAdoptionHealth(id), await q.getUserMessageCount7d(id), await q.getUserPrimarySurface(id)]).toEqual([id, grade, n, product]);
+    }
+    // Snapshots with nothing in them: the stored prompts stand, in Messages and in the 30-day table alike.
+    await sql.run(`INSERT INTO users (id, email) VALUES ('zero', 'zero@test.local')`);
+    await sql.run(`INSERT INTO analytics_snapshots (id, user_id, snapshot_date) VALUES ('s4', 'zero', ?)`, [TODAY]);
+    await msg('zero-1', 'zero', 'cowork', 'otel');
+    expect(await q.getUserMessageCount7d('zero')).toBe(1);
+    expect((await q.getUserProductDays('zero', 30)).map(d => d.total)).toEqual([1]);
+    expect(await q.getUserProductDays('quiet', 30)).toEqual([]);
+    expect((await q.getUserProductDays('few', 30)).map(d => d.total)).toEqual([1]);
+    expect(await q.getSnapshotsForUser('quiet', 30)).toEqual([]);
+    expect((await q.getSnapshotsForUser('few', 30)).map(s => s.messages_sent)).toEqual([1]);
+  });
+});
+
 describe('CSV export by product', () => {
   const csv = async (q: string) => {
     const { GET } = await import('@/app/api/admin/export/route');

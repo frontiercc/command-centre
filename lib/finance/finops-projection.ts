@@ -17,6 +17,17 @@ import { monthDayCount, type SpendProjection } from '@/lib/pulse/code/projection
 export const MIN_PROJECTION_DAYS = 7;
 
 /**
+ * The exact share of the UTC calendar month gone by, as Spend Review measures it,
+ * so today counts as the part of a day that has passed, not a full day.
+ */
+export function monthShareElapsed(nowEpochS: number): number {
+  const now = new Date(nowEpochS * 1000);
+  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  return Math.min(1, Math.max(0.01, (nowEpochS * 1000 - start) / (end - start)));
+}
+
+/**
  * @param mtdSpend Priced spend so far this UTC calendar month.
  * @param monthToDate Whether the report period is the current, in-progress month.
  * @param nowEpochS Current time, unix seconds.
@@ -30,11 +41,5 @@ export function buildFinopsProjection(
   if (!monthToDate) return null;
   // The day count ("Day N of M", and the seven-day floor) is the calendar day.
   const { daysElapsed, daysInMonth } = monthDayCount(nowEpochS);
-  // The run rate uses the exact share of the month gone by, as Spend Review
-  // does, so today counts as the part of a day that has passed, not a full day.
-  const now = new Date(nowEpochS * 1000);
-  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
-  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
-  const elapsed = Math.min(1, Math.max(0.01, (nowEpochS * 1000 - start) / (end - start)));
-  return { projected: mtdSpend / elapsed, daysElapsed, daysInMonth };
+  return { projected: mtdSpend / monthShareElapsed(nowEpochS), daysElapsed, daysInMonth };
 }

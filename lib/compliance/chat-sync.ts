@@ -21,7 +21,7 @@ import { createPiiAlerts } from '@/lib/alerts/pii-alerts';
 import { detectIntent } from '@/lib/intent/detect';
 import { saveAlertCheck, startAlertChecks } from '@/lib/alerts/alert-checks';
 import { getCustomCategories } from '@/lib/intent/custom';
-import { aliasUserId } from '@/lib/otel/resolve-user';
+import { aliasUserId, prepopulatedArrived } from '@/lib/otel/resolve-user';
 import { badRecordReason, syncErrorText } from '@/lib/db/bad-record';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { CONTENT_PREVIEW_CHARS } from '@/lib/otel/content-limits';
@@ -130,11 +130,13 @@ export async function resolveUserByEmail(client: TypedClient, email: string, fal
   // Two emails an admin merged are one person, as for telemetry and the OpenAI sync.
   const alias = await aliasUserId(client, email.trim().toLowerCase());
   if (alias) {
+    await prepopulatedArrived(client, alias, 'compliance', nowS);
     await client.update(schema.users).set({ last_seen_at: nowS }).where(eq(schema.users.id, alias));
     return alias;
   }
   const existing = await userIdByEmail(client, email);
   if (existing) {
+    await prepopulatedArrived(client, existing, 'compliance', nowS);
     await client.update(schema.users).set({ last_seen_at: nowS }).where(eq(schema.users.id, existing));
     return existing;
   }

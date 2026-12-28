@@ -177,39 +177,29 @@ async function runSpec(): Promise<void> {
 
     // ── getUserAdoptionHealth / getUserPrimarySurface / getUserMessageCount7d
     //    PRIMARY path (user-4/5, snapshot-driven) ────────────────────────
-    expect(await getUserAdoptionHealth('user-4')).toBe('inactive'); // messages_sent=4 < 5
+    expect(await getUserAdoptionHealth('user-4')).toBe('shallow'); // 4 prompts: 1 to 4 is shallow
     expect(await getUserPrimarySurface('user-4')).toBe('Claude Chat'); // chat=3 is max
     expect(await getUserMessageCount7d('user-4')).toBe(4);
-    expect(await getUserAdoptionHealth('user-5')).toBe('inactive'); // messages_sent=2 < 5
+    expect(await getUserAdoptionHealth('user-5')).toBe('shallow'); // 2 prompts
     expect(await getUserPrimarySurface('user-5')).toBe('Claude Chat');
     expect(await getUserMessageCount7d('user-5')).toBe(2);
 
     //    FALLBACK path (user-1/2/3, no snapshot rows) ─────────────────────
-    // getUserAdoptionHealth delegates to getSnapshotsForUser(userId,14)
-    // FIRST — which has its OWN chat/cowork synthesis fallback (see above),
-    // so it is never actually empty when the user has any live activity.
-    // That shadows getUserAdoptionHealth's OWN raw-COUNT fallback entirely
-    // (dead code on this path in both the pre- and post-conversion
-    // implementation — not a regression introduced by this conversion).
-    // user-1's synthesised messages_sent total = 2(TODAY chat) + 1
-    // (LIVE_ONLY_DAY cowork) + 1(OVERLAY_DAY cowork) = 4 < 5 -> 'inactive'.
-    expect(await getUserAdoptionHealth('user-1')).toBe('inactive');
-    // getUserPrimarySurface/getUserMessageCount7d are INDEPENDENT
-    // implementations (no getSnapshotsForUser dependency) — real fallback:
+    // user-1's prompts: 2 (TODAY chat) + 1 (LIVE_ONLY_DAY cowork) + 1
+    // (OVERLAY_DAY cowork) = 4, 1 to 4 -> 'shallow'.
+    expect(await getUserAdoptionHealth('user-1')).toBe('shallow');
     // coworkCount=2 (LIVE_ONLY_DAY+OVERLAY_DAY), codeCount=0, chatCount=2
     // (TODAY) -> tie broken toward Cowork (checked before Chat).
-    // messages_7d fallback = cowork_messages count (7d), Claude Chat prompts
-    // (surface 'chat') left out as before they moved into this table: 2.
+    // messages_7d counts the same prompts, Claude Chat's included: 4.
     expect(await getUserPrimarySurface('user-1')).toBe('Claude Cowork');
-    expect(await getUserMessageCount7d('user-1')).toBe(2);
-    // user-2's synthesised messages_sent total = 1(TODAY code) + 1
-    // (LIVE_ONLY_DAY cowork) + 1(OVERLAY_DAY cowork) = 3 < 5 -> 'inactive'.
-    expect(await getUserAdoptionHealth('user-2')).toBe('inactive');
+    expect(await getUserMessageCount7d('user-1')).toBe(4);
+    // user-2's prompts: 1 (TODAY code) + 1 + 1 (cowork) = 3 -> 'shallow'.
+    expect(await getUserAdoptionHealth('user-2')).toBe('shallow');
     // Primary-surface fallback: coworkCount=2, codeCount=1, chatCount=0 -> Cowork.
     expect(await getUserPrimarySurface('user-2')).toBe('Claude Cowork');
     expect(await getUserMessageCount7d('user-2')).toBe(3);
-    // user-3's synthesised messages_sent total = 1(OVERLAY_DAY cowork) < 5 -> 'inactive'.
-    expect(await getUserAdoptionHealth('user-3')).toBe('inactive');
+    // user-3 has 1 prompt (OVERLAY_DAY cowork) -> 'shallow'.
+    expect(await getUserAdoptionHealth('user-3')).toBe('shallow');
     expect(await getUserPrimarySurface('user-3')).toBe('Claude Cowork');
     expect(await getUserMessageCount7d('user-3')).toBe(1);
 
@@ -217,8 +207,8 @@ async function runSpec(): Promise<void> {
     //    (user-1/2/3) in ONE call — proves GROUP BY + fallback dedup work
     //    together. ──────────────────────────────────────────────────────
     const msgMap = await getAllUserMessageCounts7d();
-    expect(msgMap.get('user-1')).toBe(2); // 2 cowork; Claude Chat left out, as above
-    expect(msgMap.get('user-6')).toBe(1); // 1 cowork; its 2 Claude Chat prompts left out
+    expect(msgMap.get('user-1')).toBe(4); // 2 cowork, 2 Claude Chat
+    expect(msgMap.get('user-6')).toBe(3); // 1 cowork, 2 Claude Chat
     expect(msgMap.get('user-2')).toBe(3);
     expect(msgMap.get('user-3')).toBe(1);
     expect(msgMap.get('user-4')).toBe(4);
@@ -231,17 +221,13 @@ async function runSpec(): Promise<void> {
     expect(surfaceMap.get('user-4')).toBe('Claude Chat');
     expect(surfaceMap.get('user-5')).toBe('Claude Chat');
 
-    // getAllUserAdoptionHealth does NOT delegate to getSnapshotsForUser — its
-    // fallback is a direct raw COUNT(*) over cowork_messages, so user-1/2/3
-    // (no real analytics_snapshots rows) land in genuinely 'shallow'
-    // (count>0 && <5) here, unlike the single-user getUserAdoptionHealth
-    // call above.
+    // The list grades each person as their own page does (above).
     const healthMap = await getAllUserAdoptionHealth();
     expect(healthMap.get('user-1')).toBe('shallow');
     expect(healthMap.get('user-2')).toBe('shallow');
     expect(healthMap.get('user-3')).toBe('shallow');
-    expect(healthMap.get('user-4')).toBe('inactive');
-    expect(healthMap.get('user-5')).toBe('inactive');
+    expect(healthMap.get('user-4')).toBe('shallow');
+    expect(healthMap.get('user-5')).toBe('shallow');
 
     // ─────────────────────────────────────────────────────────────────────
     // Part B — analytics_snapshots emptied: fallback paths for

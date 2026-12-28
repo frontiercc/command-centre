@@ -43,7 +43,8 @@ function formatTimestamp(generatedAt: number): string {
   });
 }
 
-export function renderAlertSlack(alert: Alert, hubUrl: string): object {
+/** `hubUrl` is the saved Hub address; with none the message has no button. */
+export function renderAlertSlack(alert: Alert, hubUrl: string | null): object {
   const emoji = SEVERITY_EMOJI[alert.severity] ?? '⚪';
   const title = alert.title.slice(0, HEADER_TEXT_MAX_LEN);
   const headerText = `${emoji} ${title}`;
@@ -71,15 +72,17 @@ export function renderAlertSlack(alert: Alert, hubUrl: string): object {
           text: `*${escapeMrkdwn(alert.alert_type)}* · ${escapeMrkdwn(category)} · ${formatTimestamp(alert.generated_at)}`,
         }],
       },
-      { type: 'divider' },
-      {
-        type: 'actions',
-        elements: [{
-          type: 'button',
-          text: { type: 'plain_text', text: 'View in Command Centre', emoji: true },
-          url: `${hubUrl}/alerts`,
-        }],
-      },
+      ...(hubUrl ? [
+        { type: 'divider' },
+        {
+          type: 'actions',
+          elements: [{
+            type: 'button',
+            text: { type: 'plain_text', text: 'View in Command Centre', emoji: true },
+            url: `${hubUrl}/alerts`,
+          }],
+        },
+      ] : []),
     ],
   };
 }

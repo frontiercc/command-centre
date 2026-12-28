@@ -56,7 +56,7 @@ export function describeDraftFailure(_reasons: string[]): string {
 }
 
 /** A thrown model call (no key, network, Anthropic error) is a service fault, not a refused draft. */
-export const MODEL_UNAVAILABLE_MESSAGE = 'The AI service did not respond. Ask an admin to check the Anthropic API key under Admin → System.';
+export const MODEL_UNAVAILABLE_MESSAGE = 'The AI service did not respond. Ask an admin to check the Claude connection under Admin → Access & Keys.';
 
 function groundingWord(count: number): { word: string; tone: 'good' | 'neutral' | 'warn' } {
   if (count >= 4) return { word: 'strong', tone: 'good' };

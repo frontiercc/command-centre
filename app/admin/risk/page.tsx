@@ -68,8 +68,6 @@ export default function AdminRiskPage() {
   const connectedProducts = useConnectedProducts();
   const openaiConnected = openAiConnected(connectedProducts);
   const openaiOnly = isOpenAiOnly(connectedProducts);
-  const [fileAccessLimit, setFileAccessLimit] = useState('50');
-  const [inactivityDays, setInactivityDays] = useState('14');
   const [sensitivity, setSensitivity] = useState('balanced');
 
   // Alert type toggles
@@ -123,8 +121,6 @@ export default function AdminRiskPage() {
   const loadSettings = () => getJson<Partial<AppConfig>>('/api/config')
     .then(data => {
       if (data.riskTokenMultiplier) setTokenMultiplier(String(data.riskTokenMultiplier));
-      if (data.riskFileAccessLimit) setFileAccessLimit(String(data.riskFileAccessLimit));
-      if (data.riskInactivityDays) setInactivityDays(String(data.riskInactivityDays));
       if (data.riskSensitivity) setSensitivity(data.riskSensitivity);
 
       // Booleans: check explicitly for false (defaults are true)
@@ -183,8 +179,6 @@ export default function AdminRiskPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           riskTokenMultiplier: tokenMultiplier,
-          riskFileAccessLimit: fileAccessLimit,
-          riskInactivityDays: inactivityDays,
           riskSensitivity: sensitivity,
           riskAlertAnomalyEnabled: String(anomalyEnabled),
           riskAlertPolicyEnabled: String(policyEnabled),
@@ -304,35 +298,17 @@ export default function AdminRiskPage() {
         </Panel>
 
         {/* Section 2: Threshold Configuration */}
-        <Panel title="Threshold configuration" subtitle="Base thresholds for anomaly detection. The sensitivity preset above adjusts these at runtime.">
+        <Panel title="Threshold configuration" subtitle="The base threshold for anomaly detection. The sensitivity preset above adjusts it at runtime.">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <Field
               label="Token consumption multiplier"
-              hint={<>Flag when a user&apos;s session token count exceeds this multiple of their 7-day average</>}
+              hint="Codex only. Flag when a person's tokens in the last 24 hours reach this multiple of their average for the days they used Codex in the six days before"
             >
               <input
                 type="number"
                 min="1"
                 value={tokenMultiplier}
                 onChange={e => setTokenMultiplier(e.target.value)}
-                className={cx(B.input, 'w-32')}
-              />
-            </Field>
-            <Field label="File access limit per session" hint="Flag Cowork sessions accessing more than this many files">
-              <input
-                type="number"
-                min="1"
-                value={fileAccessLimit}
-                onChange={e => setFileAccessLimit(e.target.value)}
-                className={cx(B.input, 'w-32')}
-              />
-            </Field>
-            <Field label="Inactivity threshold (days)" hint="Flag users inactive for this many days after onboarding">
-              <input
-                type="number"
-                min="1"
-                value={inactivityDays}
-                onChange={e => setInactivityDays(e.target.value)}
                 className={cx(B.input, 'w-32')}
               />
             </Field>
@@ -352,9 +328,9 @@ export default function AdminRiskPage() {
           <div className={allDisabled ? 'mt-1' : undefined}>
             {[
               { label: 'Anomaly detection', desc: 'Unusual usage patterns, token spikes, file access anomalies', value: anomalyEnabled, setter: setAnomalyEnabled },
-              { label: 'Policy violations', desc: 'Acceptable use policy breaches, credential-like content', value: policyEnabled, setter: setPolicyEnabled },
-              { label: 'Adoption concerns', desc: 'Inactive users, shallow engagement, declining usage', value: adoptionEnabled, setter: setAdoptionEnabled },
-              { label: 'Risk alerts', desc: 'Data exfiltration patterns, security breach indicators', value: riskEnabled, setter: setRiskEnabled },
+              { label: 'Policy violations', desc: 'Acceptable use policy breaches found by the daily AI check. Sensitive-data alerts are separate and always on.', value: policyEnabled, setter: setPolicyEnabled },
+              { label: 'Adoption concerns', desc: 'Shallow engagement, declining usage', value: adoptionEnabled, setter: setAdoptionEnabled },
+              { label: 'Risk alerts', desc: 'Possible security risks found by the daily AI check. Intent alerts are separate, and set under Intent Detection.', value: riskEnabled, setter: setRiskEnabled },
               { label: 'Pulse capability confirmations', desc: 'Alert when a Work Pulse capability creation event is confirmed. Off by default, as these are already visible in the Pulse Capability Log.', value: pulseCapabilityEnabled, setter: setPulseCapabilityEnabled },
               { label: 'Finance reconciliation drift', desc: 'Command Centre\'s own spend estimate diverges from Anthropic\'s reported cost by more than the configured threshold (FinOps). Deterministic, no AI judgement.', value: financeDriftEnabled, setter: setFinanceDriftEnabled },
               { label: 'Use case at-risk', desc: 'A tracked use case that was piloting or adopted has gone quiet for several weeks (Use Cases lifecycle tracker). Deterministic, no AI judgement.', value: useCaseAlertEnabled, setter: setUseCaseAlertEnabled },

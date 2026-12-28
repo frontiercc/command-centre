@@ -14,6 +14,7 @@
 import { asc, isNotNull, eq } from 'drizzle-orm';
 import type { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { readPersonDepartments } from '@/lib/pulse/department-members';
 
 type TypedClient = Awaited<ReturnType<typeof getTypedClient>>;
 
@@ -44,11 +45,12 @@ export interface PastDepartments {
    * everyone's own stored figures are covered by the two, so work missing from
    * a department can only be somebody's who is now in another, or in none.
    * Rows saved before `ruleSince` put people in the department they had when
-   * the row was saved, whatever the week.
+   * the row was saved, whatever the week. Rows saved before `recordsSince`
+   * hold only people with a login account's department (someone with two, in both).
    */
   settle(
     week: { start: number; end: number }, counts: Map<string, number>, stored: StoredDepartmentRow[],
-    opts?: { resumed?: Map<string, number>; complete?: boolean; ruleSince?: number },
+    opts?: { resumed?: Map<string, number>; complete?: boolean; ruleSince?: number; recordsSince?: number },
   ): SettledWeek;
   /** Everyone who is, or on record was, in the department. */
   everIn(department: string): string[];
@@ -63,26 +65,32 @@ export interface PastDepartments {
 
 const monthOf = (at: number) => new Date(at * 1000).toISOString().slice(0, 7);
 
-/** `from`: 'accounts' reads departments from login accounts, as Work Pulse does; 'both' adds the activity records', as Developer Pulse does. */
-export async function readPastDepartments(client: TypedClient, from: 'accounts' | 'both'): Promise<PastDepartments> {
+/** `from`: 'one' puts each person in one department, as Work Pulse does (lib/pulse/department-members.ts); 'both' in their login account's and their activity record's, as Developer Pulse does. */
+export async function readPastDepartments(client: TypedClient, from: 'one' | 'both'): Promise<PastDepartments> {
   // Up to the second before: a change made in the second they are read may or may not be seen.
   const readAt = Math.floor(Date.now() / 1000) - 1;
   const { users: u, adminUsers: a, departmentHistory: h } = schema;
-  const [accounts, records, history] = await Promise.all([
+  const [accounts, records, one, history] = await Promise.all([
     client.select({ id: a.linked_cowork_user_id, department: a.department }).from(a).where(isNotNull(a.linked_cowork_user_id)),
     client.select({ id: u.id, department: u.department }).from(u).where(isNotNull(u.department)),
+    from === 'one' ? readPersonDepartments(client) : Promise.resolve(new Map<string, string>()),
     client.select({ user: h.user_id, linked: a.linked_cowork_user_id, from: h.from_department, to: h.to_department, source: h.source, isMove: h.is_move, at: h.changed_at })
       .from(h).leftJoin(a, eq(a.id, h.admin_user_id)).orderBy(asc(h.changed_at)),
   ]);
 
-  const today = new Map<string, Set<string>>();
-  const put = (id: string | null, department: string | null) => {
+  type Placement = Map<string, Set<string>>;
+  const today: Placement = new Map();
+  /** By login accounts alone: how rows saved before `recordsSince` were made. */
+  const byLogin: Placement = new Map();
+  const put = (into: Placement, id: string | null, department: string | null) => {
     if (!id || !department) return;
-    if (!today.has(id)) today.set(id, new Set());
-    today.get(id)!.add(department);
+    if (!into.has(id)) into.set(id, new Set());
+    into.get(id)!.add(department);
   };
-  for (const r of accounts) put(r.id, r.department);
-  if (from === 'both') for (const r of records) put(r.id, r.department);
+  for (const r of accounts) put(byLogin, r.id, r.department);
+  if (from === 'one') for (const [id, department] of one) put(today, id, department);
+  else for (const r of [...accounts, ...records]) put(today, r.id, r.department);
+  const hasLogin = new Set(accounts.map(r => r.id));
   const recordDepartment = new Map(records.map(r => [r.id, r.department]));
 
   type Change = (typeof history)[number];
@@ -96,19 +104,19 @@ export async function readPastDepartments(client: TypedClient, from: 'accounts' 
   }
   const NOWHERE: Set<string> = new Set();
   /** The department on record at a moment. */
-  const onRecord = (id: string, when: number): Set<string> => {
+  const onRecord = (id: string, when: number, now = today): Set<string> => {
     const next = changes.get(id)?.find(c => c.at > when);
-    return next ? new Set(next.from ? [next.from] : []) : today.get(id) ?? NOWHERE;
+    return next ? new Set(next.from ? [next.from] : []) : now.get(id) ?? NOWHERE;
   };
   /** Where the rule puts someone for a week ending then, going by what was known at a moment. */
-  const placed = (id: string, end: number, known: number): Set<string> => {
+  const placed = (id: string, end: number, known: number, now = today): Set<string> => {
     const list = changes.get(id);
-    if (!list) return today.get(id) ?? NOWHERE;
+    if (!list) return now.get(id) ?? NOWHERE;
     const so = list.filter(c => c.at <= known);
     const byHand = new Set(so.filter(c => c.source === 'manual').map(c => monthOf(c.at)));
     // The first move after the week says where they were before it.
     const next = so.find(c => c.isMove === 1 && c.from && c.to && c.at >= end && !byHand.has(monthOf(c.at)));
-    return next ? new Set([next.from!]) : onRecord(id, known);
+    return next ? new Set([next.from!]) : onRecord(id, known, now);
   };
 
   return {
@@ -123,27 +131,32 @@ export async function readPastDepartments(client: TypedClient, from: 'accounts' 
       return placed(id, end, readAt).has(department) && (!next || next.from === department);
     },
 
-    settle({ end }, counts, stored, { resumed = new Map(), complete = false, ruleSince = 0 } = {}) {
+    settle({ end }, counts, stored, { resumed = new Map(), complete = false, ruleSince = 0, recordsSince = 0 } = {}) {
       const rows = new Map(stored.map(r => [r.department, r]));
       const members = new Map<string, Set<string>>(), joined = new Map<string, Set<string>>(), left = new Map<string, Set<string>>();
-      const put = (m: Map<string, Set<string>>, d: string, id: string) => { if (!m.has(d)) m.set(d, new Set()); m.get(d)!.add(id); };
+      const putIn = (m: Map<string, Set<string>>, d: string, id: string) => { if (!m.has(d)) m.set(d, new Set()); m.get(d)!.add(id); };
       const total = new Map<string, number>();     // work of its people now
       const accounted = new Map<string, number>(); // work in the stored row whose owner is known
+      const possible = new Map<string, number>();  // work the stored row may hold: its owner has no login account now
       const unsure = new Set<string>();            // departments the record of somebody with none today names
       let nobodyAdrift = true;                     // no work in the week is of somebody in no department
       const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);
+      const rule = (r: StoredDepartmentRow) => (r.savedAt < recordsSince ? byLogin : today);
       const inRow = (id: string, r: StoredDepartmentRow) =>
-        (r.savedAt < ruleSince ? onRecord(id, r.savedAt) : placed(id, end, r.savedAt)).has(r.department);
+        (r.savedAt < ruleSince ? onRecord(id, r.savedAt, rule(r)) : placed(id, end, r.savedAt, rule(r))).has(r.department);
       for (const id of new Set([...today.keys(), ...changes.keys(), ...counts.keys(), ...resumed.keys()])) {
         const n = counts.get(id) ?? 0;
         const all = n + (resumed.get(id) ?? 0);
         const at = placed(id, end, readAt);
         for (const d of at) {
-          put(members, d, id);
+          putIn(members, d, id);
           add(total, d, n);
           const r = rows.get(d);
           if (!r) continue;
-          if (inRow(id, r)) add(accounted, d, all); else put(joined, d, id);
+          if (inRow(id, r)) add(accounted, d, all);
+          // A row from login accounts alone holds them only if their account has been deleted since.
+          else if (r.savedAt < recordsSince && !hasLogin.has(id)) add(possible, d, all);
+          else putIn(joined, d, id);
         }
         if (all === 0) continue;
         if (at.size === 0) {
@@ -152,16 +165,16 @@ export async function readPastDepartments(client: TypedClient, from: 'accounts' 
           if (d) unsure.add(d);
           continue;
         }
-        for (const d of new Set((changes.get(id) ?? []).flatMap(c => [c.from, c.to]))) {
+        for (const d of new Set([...(changes.get(id) ?? []).flatMap(c => [c.from, c.to]), ...(byLogin.get(id) ?? [])])) {
           const r = d && !at.has(d) ? rows.get(d) : undefined;
-          if (r && inRow(id, r)) { add(accounted, r.department, all); put(left, r.department, id); }
+          if (r && inRow(id, r)) { add(accounted, r.department, all); putIn(left, r.department, id); }
         }
       }
       const keep = new Set<string>();
       const remove: number[] = [];
       for (const r of stored) {
         if (r.count === 0) continue;
-        const explained = (complete && nobodyAdrift) || (!unsure.has(r.department) && r.count <= (accounted.get(r.department) ?? 0));
+        const explained = (complete && nobodyAdrift) || (!unsure.has(r.department) && r.count <= (accounted.get(r.department) ?? 0) + (possible.get(r.department) ?? 0));
         if (!explained) keep.add(r.department);
         else if (!total.get(r.department)) remove.push(r.id);
       }

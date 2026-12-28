@@ -3,12 +3,13 @@
 
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import type { FileUploadRow } from '@/app/api/admin/files/route';
 import FileCategoryMixCard, { type FileCategoryMixItem } from '@/components/pulse/FileCategoryMixCard';
 import { PageBody, Toolbar, Panel, Segmented, Tag, T, B, Empty, Notice, cx } from '@/components/precision/ui';
+import { useFigures } from '@/components/shared/useFigures';
 import { useConnectedProducts } from '@/components/shared/VendorSwitch';
 import { openAiConnected } from '@/lib/sources/connected-shared';
 import { sortLabels } from '@/lib/ui/alphabetical';
@@ -59,19 +60,30 @@ export default function AdminFilesPage() {
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
 
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
+  // Only the newest request may answer: a filter changed quickly must not show the last one's files.
+  const query = useMemo(() => {
     const params = new URLSearchParams({ days: String(days) });
     if (deptFilter) params.set('dept', deptFilter);
     if (productFilter) params.set('product', productFilter);
     if (search) params.set('search', search);
-    fetch(`/api/admin/files?${params}`)
-      .then(r => { if (!r.ok) throw new Error('load failed'); return r.json(); })
-      .then(d => { setFiles(d.files ?? []); setDepts(d.depts ?? []); setProducts(d.products ?? []); setCategoryMix(d.fileCategoryMix ?? []); })
-      .catch(() => setError("Couldn't load this page. Try again."))
-      .finally(() => setLoading(false));
+    return params.toString();
   }, [days, deptFilter, productFilter, search]);
+  const [state, begin] = useFigures(query);
+
+  const load = useCallback(() => {
+    const request = begin(query);
+    setLoading(true);
+    setError(null);
+    fetch(`/api/admin/files?${query}`)
+      .then(r => { if (!r.ok) throw new Error('load failed'); return r.json(); })
+      .then(d => {
+        if (!request.current()) return;
+        setFiles(d.files ?? []); setDepts(d.depts ?? []); setProducts(d.products ?? []); setCategoryMix(d.fileCategoryMix ?? []);
+        request.ready();
+      })
+      .catch(() => { if (request.current()) { request.failed(); setError("Couldn't load this page. Try again."); } })
+      .finally(() => { if (request.current()) setLoading(false); });
+  }, [begin, query]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -162,9 +174,9 @@ export default function AdminFilesPage() {
           </form>
         </Toolbar>
 
-        {/* Files by category. Org-wide over the selected day range, so with a department filter on it
+        {/* Files by category, for the days, product and search chosen, org-wide: with a department filter on it
             says it isn't available rather than read as the filtered figure. */}
-        {(
+        {(deptFilter || state === 'ready') && (
           <div className="max-w-md">
             {deptFilter
               ? <Panel title="Files by category"><p className="m-0 text-[13px] text-[#8F8F8F]">Not available with a department filter.</p></Panel>

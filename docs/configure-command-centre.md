@@ -164,7 +164,7 @@ People appear in Command Centre automatically the first time their telemetry, Cl
 | Work Pulse | As above, Work Pulse only (Claude Chat, Claude Cowork, Claude in Office/Google and ChatGPT) |
 | Developer Pulse | As above, Developer Pulse only (Claude Code and Codex) |
 
-1. **Load departments in bulk.** In **Admin → Ingestion → Pre-populate users**, paste the CSV of `email,display_name,department` and select **Import users**. Rows whose email already exists are skipped, so import before you connect clients. People are matched by email whether they first appear in Claude's telemetry or in OpenAI's Compliance API (ChatGPT and Codex). Imported people are given the Work Pulse role; change it to Pulse (Work and Developer) for anyone who also uses Claude Code or Codex.
+1. **Load departments in bulk.** In **Admin → Ingestion → Pre-populate users**, paste the CSV of `email,display_name,department` and select **Import users**. Rows whose email already exists are skipped, so import before you connect clients. Nobody imported counts as seen until their first activity arrives. People are matched by email whether they first appear in Claude's telemetry or in OpenAI's Compliance API (ChatGPT and Codex). Imported people are given the Work Pulse role; change it to Pulse (Work and Developer) for anyone who also uses Claude Code or Codex.
 2. **Exclude people from monitoring.** In **Admin → Ingestion → Exclude people from monitoring**, list their emails, one per line, and select **Save exclusion list**. Claude telemetry, Claude Chat from Anthropic's Compliance API, and ChatGPT and Codex records from OpenAI's Compliance API for these addresses are dropped on arrival: nothing is written, including spend, and no alert fires. The Compliance API's Activity Feed (logins and admin actions) is an audit trail and is kept for everyone.
 3. **Set roles and departments.** In **Admin → Access & Keys → Users**, use the role selector and **Set dept** on each row, and give every manager a department. Create accounts for administrators, managers and viewers who do not use Claude or ChatGPT with **+ Add user**, which opens the **New admin user** form.
 
@@ -216,7 +216,7 @@ In **Admin → Data → Data retention**, set each period (minimum 7 days) and t
 
 **Cowork content retention** covers everyday work in Claude Cowork, Claude in Office/Google, ChatGPT Chat and ChatGPT Work, including ChatGPT's reply times and spend, and **Code retention** covers Claude Code and Codex, including Codex's turns, actions and spend. Agent actions, where they are recorded, follow the product they came from and are deleted in both modes. On a hub with only OpenAI connected these two read **ChatGPT retention** and **Codex retention**, and the settings for Claude-only stores (OTel events, adoption analytics, compliance events and Claude Chat) are hidden.
 
-**Strip content (keep metadata)**, the default, replaces prompt text past its period with a fixed marker and keeps the rows, so counts and trends survive. **Full purge (delete rows)** deletes them. Metadata-only records, such as those kept for Claude Chat and ChatGPT replies, are deleted in both modes, and so are the names of files attached in a session once the session is past its period. With archiving on, the records the cleanup is about to delete or strip are first copied to your bucket. Attached file names, the prompt's words and the AI's explanation on an alert that is kept, and the Hub's own bookkeeping are not copied; [Archive before purge](security-and-data-protection.md#archive-before-purge) lists what an archive holds and leaves out.
+**Strip content (keep metadata)**, the default, replaces prompt text past its period with a fixed marker and keeps each prompt's row. **Full purge (delete rows)** deletes them. Both modes delete Claude Code, ChatGPT and Codex usage and spend records past their period, along with other metadata-only records, such as those kept for Claude Chat replies, and the names of files attached in a session once the session is past its period. With archiving on, the records the cleanup is about to delete or strip are first copied to your bucket. Attached file names, the prompt's words and the AI's explanation on an alert that is kept, and the Hub's own bookkeeping are not copied; [Archive before purge](security-and-data-protection.md#archive-before-purge) lists what an archive holds and leaves out.
 
 FinOps and Spend Review offer only months that are still complete under the shorter of the Cowork and Code periods. Close a month in FinOps to keep it there after that.
 
@@ -235,7 +235,7 @@ Commands are kept as they were run, up to 4,000 characters, under the same acces
 
 ## Content and AI switches
 
-The features in the table below send people's prompt text, masked for personal data, to Anthropic through your API key. Each has its own switch, so your data protection officer can decide feature by feature. The last switch decides whether Weekly Highlights names people. The companion document [AI Data Flow and Sub-processors](ai-data-flow.md) describes exactly what every feature sends.
+The features in the table below send people's prompt text, masked for personal data, to Anthropic through your Claude API key, or to Claude through Amazon Bedrock. Each has its own switch, so your data protection officer can decide feature by feature. The last switch decides whether Weekly Highlights names people. The companion document [AI Data Flow and Sub-processors](ai-data-flow.md) describes exactly what every feature sends.
 
 | Switch | Where | Default |
 |---|---|---|
@@ -251,7 +251,7 @@ The features in the table below send people's prompt text, masked for personal d
 
 Turning off **Content analysis** stops use case judging and suggestions, so use case tracking pauses except for sessions that run a use case's own skill. Turning off **Include first prompt** gives the Code classifier metadata only. **Classify ChatGPT prompts** and **Classify Codex sessions** stop only the ChatGPT and Codex parts of the two classifiers. Other features still send ChatGPT and Codex prompts to Anthropic: [ChatGPT and Codex prompts in AI features](ai-data-flow.md#chatgpt-and-codex-prompts-in-ai-features) lists them.
 
-Three further settings shape alerting. **Admin → Risk Scoring → Developer Pulse alert settings → Daily spend limit** sets the Claude Code spend in 24 hours above which a person is alerted ($100 by default). Over twice the limit is high priority, and goes to Slack or Teams when those alerts are on. Set it to a figure your organisation would want to hear about for a single person in a day. **Codex daily spend limit**, shown once Codex is connected, does the same for Codex spend, on its own limit ($500 by default) and its own switch under **Alert types**. **Admin → System → General → Acceptable use policy** takes your policy text, which the AI intent assessment, the daily anomaly detection and the dashboard briefing take into account and the compliance report sections record as declared. Anomaly detection runs once a day while a Claude API key is set and at least one of its alert types is on under **Alert types**. **Admin → Intent Detection** lists the twelve built-in intent categories, each on by default and switchable off, and lets you add your own with plain phrases.
+Three further settings shape alerting. **Admin → Risk Scoring → Developer Pulse alert settings → Daily spend limit** sets the Claude Code spend in 24 hours above which a person is alerted ($100 by default). Over twice the limit is high priority, and goes to Slack or Teams when those alerts are on. Set it to a figure your organisation would want to hear about for a single person in a day. **Codex daily spend limit**, shown once Codex is connected, does the same for Codex spend, on its own limit ($500 by default) and its own switch under **Alert types**. **Admin → System → General → Acceptable use policy** takes your policy text, which the AI intent assessment, the daily anomaly detection and the dashboard briefing take into account and the compliance report sections record as declared. Anomaly detection runs once a day while Claude is connected, by API key or through Amazon Bedrock, and at least one of its alert types is on under **Alert types**. **Admin → Intent Detection** lists the twelve built-in intent categories, each on by default and switchable off, and lets you add your own with plain phrases.
 
 ## Work Pulse
 
@@ -307,7 +307,7 @@ The Skills and Connectors Board needs no configuration. The Board discovers the 
 
 ## Ask the data (preview)
 
-Ask the data lets admins ask questions about the data in their own words and get answers built from the pages' own figures, with links to those pages. It needs the Claude API key, is off until you turn it on, and is for admins only. Turn it on in Admin → Ask the data, where you also set:
+Ask the data lets admins ask questions about the data in their own words and get answers built from the pages' own figures, with links to those pages. It needs the Claude API key, or Amazon Bedrock, is off until you turn it on, and is for admins only. Turn it on in Admin → Ask the data, where you also set:
 
 - **Monthly spend cap (USD):** default $5. Once this month's spend reaches it, questions stop until next month. Spend is worked out at list price from the token counts Anthropic returns, on Claude Haiku 5.5, which Ask the data always uses.
 - **Question log retention (days):** default 90. The log keeps each question, who asked, the lookups that ran, the outcome and the cost, never the answer.
@@ -319,7 +319,7 @@ Once it is on, admins find it in three places: the sidebar, the jump-to search a
 The Weekly Digest is a Monday summary of the last completed week, sent by email, Slack and Microsoft Teams. A channel that fails is tried again an hour later, three times in all, and shows in System health. The digest is built from stored weekly figures, and no AI model writes any of it.
 
 1. In **Admin → System → Weekly digest**, switch on **Enable weekly digest**.
-2. Set **Send hour (UTC)** (default 07:00; the digest is sent only on Mondays at or after this hour), **Hub URL** (`https://<your-hub-hostname>`), **Recipients (email)** as a comma-separated list, the digest's **Slack webhook URL** and its **Microsoft Teams webhook URL** (any you use).
+2. Set **Send hour (UTC)** (default 07:00; the digest is sent only on Mondays at or after this hour), **Hub URL** (`https://<your-hub-hostname>`), **Recipients (email)** as a comma-separated list, the digest's **Slack webhook URL** and its **Microsoft Teams webhook URL** (any you use). With no Hub URL saved, the digest and the Slack and Teams alerts link to the SSO redirect base URL, and with neither saved they carry no link. If Hub URL shows `http://localhost:3001` on a Hub other people use, replace it with the Hub's public address: earlier versions could save that value for you. Until you do, messages use the SSO redirect base URL where that is a public address.
 3. Select **Save settings**.
 
 **Check:** **Preview digest** opens the rendered digest, and **Send test now** reports the result for email, Slack and Teams separately. Before the first completed week, the preview and the test use sample data and say so.
@@ -353,11 +353,11 @@ The **System health** card in **Admin → System** shows each scheduled job's la
 
 ## Metrics Connector
 
-The Metrics Connector gives BI tools and Claude or MCP clients read-only, organisation-level figures through a REST export and an MCP endpoint. The Metrics Connector never returns per-person data. It is not yet tested with a real BI tool.
+The Metrics Connector gives BI tools and Claude or MCP clients read-only, organisation-level figures through a REST export and an MCP endpoint. The Metrics Connector never returns per-person data. In the weekly summary, `engagedHours` is the time people spent at the keyboard, as in the `active_time_user_s` trend; the Weekly Digest's engaged hours also include the time Claude was working. It is not yet tested with a real BI tool.
 
 1. In **Admin → System → Metrics connector**, type a **New token name** and select **Mint token**.
 2. Copy the token immediately; it is shown once and stored only as a hash.
-3. Give the client the endpoints listed on the card (MCP, and the summary, trends and health exports) and the token as a bearer token.
+3. Give the client the endpoints listed on the card, shown under the saved Hub address or, with none saved, the address in your browser (MCP, and the summary, trends and health exports) and the token as a bearer token.
 
 **Check:** the token's **Last used** time updates after the client's first call. Revoke tokens you no longer need from the same table.
 

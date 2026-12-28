@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The targets an admin set, and the first-time answer counts read against them (lib/pulse/targets-core.ts). */
-import { sql } from 'drizzle-orm';
 import { getConfigValue } from '@/lib/config';
 import { getTypedClient } from '@/lib/db/client';
-import { rawAll } from '@/lib/db/raw';
+import { departmentMemberIds } from '@/lib/pulse/department-members';
 import { getReplyOutcomes, type OutcomeVendor } from '@/lib/pulse/reply-outcomes-summary';
 import { buildTargetRows, parseTargetPct, type TargetRow, type TargetSurface, type Targets } from '@/lib/pulse/targets-core';
 
@@ -23,11 +22,7 @@ export async function getTargets(surface: TargetSurface): Promise<Targets> {
 /** The people in a department, resolved as everywhere else: the login account's first, then the monitored record's. */
 export async function departmentUserIds(department: string): Promise<string[]> {
   const db = await getTypedClient();
-  const rows = await rawAll<{ id: string }>(db, sql`
-    SELECT u.id FROM users u LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id
-    WHERE COALESCE(NULLIF(au.department, ''), NULLIF(u.department, '')) = ${department}
-  `);
-  return rows.map(r => r.id);
+  return departmentMemberIds(db, department);
 }
 
 /** First-time answers over the last 30 days, for a department or (no department) the organisation. */

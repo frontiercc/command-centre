@@ -47,6 +47,8 @@ export interface MyPeriod {
   /** Null when switched off, when the viewer may not see it, or with nothing estimated yet. */
   humanTime: { sessions: number; likelyMinutes: number; claudeMinutes: number; trend: number[] } | null;
   produced: { files: number; sessions: number; byKind: Array<{ kind: string; files: number }> };
+  /** The three tools most colleagues use that this person hasn't; untriedTools counts all of them. */
   colleagueTools: Array<{ type: 'skill' | 'connector'; name: string; people: number; libraryId: number | null }>;
+  untriedTools: { skills: number; connectors: number };
   ownTools: string[];
 }

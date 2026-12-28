@@ -68,6 +68,18 @@ describe('computeObservedLift', () => {
     expect(result!.lowWeeks).toBe(4);
   });
 
+  it("ranks weeks by the person's time plus Claude working, as engaged time is counted everywhere", async () => {
+    const completed = weekStarts(NOW, 9).slice(0, 8);
+    // The person's own time says the first four weeks are the busy ones; with Claude's
+    // working time added, the last four are.
+    for (const [i, ws] of completed.entries()) {
+      const isHigh = i >= 4;
+      await insertWeek(sql, ws, isHigh ? 1000 : 2000, isHigh ? 10 : 8, NOW);
+      await sql.run(`UPDATE code_metrics SET active_time_cli_s = ? WHERE period_start = ?`, [isHigh ? 9000 : 0, ws]);
+    }
+    expect((await computeObservedLift())!.liftPct).toBeCloseTo(0.25, 5);
+  });
+
   it('returns null with fewer than 6 completed weeks of activity', async () => {
     const weeks = weekStarts(NOW, 6);
     const completed = weeks.slice(0, 5); // only 5 completed weeks

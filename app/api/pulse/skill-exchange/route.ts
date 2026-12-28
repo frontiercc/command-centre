@@ -8,11 +8,12 @@
 // back as a STRING on Postgres; MAX(tier) on an integer column is safe on
 // both, coerced anyway for consistency with the rest of this file).
 import { NextRequest, NextResponse } from 'next/server';
-import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, sql } from 'drizzle-orm';
 import { getAdminSession, canAccessCorePlatform, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
 import { grantPage, personPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
+import { departmentMembersSql } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 
 export const dynamic = 'force-dynamic';
@@ -59,7 +60,6 @@ export async function GET(request: NextRequest) {
   const now = Math.floor(Date.now() / 1000);
   const windowStart = now - THIRTY_DAYS;
 
-  const au = schema.adminUsers;
   const u = schema.users;
   const csi = schema.coworkSkillInvocations;
   const pc = schema.pulseClassifications;
@@ -69,9 +69,8 @@ export async function GET(request: NextRequest) {
   if (dept) {
     memberRows = await client
       .select({ id: u.id, email: u.email, display_name: u.display_name })
-      .from(au)
-      .innerJoin(u, eq(u.id, au.linked_cowork_user_id))
-      .where(and(eq(au.department, dept), isNotNull(au.linked_cowork_user_id)));
+      .from(u)
+      .where(sql`${u.id} IN (${departmentMembersSql(dept)})`);
   } else {
     memberRows = await client.select({ id: u.id, email: u.email, display_name: u.display_name }).from(u).where(eq(u.id, userId!));
   }

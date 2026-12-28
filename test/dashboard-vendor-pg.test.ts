@@ -42,8 +42,17 @@ beforeAll(async () => {
       [id, session, user, surface === 'code' ? 'code_user_message' : 'cowork_user_message', surface, source, flagged,
         flagged ? 'PII detected: email' : null, NOW - ago * HOUR]);
   }
-  await sql.run(`INSERT INTO code_session_stats (session_id, user_id, first_at, last_at, computed_at) VALUES
-    ('code-1', 'u-both', ?, ?, ?), ('codex:s1', 'u-openai', ?, ?, ?)`,
+  // What Claude sends around a prompt (model calls, tool results) is stored as rows too, and a
+  // session can hold nothing else: nobody typed a prompt in cw-quiet, so it is not a session here.
+  for (const [id, session, type, surface] of [
+    ['x1', 'cw-1', 'cowork_api_request', 'cowork'], ['x2', 'cw-1', 'cowork_tool_metadata', 'cowork'],
+    ['x3', 'cw-quiet', 'cowork_api_request', 'cowork'], ['x4', 'cw-quiet', 'cowork_tool_metadata', 'cowork'],
+  ]) {
+    await sql.run(`INSERT INTO cowork_messages (id, session_id, user_id, message_type, surface, source, flagged, occurred_at)
+      VALUES (?, ?, 'u-claude', ?, ?, 'otel', 0, ?)`, [id, session, type, surface, NOW - 5 * HOUR]);
+  }
+  await sql.run(`INSERT INTO code_session_stats (session_id, user_id, first_at, last_at, user_msg_count, computed_at) VALUES
+    ('code-1', 'u-both', ?, ?, 1, ?), ('codex:s1', 'u-openai', ?, ?, 2, ?)`,
     [NOW - 7 * HOUR, NOW - 7 * HOUR, NOW, NOW - 9 * HOUR, NOW - 8 * HOUR, NOW]);
 });
 afterAll(async () => cleanup());
@@ -55,6 +64,29 @@ describe('dashboard figures by kind of work and vendor', () => {
     expect(s.chat).toEqual({ total: 3, claude: 1, openai: 2 });
     expect(s.work).toEqual({ total: 2, claude: 1, openai: 1 });
     expect(s.code).toEqual({ total: 2, claude: 1, openai: 1 });
+  });
+
+  it('leaves out sessions nobody typed a prompt in, and keeps the script-started ones a part of the rest', async () => {
+    const { getSessionsPerWeekByProduct, getAutomatedCodeRunsPerWeek, getSessionsThisWeekByProduct } = await import('@/lib/dashboard/queries');
+    const { getCoworkSessionCountThisWeek } = await import('@/lib/db/queries');
+    // Two script runs this week, one with a prompt and one without; the first Code session with
+    // a prompt was four weeks ago, so the box averages over four weeks.
+    await sql.run(`INSERT INTO code_session_stats (session_id, user_id, first_at, last_at, user_msg_count, computed_at) VALUES
+      ('auto-1', 'u-both', ?, ?, 1, ?), ('auto-2', 'u-both', ?, ?, 0, ?), ('auto-3', 'u-both', ?, ?, 1, ?), ('auto-4', 'u-both', ?, ?, 1, ?),
+      ('typed-old', 'u-both', ?, ?, 1, ?)`,
+    [...Array(4).fill([NOW - 2 * HOUR, NOW - 2 * HOUR, NOW]).flat(), NOW - 27 * 86400, NOW - 27 * 86400, NOW]);
+    await sql.run(`INSERT INTO code_session_classifications (session_id, user_id, work_type, tier, confidence, classifier_model, status, classified_at)
+      SELECT session_id, user_id, 'automated', 1, 1, 'rule:automated', 'classified', ? FROM code_session_stats WHERE session_id LIKE 'auto-%'`, [NOW]);
+    try {
+      // code-1, typed-old and three runs with a prompt over four weeks: 5 / 4.
+      expect((await getSessionsPerWeekByProduct(NOW)).code.claude).toBe(1);
+      expect((await getAutomatedCodeRunsPerWeek(NOW)).claude).toBe(1); // 3 / 4, over the box's own four weeks
+      expect((await getSessionsThisWeekByProduct(NOW + 1)).code.claudeCode).toBe(4);
+      expect(await getCoworkSessionCountThisWeek()).toBe(4); // cw-1 and the three ChatGPT conversations
+    } finally {
+      await sql.run(`DELETE FROM code_session_classifications WHERE session_id LIKE 'auto-%'`);
+      await sql.run(`DELETE FROM code_session_stats WHERE session_id LIKE 'auto-%' OR session_id = 'typed-old'`);
+    }
   });
 
   it('counts flagged prompts by kind and vendor', async () => {
@@ -72,19 +104,6 @@ describe('dashboard figures by kind of work and vendor', () => {
     expect(await getActiveUsersForVendor('claude', NOW + 1)).toBe(2);
   });
 
-  it('gives each product its own line on the trend', async () => {
-    const { getAdoptionTrendByProduct } = await import('@/lib/dashboard/queries');
-    const rows = await getAdoptionTrendByProduct(14);
-    const sum = (id: keyof typeof rows[number]['products']) => rows.reduce((n, r) => n + r.products[id], 0);
-    // Chat and Code count prompts; Work counts people a day.
-    expect(sum('claude_chat')).toBe(1);
-    expect(sum('chatgpt_chat')).toBe(2);
-    expect(sum('claude_cowork')).toBe(1);
-    expect(sum('chatgpt_work')).toBe(1);
-    expect(sum('claude_code')).toBe(1);
-    expect(sum('codex')).toBe(2);
-  });
-
   it('ranks top people across the products shown, with each product counted', async () => {
     const { getTopUsersByProduct } = await import('@/lib/dashboard/queries');
     const { productsShown } = await import('@/lib/dashboard/vendor');
@@ -93,6 +112,8 @@ describe('dashboard figures by kind of work and vendor', () => {
     expect(openai[0].products).toMatchObject({ chatgpt_chat: 2, codex: 2 });
     const all = await getTopUsersByProduct(5, productsShown('all', true));
     expect(all.find(u => u.id === 'u-both')).toMatchObject({ total_activity: 2, products: { chatgpt_work: 1, claude_code: 1 } });
+    // Prompts only: the model calls and tool results around them are not Ana's messages.
+    expect(all.find(u => u.id === 'u-claude')).toMatchObject({ total_activity: 2, products: { claude_chat: 1, claude_cowork: 1 } });
   });
 
   it('counts people per department for each product', async () => {

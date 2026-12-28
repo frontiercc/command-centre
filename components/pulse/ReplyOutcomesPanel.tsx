@@ -28,6 +28,15 @@ function assistant(surface: 'code' | 'cowork', vendor: 'all' | 'claude' | 'opena
   return { title: 'Did the AI\u2019s answers work first time?', products: `${claude} and ${openai}` };
 }
 
+/** Why no answer has been judged: only a session still to be read gets better by waiting. */
+export function noneYet(none: NonNullable<ReplyOutcomes['none']>, products: string, openai = 'ChatGPT'): string {
+  if (none === 'no_replies') return `No replies are stored for ${products}, so there are no answers to judge.`;
+  if (none === 'one_prompt') return 'No answers to judge: each is judged from what the person asks next, and nothing was asked after any of them.';
+  if (none === 'switched_off') return `Judging is switched off for ${openai}.`;
+  if (none === 'not_read') return 'None of the answers so far could be judged.';
+  return 'No answers judged yet. A session is judged at least two hours after its last message.';
+}
+
 export default function ReplyOutcomesPanel({ surface, scope, userId, vendor = 'all' }: { surface: 'code' | 'cowork'; scope: 'org' | 'me'; userId?: string | null; vendor?: 'all' | 'claude' | 'openai' }) {
   // The answer is kept with the request it came from, so a switch never shows the last product's or person's figures.
   const [loaded, setLoaded] = useState<{ q: string; body: Body | null } | null>(null);
@@ -95,7 +104,7 @@ export default function ReplyOutcomesPanel({ surface, scope, userId, vendor = 'a
   if (!outcomes || outcomes.answers === 0) {
     return (
       <Panel title={title} subtitle={subtitle} right={tag}>
-        <Muted>No answers judged yet. A session is judged at least two hours after its last message.</Muted>
+        <Muted>{noneYet(outcomes?.none ?? 'no_replies', words.products, openaiName)}</Muted>
       </Panel>
     );
   }

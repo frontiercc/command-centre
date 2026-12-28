@@ -29,11 +29,13 @@ function sharePct(usd: number, totalUsd: number): number | null {
   return totalUsd > 0 ? Math.round((usd / totalUsd) * 100) : null;
 }
 
-export default function WhereItGoes({ surfaces, missing = [], openaiOnly = false, right, children }: {
+export default function WhereItGoes({ surfaces, missing = [], openaiOnly = false, chatNotIncluded = false, right, children }: {
   surfaces: SurfaceSummary;
   /** Products that could not be read this time. */
   missing?: readonly string[];
   openaiOnly?: boolean;
+  /** Claude Chat was used this month and no figure gives its spend. */
+  chatNotIncluded?: boolean;
   /** Header extras: the token count and the pricing basis. */
   right?: ReactNode;
   /** Anything to show under the legend. */
@@ -99,12 +101,13 @@ export default function WhereItGoes({ surfaces, missing = [], openaiOnly = false
             })}
           </div>
         )}
-        {/* A product not captured here is simply left out; OpenAI products still waiting on cost records are named. */}
+        {/* A product not captured here is left out of the bar; OpenAI products still waiting on cost records are named. */}
         {notMeasured.some(i => i.spend.basis !== 'dormant') && (
           <p className="m-0 text-[12px] text-[#8F8F8F]">
             {notMeasured.filter(i => i.spend.basis !== 'dormant').map(i => `${i.label}: ${missing.includes(i.key) ? 'could not be read' : 'no cost records from OpenAI yet'}.`).join(' ')}
           </p>
         )}
+        {chatNotIncluded && claude && <p className="m-0 text-[12px] text-[#8F8F8F]">Claude Chat isn&apos;t included.</p>}
         {children}
       </div>
     </Panel>

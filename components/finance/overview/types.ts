@@ -97,4 +97,6 @@ export interface ChargebackReport {
   office?: OfficeSpendData | null;
   /** Anthropic's own figures for the month (Analytics or Admin API key); never in the totals. */
   anthropicCost?: AnthropicCostData | null;
+  /** Claude Chat was used this month and no figure gives its spend. */
+  chatNotIncluded?: boolean;
 }

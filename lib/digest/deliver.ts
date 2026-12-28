@@ -51,7 +51,7 @@ function formatDateRange(weekStart: number, weekEnd: number): string {
   return `${fmt(start)}–${fmt(end)}`;
 }
 
-async function deliverEmail(data: DigestData, hubUrl: string, errors: string[]): Promise<'sent' | 'skipped' | 'failed'> {
+async function deliverEmail(data: DigestData, hubUrl: string | null, errors: string[]): Promise<'sent' | 'skipped' | 'failed'> {
   if (!(await isSmtpConfigured())) return 'skipped';
 
   const recipients = parseRecipients((await getConfigValue('digestRecipients')) || '');
@@ -77,7 +77,7 @@ async function deliverEmail(data: DigestData, hubUrl: string, errors: string[]):
   }
 }
 
-async function deliverSlack(data: DigestData, hubUrl: string, errors: string[]): Promise<'sent' | 'skipped' | 'failed'> {
+async function deliverSlack(data: DigestData, hubUrl: string | null, errors: string[]): Promise<'sent' | 'skipped' | 'failed'> {
   const webhookUrl = (await getConfigValue('digestSlackWebhookUrl')) || '';
   if (!webhookUrl) return 'skipped';
 
@@ -95,7 +95,7 @@ async function deliverSlack(data: DigestData, hubUrl: string, errors: string[]):
   }
 }
 
-async function deliverTeams(data: DigestData, hubUrl: string, errors: string[]): Promise<'sent' | 'skipped' | 'failed'> {
+async function deliverTeams(data: DigestData, hubUrl: string | null, errors: string[]): Promise<'sent' | 'skipped' | 'failed'> {
   const webhookUrl = (await getConfigValue('digestTeamsWebhookUrl')) || '';
   if (!webhookUrl) return 'skipped';
   try {
@@ -115,9 +115,9 @@ async function deliverTeams(data: DigestData, hubUrl: string, errors: string[]):
  * Deliver a rendered digest over email, Slack and/or Microsoft Teams. Each channel is
  * attempted independently and never throws — failures are captured in
  * `errors` and reflected in the per-channel status. `already` names channels
- * that have this week's digest and are left alone.
+ * that have this week's digest and are left alone. With no `hubUrl` saved the digest carries no link.
  */
-export async function sendDigest(data: DigestData, hubUrl: string, already: readonly DigestChannel[] = []): Promise<DeliveryResult> {
+export async function sendDigest(data: DigestData, hubUrl: string | null, already: readonly DigestChannel[] = []): Promise<DeliveryResult> {
   const errors: string[] = [];
 
   const [email, slack, teams] = await Promise.all([

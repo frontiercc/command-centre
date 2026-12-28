@@ -153,7 +153,7 @@ describe('See the work behind this', () => {
     expect(keyPeopleCard({ department: 'R&D', people: 6, holders: 1, share: 0.7, soloKinds: 0 }, undefined, NOW).link).toBe('/pulse/coaching?department=R%26D');
     expect(expandCard([{ month: '2023-10', people: 6, reached: 4, weeksToHalf: 3 }], undefined, NOW)!.link).toBeNull();
     expect(rarelyUsedCard({ people: 5, costAMonth: null, days: 90 }, undefined, NOW).link).toBeNull();
-    expect(timeFreedCard({ department: 'Finance', taskType: 'analysis', label: 'analysis', people: 4, beforeMinutes: 30, nowMinutes: 10, beforeFrom: NOW - 90 * DAY, sessions: 20, hoursAMonth: 6 }, undefined, NOW).link).toBeNull();
+    expect(timeFreedCard({ department: 'Finance', taskType: 'analysis', label: 'analysis', people: 4, beforeMinutes: 30, nowMinutes: 10, beforeFrom: NOW - 90 * DAY, sessions: 20, hoursAMonth: 6, compared: ['cowork'], onlyIn: null, nowByTool: {}, nowOverall: 10 }, undefined, NOW).link).toBeNull();
     expect(eveningsCard({ department: 'Finance', people: 6, peopleOutOfHours: 4, share: 0.4, orgShare: 0.1, timezone: 'Europe/London' }, undefined, NOW).link).toBeNull();
   });
 });
@@ -240,6 +240,103 @@ describe('the finds', () => {
     expect(timeFreed(window('n', 15, 4), before)).toHaveLength(0);
   });
 
+  describe('time freed, tool by tool', () => {
+    // [tool, sessions, minutes each] of one team's one kind of work in a window.
+    type Use = [WorkSession['platform'], number, number, string?];
+    const window = (prefix: string, uses: Use[]) => {
+      const rows: OnePrompt[] = [];
+      const sessions: WorkSession[] = [];
+      uses.forEach(([platform, count, mins, product], u) => {
+        for (let i = 0; i < count; i++) {
+          const sessionId = `${prefix}${u}-${i}`;
+          rows.push(row(`p${i % 3}`, 'HR', 'template_population', 1, sessionId));
+          sessions.push({ sessionId, userId: `p${i % 3}`, department: 'HR', platform, activeSecs: mins * 60, humanMinutes: null, produced: null, lastAt: null, outputs: null, product: product ?? null });
+        }
+      });
+      return { rows: promptRows(rows), times: totalSessions(sessions, sessionKinds(rows)).times };
+    };
+    const earlier = (uses: Use[]) => ({ ...window('b', uses), from: NOW - 90 * DAY });
+    const keep = () => true;
+
+    it('frees nothing when the work only moved to a tool with shorter sessions', () => {
+      const before = earlier([['claude_work', 20, 40], ['chatgpt', 5, 10]]);
+      expect(timeFreed(window('n', [['claude_work', 5, 40], ['chatgpt', 20, 10]]), before)).toHaveLength(0);
+      // Nor when it moved from Claude Cowork to Claude in Office, which share a store.
+      expect(timeFreed(window('n', [['claude_work', 5, 40], ['claude_work', 20, 10, 'excel']]), earlier([['claude_work', 20, 40], ['claude_work', 5, 10, 'excel']]))).toHaveLength(0);
+    });
+    it('adds up what each tool freed, and the minutes agree with the hours', () => {
+      const [t] = timeFreed(window('n', [['claude_work', 6, 20], ['chatgpt', 12, 5]]), earlier([['claude_work', 12, 40], ['chatgpt', 6, 10]]));
+      expect(t.hoursAMonth).toBeCloseTo((6 * 20 + 12 * 5) / 60);
+      expect(t).toMatchObject({ sessions: 18, compared: ['chatgpt', 'cowork'], onlyIn: null });
+      expect(t.beforeMinutes).toBeCloseTo(20);
+      expect(t.nowMinutes).toBeCloseTo(10);
+      expect(timeFreedCard(t, undefined, NOW).caption).toContain('Each tool is compared with itself.');
+    });
+    it('needs five sessions of a tool in both windows, and names the one tool it could compare', () => {
+      const [t] = timeFreed(window('n', [['claude_work', 6, 15], ['chatgpt', 9, 5]]), earlier([['claude_work', 6, 40], ['chatgpt', 4, 50]]));
+      expect(t).toMatchObject({ sessions: 6, compared: ['cowork'], beforeMinutes: 40, nowMinutes: 15 });
+      expect(timeFreedCard(t, undefined, NOW).body[0]).toContain('A session of template population in Claude Cowork now takes 15 minutes, down from 40 minutes');
+    });
+
+    const decidedOn = (measure: unknown): DecisionRecord => ({
+      id: 1, card: 'time_freed:template_population', department: 'HR', recommended: 'go', chosen: 'go', headline: 'h',
+      figures: { measure } as Record<string, unknown>, note: null, decidedBy: 'a@test.local', decidedAt: NOW - 40 * DAY, lookAgainAt: NOW - 10 * DAY,
+    } as unknown as DecisionRecord);
+    const sentence = (t: Parameters<typeof timeFreedCard>[0], measure: unknown) => timeFreedCard(t, decidedOn(measure), NOW).decided!.followUp!.sentence;
+
+    it('follows a decision up tool by tool, so a change of tools is not a change of time', () => {
+      const [then] = timeFreed(window('n', [['claude_work', 6, 20], ['chatgpt', 6, 5]]), earlier([['claude_work', 6, 40], ['chatgpt', 6, 10]]));
+      const saved = JSON.parse(JSON.stringify(timeFreedCard(then, undefined, NOW).measure));
+      const [now] = timeFreed(window('m', [['claude_work', 5, 20], ['chatgpt', 40, 5]]), earlier([['claude_work', 6, 20], ['chatgpt', 6, 5]]), keep);
+      expect(sentence(now, saved)).toBe('The time a session takes is about where it was: 12.5 minutes then, 12.5 minutes now.');
+    });
+    it('reads a decision saved before tools were kept against the average it was saved as', () => {
+      const [now] = timeFreed(window('m', [['claude_work', 5, 30], ['chatgpt', 15, 10]]), earlier([['claude_work', 6, 30], ['chatgpt', 6, 10]]), keep);
+      expect(sentence(now, { label: 'The time a session takes', value: 30, unit: ' minutes', lowerIsBetter: true }))
+        .toBe('Since then, the time a session takes has gone from 30 minutes to 15 minutes, which is the way this card aimed for.');
+    });
+    it('keeps a decided card, without a made-up comparison, once no tool can be compared', () => {
+      const before = earlier([['claude_work', 8, 40]]);
+      const moved = window('m', [['chatgpt', 8, 10]]);
+      expect(timeFreed(moved, before)).toHaveLength(0);
+      const [t] = timeFreed(moved, before, keep);
+      expect(t).toMatchObject({ beforeMinutes: null, nowMinutes: null, hoursAMonth: 0 });
+      expect(timeFreedCard(t, undefined, NOW).body).toEqual(['No one tool had enough sessions of template population in both periods to compare.']);
+      expect(sentence(t, { label: 'x', value: 40, unit: ' minutes', lowerIsBetter: true, byTool: { cowork: { sessions: 8, minutes: 320 } } })).toBe('No one tool was used enough for it both then and now to compare.');
+    });
+    it('never says down from, or time back, once sessions have got slower', () => {
+      const at = (mins: number) => {
+        const [t] = timeFreed(window('m', [['claude_work', 6, mins]]), earlier([['claude_work', 6, 40]]), keep);
+        const card = timeFreedCard(t, undefined, NOW);
+        return `${card.body.join(' ')} ${card.caption}`;
+      };
+      expect(at(55)).toContain('now takes 55 minutes, up from 40 minutes in the 30 days to 15 September. It is not freeing time now.');
+      expect(at(55)).not.toMatch(/down from|has back|got quicker|Decide where/);
+      expect(at(40)).toContain('now takes 40 minutes, the same as in the 30 days to 15 September. It is not freeing time now.');
+      expect(at(15)).toContain('down from 40 minutes');
+      expect(at(15)).toContain('The work got quicker');
+    });
+    it('compares a repeated job\u2019s deep sessions with the rest in the same tool only', () => {
+      const time = (tool: 'cowork' | 'chatgpt', deep: boolean, sessions: number, each: number) => ({ department: 'HR', taskType: 'template_population', tool, deep, sessions, minutes: sessions * each });
+      const job = { department: 'HR', task_type: 'template_population', prompts: 30, people: 3, sessions: 30, prompts_with_skill: 0, sessions_with_skill: 0 };
+      // Each tool takes the same time either way; the deep sessions are just mostly in the longer one.
+      const [level] = standardJobs([job], [time('cowork', true, 15, 40), time('chatgpt', true, 5, 10), time('cowork', false, 5, 40), time('chatgpt', false, 15, 10)]);
+      expect(level.deepMinutes).toBeCloseTo(level.otherMinutes!);
+      expect(standardJobCard(level, undefined, NOW).caption).toContain('Each tool is compared with itself.');
+      // No tool with five sessions of each kind: no comparison, and the total time still shows.
+      const [apart] = standardJobs([job], [time('cowork', true, 15, 40), time('chatgpt', false, 15, 10)]);
+      expect(apart).toMatchObject({ deepMinutes: null, otherMinutes: null, measuredHours: 12.5 });
+      // One tool to compare: named.
+      const [one] = standardJobs([job], [time('cowork', true, 5, 30), time('cowork', false, 5, 20), time('chatgpt', false, 15, 10)]);
+      expect(standardJobCard(one, undefined, NOW).body.at(-1)).toMatch(/^In Claude Cowork, a session of it done as .* took 30 minutes\. Otherwise it took 20 minutes\.$/);
+    });
+    it('still adds a repeated job\u2019s time up over every tool', () => {
+      const w = window('n', [['claude_work', 6, 20], ['chatgpt', 6, 10]]);
+      const job = { department: 'HR', task_type: 'template_population', prompts: 12, people: 3, sessions: 12, prompts_with_skill: 0, sessions_with_skill: 0 };
+      expect(standardJobs([job], w.times, keep)[0].measuredHours).toBeCloseTo(3);
+    });
+  });
+
   it('never counts No department as a team a way of working could go to', () => {
     const confirmed = [{ id: 7, title: 'Contract triage', confirmed_at: NOW - DAY, task_type: 'analysis', department: 'Legal' }];
     const rows = [
@@ -319,4 +416,10 @@ describe('the page', () => {
     const page = buildSoWhat({ groups: [g], decisions: [], asked: { department: 'Finance', question: 'backfill', hires: 1 }, nowS: NOW });
     expect(page.cards.map(c => c.kind)).toEqual(['backfill']);
   });
+});
+
+it('says one minute, not one minutes, in a follow-up', () => {
+  const m = (value: number) => ({ label: 'The time', value, unit: ' minutes', lowerIsBetter: true });
+  expect(measureSentence(m(5), m(1))).toContain('from 5 minutes to 1 minute, which');
+  expect(measureSentence(m(1), m(1.02))).toContain('1 minute then, 1 minute now.');
 });

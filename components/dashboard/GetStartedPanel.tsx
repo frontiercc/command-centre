@@ -123,8 +123,8 @@ export default function GetStartedPanel() {
       )}
       {s.openaiOnly ? (
       <ol className="m-0 p-0 list-none">
-        <Step n={1} done={s.apiKey} title="Add your Claude API key" link={{ href: '/admin/security', label: 'Go to Access & Keys' }} onDone={done('api-key')} busy={busy}>
-          Command Centre&apos;s own analysis runs on Claude: briefings, work classification and summaries. It needs this key even with ChatGPT and Codex as your only products.
+        <Step n={1} done={s.apiKey} title="Set up Claude for the AI features" link={{ href: '/admin/security', label: 'Go to Access & Keys' }} onDone={done('api-key')} busy={busy}>
+          Command Centre&apos;s own analysis runs on Claude: briefings, work classification and summaries. It needs a Claude API key, or Amazon Bedrock, even with ChatGPT and Codex as your only products.
         </Step>
         <Step n={2} done={openaiDone} title="Connect ChatGPT and Codex" link={{ href: '/admin/security', label: 'Go to Access & Keys' }} onDone={done('openai')} busy={busy}>
           {arrived(s.openaiAt) ?? <>ChatGPT Enterprise or Edu only. Add an OpenAI Admin API key with your workspace ID, and ChatGPT prompts join Work Pulse and Codex prompts join Developer Pulse. This ticks when the first prompt arrives.</>}
@@ -147,8 +147,8 @@ export default function GetStartedPanel() {
       </ol>
       ) : (
       <ol className="m-0 p-0 list-none">
-        <Step n={1} done={s.apiKey} title="Add your Claude API key" link={{ href: '/admin/security', label: 'Go to Access & Keys' }} onDone={done('api-key')} busy={busy}>
-          Briefings, work classification and summaries use it.
+        <Step n={1} done={s.apiKey} title="Set up Claude for the AI features" link={{ href: '/admin/security', label: 'Go to Access & Keys' }} onDone={done('api-key')} busy={busy}>
+          Add a Claude API key, or use Amazon Bedrock. Briefings, work classification and summaries run on it.
         </Step>
         <Step n={2} done={codeDone} title="Connect Claude Code" link={{ href: '/admin/ingestion', label: 'Go to Ingestion' }} onDone={done('claude-code')} busy={busy}>
           {arrived(s.claudeCodeAt) ?? <>Admin → Ingestion has your collector&apos;s address and bearer token, and the Claude Code settings ready to copy. This ticks when the first data arrives.</>}

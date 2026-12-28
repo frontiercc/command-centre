@@ -23,6 +23,7 @@ import type {
 } from '@/lib/pulse/cowork/so-what-finds';
 import { tierNamesOr, type TierNames } from '@/lib/pulse/tier-names';
 import { cleanTitle } from '@/lib/pulse/capability-title';
+import { NO_TOOL_BOTH_TIMES, pickTools, thenAndNow, type ByTool } from '@/lib/pulse/like-for-like';
 
 export type CardKind = 'hire' | 'backfill' | 'standard_job' | 'expand' | 'rarely_used' | 'key_people' | 'rollout' | 'time_freed' | 'evenings';
 
@@ -48,7 +49,14 @@ export interface CardFigures {
 }
 
 /** The one figure a found card is judged on later, so its decision gets a follow-up too. */
-export interface Measure { label: string; value: number; unit: string; lowerIsBetter: boolean }
+export interface Measure {
+  label: string;
+  value: number;
+  unit: string;
+  lowerIsBetter: boolean;
+  /** For a time, the compared tools' own times, so a later look compares each tool with itself. */
+  byTool?: ByTool;
+}
 
 export interface Decided {
   chosen: Choice;
@@ -283,7 +291,11 @@ export function measureSentence(then: Measure, now: Measure): string {
   return `Since then, ${now.label.toLowerCase()} has gone from ${fig(then)} to ${fig(now)}, which is ${better ? 'the way this card aimed for' : 'the opposite of what this card aimed for'}.`;
 }
 
-const fig = (m: Measure) => (m.unit === ' weeks' ? weeksWord(m.value) : `${Math.round(m.value * 10) / 10}${m.unit}`);
+const fig = (m: Measure) => {
+  if (m.unit === ' weeks') return weeksWord(m.value);
+  const value = Math.round(m.value * 10) / 10;
+  return `${value}${value === 1 && m.unit === ' minutes' ? ' minute' : m.unit}`;
+};
 
 interface FoundShell {
   kind: CardKind;
@@ -294,6 +306,8 @@ interface FoundShell {
   body: string[];
   caption: string;
   measure: Measure;
+  /** The follow-up's sentence, for a figure that takes more than its value then and now. */
+  since?: (then: Measure) => string;
   link: string | null;
   recommended?: Choice;
   buttons?: { go: string; hold: string };
@@ -326,7 +340,7 @@ function foundCard(c: FoundShell, decision: DecisionRecord | undefined, nowS: nu
           at: decision.decidedAt,
           note: decision.note,
           lookAgainAt: decision.lookAgainAt,
-          followUp: due && then ? { sentence: measureSentence(then, c.measure) } : null,
+          followUp: due && then ? { sentence: c.since ? c.since(then) : measureSentence(then, c.measure) } : null,
         }
       : null,
     refusal: null,
@@ -355,7 +369,7 @@ export function standardJobCard(j: StandardJob, decision: DecisionRecord | undef
   ];
   if (j.measuredHours !== null) body.push(`It took ${minutesWord(j.measuredHours * 60)} of measured time.`);
   if (j.deepMinutes !== null && j.otherMinutes !== null) {
-    body.push(`Done as ${w.deep}, a session of it took ${minutesWord(j.deepMinutes)}. Otherwise it took ${minutesWord(j.otherMinutes)}.`);
+    body.push(`${j.onlyIn ? `In ${j.onlyIn}, a session of it done as ${w.deep}` : `Done as ${w.deep}, a session of it`} took ${minutesWord(j.deepMinutes)}. Otherwise it took ${minutesWord(j.otherMinutes)}.`);
   }
   return foundCard({
     kind: 'standard_job',
@@ -364,7 +378,7 @@ export function standardJobCard(j: StandardJob, decision: DecisionRecord | undef
     touches: j.people,
     headline: `Make ${j.label} a standard skill in ${j.department}.`,
     body,
-    caption: `Counted from prompts over the last ${WINDOW_DAYS} days. Times are measured time in the tool.`,
+    caption: `Counted from prompts over the last ${WINDOW_DAYS} days. Times are measured time in the tool.${j.compared.length > 1 ? ' Each tool is compared with itself.' : ''}`,
     measure: { label: 'The share of its sessions that used a skill', value: j.skillShare * 100, unit: '%', lowerIsBetter: false },
     link: teamLink(j.department),
   }, decision, nowS);
@@ -459,19 +473,35 @@ export function rolloutCard(r: Rollout, decision: DecisionRecord | undefined, no
 
 /** A kind of work a team now does far quicker: decide what the freed time goes on. */
 export function timeFreedCard(t: TimeFreed, decision: DecisionRecord | undefined, nowS: number): Card {
+  const measure: Measure = {
+    label: 'The time a session takes', value: t.nowMinutes ?? t.nowOverall, unit: ' minutes', lowerIsBetter: true,
+    byTool: pickTools(t.nowByTool, tool => t.compared.includes(tool)),
+  };
+  // Said from the minutes as shown. A decided card stays after the work stops being quicker.
+  const [nowWords, beforeWords] = [t.nowMinutes, t.beforeMinutes].map(m => (m === null ? null : minutesWord(m)));
+  const quicker = t.nowMinutes !== null && t.beforeMinutes !== null && t.nowMinutes < t.beforeMinutes && nowWords !== beforeWords;
+  const change = quicker ? `down from ${beforeWords} in` : nowWords === beforeWords ? 'the same as in' : `up from ${beforeWords} in`;
   return foundCard({
     kind: 'time_freed',
     cardId: `time_freed:${t.taskType}`,
     department: t.department,
     touches: t.people,
     headline: `Decide what ${t.department} does with the time ${t.label} has freed.`,
-    body: [
-      `A session of ${t.label} now takes ${minutesWord(t.nowMinutes)}, down from ${minutesWord(t.beforeMinutes)} in the ${WINDOW_DAYS} days to ${dateWord(t.beforeFrom + WINDOW_DAYS * 86400)}.`,
-      `At ${num(t.sessions)} ${t.sessions === 1 ? 'session' : 'sessions'} a month, that is about ${minutesWord(t.hoursAMonth * 60)} a month the team has back.`,
-      'Decide where it goes: work the team has not had time for, or a team that is short of time.',
+    body: t.nowMinutes === null || t.beforeMinutes === null ? [
+      `No one tool had enough sessions of ${t.label} in both periods to compare.`,
+    ] : [
+      `A session of ${t.label}${t.onlyIn ? ` in ${t.onlyIn}` : ''} now takes ${nowWords}, ${change} the ${WINDOW_DAYS} days to ${dateWord(t.beforeFrom + WINDOW_DAYS * 86400)}.`,
+      ...(!quicker ? ['It is not freeing time now.'] : [
+        `At ${num(t.sessions)} ${t.sessions === 1 ? 'session' : 'sessions'} a month, that is about ${minutesWord(t.hoursAMonth * 60)} a month the team has back.`,
+        'Decide where it goes: work the team has not had time for, or a team that is short of time.',
+      ]),
     ],
-    caption: `Measured time in the tool, last ${WINDOW_DAYS} days against the ${WINDOW_DAYS} days that ended two months ago. The work got quicker; it does not mean less of it was done.`,
-    measure: { label: 'The time a session takes', value: t.nowMinutes, unit: ' minutes', lowerIsBetter: true },
+    caption: `Measured time in the tool, last ${WINDOW_DAYS} days against the ${WINDOW_DAYS} days that ended two months ago.${quicker ? ' The work got quicker; it does not mean less of it was done.' : ''}${t.compared.length > 1 ? ' Each tool is compared with itself.' : ''}`,
+    measure,
+    since: then => {
+      const pair = thenAndNow(then, t.nowByTool, t.nowOverall);
+      return pair ? measureSentence({ ...then, value: pair.then }, { ...measure, value: pair.now }) : NO_TOOL_BOTH_TIMES;
+    },
     link: null,
     buttons: { go: 'Plan for the time', hold: 'Not now' },
   }, decision, nowS);

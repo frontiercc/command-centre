@@ -194,7 +194,7 @@ export default function CodeStatStrip({ metrics, githubRepos, view = 'claude', s
       label: 'Cache efficiency · 30 days',
       value: metrics?.cache_hit_ratio == null ? null : `${Math.round(metrics.cache_hit_ratio * 100)}%`,
       sublabel: 'Context served from cache, not re-billed',
-      hint: 'Higher is cheaper: cache reads cost about 10% of fresh input',
+      hint: 'Higher is cheaper: cached input costs a fraction of fresh input',
     },
   ];
 

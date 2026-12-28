@@ -25,9 +25,7 @@ describe('Risk scoring configuration', () => {
       const prompt = await buildAnomalySystemPrompt();
 
       // Default values should appear in prompt
-      expect(prompt).toContain('3x or more above');
-      expect(prompt).toContain('more than 14 days');
-      expect(prompt).toContain('more than 50 files');
+      expect(prompt).toContain('codex_tokens_times_usual is 3 or more');
       expect(prompt).toContain('anomaly, policy, adoption, risk');
     });
 
@@ -36,17 +34,11 @@ describe('Risk scoring configuration', () => {
       const { saveConfig } = await import('@/lib/config');
       const { buildAnomalySystemPrompt } = await import('@/lib/anthropic/ai');
 
-      await saveConfig({
-        riskTokenMultiplier: '5',
-        riskFileAccessLimit: '100',
-        riskInactivityDays: '21',
-      });
+      await saveConfig({ riskTokenMultiplier: '5' });
 
       const prompt = await buildAnomalySystemPrompt();
 
-      expect(prompt).toContain('5x or more above');
-      expect(prompt).toContain('more than 21 days');
-      expect(prompt).toContain('more than 100 files');
+      expect(prompt).toContain('codex_tokens_times_usual is 5 or more');
     });
 
     it('applies conservative sensitivity multiplier', async () => {
@@ -56,17 +48,13 @@ describe('Risk scoring configuration', () => {
 
       await saveConfig({
         riskTokenMultiplier: '4',
-        riskFileAccessLimit: '50',
-        riskInactivityDays: '14',
         riskSensitivity: 'conservative',
       });
 
       const prompt = await buildAnomalySystemPrompt();
 
-      // 4 * 1.5 = 6, 50 * 1.5 = 75, 14 * 1.5 = 21
-      expect(prompt).toContain('6x or more above');
-      expect(prompt).toContain('more than 75 files');
-      expect(prompt).toContain('more than 21 days');
+      // 4 * 1.5 = 6
+      expect(prompt).toContain('codex_tokens_times_usual is 6 or more');
     });
 
     it('applies aggressive sensitivity multiplier', async () => {
@@ -76,17 +64,26 @@ describe('Risk scoring configuration', () => {
 
       await saveConfig({
         riskTokenMultiplier: '5',
-        riskFileAccessLimit: '50',
-        riskInactivityDays: '14',
         riskSensitivity: 'aggressive',
       });
 
       const prompt = await buildAnomalySystemPrompt();
 
-      // 5 * 0.6 = 3, 50 * 0.6 = 30, 14 * 0.6 = 8 (rounded)
-      expect(prompt).toContain('3x or more above');
-      expect(prompt).toContain('more than 30 files');
-      expect(prompt).toContain('more than 8 days');
+      // 5 * 0.6 = 3
+      expect(prompt).toContain('codex_tokens_times_usual is 3 or more');
+    });
+
+    it('ignores the file and inactivity limits an earlier version saved', async () => {
+      await sql.run("INSERT INTO config (key, value) VALUES ('risk_file_access_limit', '77'), ('risk_inactivity_days', '33') ON CONFLICT (key) DO UPDATE SET value = excluded.value");
+      vi.resetModules();
+      const { getAllConfig } = await import('@/lib/config');
+      const { buildAnomalySystemPrompt } = await import('@/lib/anthropic/ai');
+
+      expect(await getAllConfig()).not.toHaveProperty('riskFileAccessLimit');
+      const prompt = await buildAnomalySystemPrompt();
+      expect(prompt).toContain('codex_tokens_times_usual');
+      expect(prompt).not.toContain('average in a single session');
+      expect(prompt).not.toMatch(/77|33|inactive for|files in a single session/);
     });
 
     it('restricts enabled alert types in prompt', async () => {
@@ -138,8 +135,6 @@ describe('Risk scoring configuration', () => {
       const config = await getAllConfig();
 
       expect(config.riskTokenMultiplier).toBe(3);
-      expect(config.riskFileAccessLimit).toBe(50);
-      expect(config.riskInactivityDays).toBe(14);
       expect(config.riskSensitivity).toBe('balanced');
       expect(config.riskAlertAnomalyEnabled).toBe(true);
       expect(config.riskAlertPolicyEnabled).toBe(true);

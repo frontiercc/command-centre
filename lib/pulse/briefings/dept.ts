@@ -9,6 +9,7 @@ import { createAnthropicClient } from '@/lib/anthropic/client';
 import { createGroundedJson, paragraphsShape } from '@/lib/anthropic/grounded-json';
 import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { departmentMemberIds } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { buildProductFacts } from '@/lib/pulse/briefings/product-facts';
 import { buildDeepWorkSummary, deepWorkLines } from '@/lib/pulse/briefings/deep-work-facts';
@@ -35,12 +36,10 @@ export async function generateDeptBriefing(
   model: string
 ): Promise<string> {
   const client = await getTypedClient();
-  const u = schema.users;
   const pc = schema.pulseClassifications;
   const pe = schema.pulseEvents;
 
-  const memberRows = await client.select({ id: u.id }).from(u).where(eq(u.department, dept));
-  const memberIds = memberRows.map(r => r.id);
+  const memberIds = await departmentMemberIds(client, dept);
 
   if (memberIds.length === 0) {
     throw new Error(`No users found in department: ${dept}`);

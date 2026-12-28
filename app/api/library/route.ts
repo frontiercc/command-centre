@@ -156,7 +156,8 @@ export async function GET(req: NextRequest) {
 
   const orderMap: Record<string, string> = {
     most_used:  'invocation_count DESC',
-    trending:   '(week_count - prev_week_count) DESC',
+    // Postgres takes an output name on its own here, but not inside a calculation.
+    trending:   '(COALESCE(inv.wcnt, 0) - COALESCE(inv.pcnt, 0)) DESC',
     most_voted: 'vote_count DESC',
     newest:     'e.created_at DESC',
   };
@@ -224,7 +225,7 @@ export async function GET(req: NextRequest) {
       WHERE ${voterIds.length ? sql`voter_user_id IN (${sql.join(voterIds.map(id => sql`${id}`), sql`, `)})` : sql`false`}
     ) mv ON mv.entry_id = e.id
     ${whereSql}
-    ORDER BY ${sql.raw(orderBy)}
+    ORDER BY ${sql.raw(orderBy)}, e.id
     LIMIT ${perPage} OFFSET ${(page - 1) * perPage}
   `),
 

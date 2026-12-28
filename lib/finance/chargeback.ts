@@ -78,7 +78,7 @@ export interface ChargebackReport {
   codeTokens: CodeTokens;
   /**
    * List-rate ESTIMATE of $ saved by cache reads vs paying full input rate,
-   * Claude's and (with OpenAI connected) ChatGPT's and Codex's cached input.
+   * Claude Code's, Claude Cowork's and (with OpenAI connected) ChatGPT's and Codex's cached input.
    * NOT part of grandTotalUsd (informational). null when any priced model
    * seen lacks a cache-read rate (never fabricated).
    */
@@ -394,13 +394,14 @@ export async function buildChargeback(
              WHERE product = ''
              GROUP BY NULLIF(user_id, '')`
         )),
-    // Cowork token totals and cost coverage (calls, calls with a cost), from the daily totals.
-    read('cowork', rawAll<{ calls: number | string | null; costed: number | string | null; i: number | string | null; o: number | string | null; cw: number | string | null; cr: number | string | null }>(
+    // Cowork token totals and cost coverage (calls, calls with a cost) per model, from the daily totals.
+    read('cowork', rawAll<{ model: string | null; calls: number | string | null; costed: number | string | null; i: number | string | null; o: number | string | null; cw: number | string | null; cr: number | string | null }>(
       db,
-      sql`SELECT SUM(calls) AS calls, SUM(costed) AS costed, SUM(input_tokens) AS i, SUM(output_tokens) AS o,
+      sql`SELECT NULLIF(model, '') AS model, SUM(calls) AS calls, SUM(costed) AS costed, SUM(input_tokens) AS i, SUM(output_tokens) AS o,
                 SUM(cache_creation_tokens) AS cw, SUM(cache_read_tokens) AS cr
          FROM (${coworkUsageIn(start, end, coworkUsers)}) u
-         WHERE product = ''`
+         WHERE product = ''
+         GROUP BY NULLIF(model, '')`
     )),
     hasOpenAi
       ? read('chatgpt', rawAll<OpenAiRow>(db, sql`
@@ -529,11 +530,26 @@ export async function buildChargeback(
   // token_usage is `jsonb` (codec returns a parsed object) — jsonToText()
   // normalises it back to a JSON string for JSON.parse() below.
   // Cowork token totals: the daily totals already read each call's token_usage as this used to.
-  const coworkTotals = lost('cowork') ? undefined : coworkTokenRows[0];
-  coworkSurfaceTokens.input += Number(coworkTotals?.i ?? 0);
-  coworkSurfaceTokens.output += Number(coworkTotals?.o ?? 0);
-  coworkSurfaceTokens.cacheWrite += Number(coworkTotals?.cw ?? 0);
-  coworkSurfaceTokens.cacheRead += Number(coworkTotals?.cr ?? 0);
+  // Cost coverage comes from the same model-call rows.
+  const coworkCostCoverage = { total: 0, withCost: 0 };
+  for (const row of lost('cowork') ? [] : coworkTokenRows) {
+    const cached = Number(row.cr ?? 0);
+    coworkSurfaceTokens.input += Number(row.i ?? 0);
+    coworkSurfaceTokens.output += Number(row.o ?? 0);
+    coworkSurfaceTokens.cacheWrite += Number(row.cw ?? 0);
+    coworkSurfaceTokens.cacheRead += cached;
+    coworkCostCoverage.total += Number(row.calls ?? 0);
+    coworkCostCoverage.withCost += Number(row.costed ?? 0);
+    // Cached tokens join the caching estimate at list rates; Cowork's spend stays the cost Claude
+    // reported. A model with no price is left out, as Claude Code's is.
+    const r = row.model === null ? undefined : rates[row.model] ?? rates[normalizeModelId(row.model)];
+    if (!r || cached === 0) continue;
+    if (typeof r.in === 'number' && typeof r.cacheRead === 'number') {
+      cacheSavingsUsd += (cached / 1_000_000) * (r.in - r.cacheRead);
+    } else {
+      cacheSavingsUnknown = true;
+    }
+  }
 
   // --- ChatGPT and Codex ---
   // A model with no rate is named, never counted as $0. Tokens stay apart
@@ -578,12 +594,6 @@ export async function buildChargeback(
     priceInto(chatgptRows, chatgptTokens, (u, usd, part) => { u.chatgptUsd += usd; if (part) part.chatgptUsd += usd; chatgptSurfaceUsd = (chatgptSurfaceUsd ?? 0) + usd; });
     priceInto(codexRows, codexTokens, (u, usd, part) => { u.codexUsd += usd; if (part) part.codexUsd += usd; codexSurfaceUsd += usd; });
   }
-
-  // --- Cowork cost coverage (from the same model-call rows as the tokens) ---
-  const coworkCostCoverage = {
-    total: Number(coworkTotals?.calls ?? 0),
-    withCost: Number(coworkTotals?.costed ?? 0),
-  };
 
   // --- Bucket users into cost centres / unallocated ---
   const centreMap = new Map<string, ChargebackCentre>();
@@ -728,7 +738,7 @@ export async function buildChargeback(
     unpricedModels: Array.from(unpricedModels).sort(),
     coworkCostCoverage,
     codeTokens,
-    cacheSavingsUsd: cacheSavingsUnknown || lost('code') || lost('chatgpt') || lost('codex') ? null : cacheSavingsUsd,
+    cacheSavingsUsd: cacheSavingsUnknown || lost('code') || lost('cowork') || lost('chatgpt') || lost('codex') ? null : cacheSavingsUsd,
     costCentres,
     unallocated: { totalUsd: unallocatedTotalUsd, users: unallocatedUsers },
     surfaces,

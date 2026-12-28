@@ -33,6 +33,14 @@ const COLUMN_ALLOWLIST: Record<TrendTable, readonly string[]> = {
   pulse_metrics: ['dds', 'event_count', 'tier_2_count', 'tier_3_count'],
 };
 
+/**
+ * Trend measures made of more than one column. Engaged time is the person's
+ * time plus Claude working, as every Engaged time figure in Developer Pulse counts it.
+ */
+const DERIVED_COLUMNS: Partial<Record<TrendTable, Record<string, string>>> = {
+  code_metrics: { engaged_time_s: 'active_time_user_s + active_time_cli_s' },
+};
+
 function assertColumn(table: TrendTable, column: string): void {
   if (!COLUMN_ALLOWLIST[table].includes(column)) {
     throw new Error(`Column "${column}" is not allowlisted for trend reads on ${table}`);
@@ -73,14 +81,15 @@ export async function getWeeklySeries(
   /** code_metrics only: read one product view's rows from code_metrics_vendor instead. */
   vendor?: Vendor,
 ): Promise<WeeklyPoint[]> {
-  assertColumn(table, column);
+  const derived = DERIVED_COLUMNS[table]?.[column];
+  if (!derived) assertColumn(table, column);
   const client = await getTypedClient();
   const weeks = weekStarts(now, nWeeks);
   const currentWeek = weekStart(now);
   const byVendor = vendor !== undefined && table === 'code_metrics';
 
   const query = sql`
-    SELECT period_start, ${sql.raw(column)} AS value FROM ${sql.raw(byVendor ? 'code_metrics_vendor' : table)}
+    SELECT period_start, ${sql.raw(derived ?? column)} AS value FROM ${sql.raw(byVendor ? 'code_metrics_vendor' : table)}
     WHERE granularity = 'week' AND scope_type = ${scopeType} AND scope_id = ${scopeId} AND period_start >= ${weeks[0]}
       ${byVendor ? sql`AND vendor = ${vendor}` : sql``}
     ORDER BY period_start

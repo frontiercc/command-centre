@@ -6,6 +6,7 @@
 // System page: the read-only metrics connector, its endpoints and its tokens.
 import { useState } from 'react';
 import { useToast } from '@/components/shared/ToastProvider';
+import type { ConnectorEndpoints } from '@/components/admin/system/connector-endpoints';
 import { Panel, SubHead, Pill, Notice, Muted, T, B, cx } from '@/components/precision/ui';
 
 export interface ConnectorToken {
@@ -14,13 +15,6 @@ export interface ConnectorToken {
   createdAt: number;
   lastUsedAt: number | null;
   revokedAt: number | null;
-}
-
-export interface ConnectorEndpoints {
-  mcp: string;
-  exportSummary: string;
-  exportTrends: string;
-  exportHealth: string;
 }
 
 export default function MetricsConnectorPanel({

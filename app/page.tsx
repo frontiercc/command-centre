@@ -47,7 +47,6 @@ interface DashboardData {
     flagged: Record<'chat' | 'work' | 'code', VendorSplit>;
     activeUsers: { claude: number; openai: number };
   };
-  adoptionTrend: Array<{ date: string; products: ProductCounts }>;
   surfaceBreakdown: { chat: number; code: number; cowork: number };
   departmentBreakdown: Array<{
     department: string;
@@ -254,8 +253,8 @@ export default function DashboardPage() {
         {!data.dataSourceStatus?.aiFeatures ? (
           <Panel title="Intelligence briefing" badge={<Tag tone="judged">AI summary</Tag>}>
             <PanelEmpty
-              title="The briefing needs a Claude API key"
-              description="Add one to get a briefing on what changed and what to do next."
+              title="The briefing needs a connection to Claude"
+              description="Add a Claude API key, or use Amazon Bedrock, to get a briefing on what changed and what to do next."
               actionLabel="Go to Access & Keys"
               actionHref="/admin/security"
             />

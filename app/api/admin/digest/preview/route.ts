@@ -20,7 +20,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api/errors';
 import { getAdminSession } from '@/lib/auth/admin-auth';
-import { getConfigValue } from '@/lib/config';
+import { messageHubUrl } from '@/lib/hub-url';
 import { buildDigest } from '@/lib/digest/build';
 import { renderDigestHtml } from '@/lib/digest/render';
 import { SAMPLE_DIGEST_DATA, SAMPLE_WATERMARK } from '@/lib/digest/sample';
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
   try {
     const data = await buildDigest();
     const isSample = data === null;
-    const hubUrl = (await getConfigValue('digestHubUrl')) || 'http://localhost:3001';
+    const hubUrl = await messageHubUrl();
 
     const html = renderDigestHtml(data ?? SAMPLE_DIGEST_DATA, hubUrl);
     const body = isSample ? `${watermarkBanner()}${html}` : html;

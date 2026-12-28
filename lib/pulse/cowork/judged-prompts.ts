@@ -8,6 +8,7 @@
 import { PC_MESSAGE } from '@/lib/pulse/classification-message';
 import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { rawAll } from '@/lib/db/raw';
 import { MECHANISM_TASK_TYPES } from '@/lib/finance/model-efficiency';
 import { vendorClause } from '@/lib/dashboard/product-sql';
@@ -35,7 +36,7 @@ export function judgedPrompts(vendor: Vendor, since: number, until = Number.MAX_
     FROM pulse_classifications pc
     ${PC_MESSAGE}
     LEFT JOIN users u ON u.id = pc.user_id
-    LEFT JOIN admin_users au ON au.linked_cowork_user_id = pc.user_id
+    ${loginJoinSql(sql`pc.user_id`)}
     WHERE pc.classifier_status = 'classified'
       AND ${isWorkPulseSurface(sql`cm.surface`, true)} AND ${sql.raw(vendorClause(vendor, 'cm.'))}
       AND cm.occurred_at >= ${since} AND cm.occurred_at < ${until}`;

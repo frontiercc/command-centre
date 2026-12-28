@@ -17,6 +17,8 @@ export interface OpenAiPersonActivity {
   user_id: string;
   codex_turns_24h: number;
   codex_turns_7d: number;
+  /** Days with Codex use among the six before the last 24 hours, each 24 hours long. */
+  codex_days_before: number;
   /** New input; cached input is counted apart, as everywhere else. */
   codex_input_tokens_24h: number;
   codex_input_tokens_7d: number;
@@ -35,7 +37,7 @@ export interface OpenAiPersonActivity {
 function blank(userId: string): OpenAiPersonActivity {
   return {
     user_id: userId,
-    codex_turns_24h: 0, codex_turns_7d: 0,
+    codex_turns_24h: 0, codex_turns_7d: 0, codex_days_before: 0,
     codex_input_tokens_24h: 0, codex_input_tokens_7d: 0,
     codex_cached_input_tokens_24h: 0, codex_cached_input_tokens_7d: 0,
     codex_output_tokens_24h: 0, codex_output_tokens_7d: 0,
@@ -60,6 +62,7 @@ export async function getOpenAiActivityByPerson(nowS: number = Math.floor(Date.n
       user_id: ct.user_id,
       turns24: sql<number | string>`SUM(CASE WHEN ${ct.started_at} >= ${dayAgo} THEN 1 ELSE 0 END)`,
       turns7: sql<number | string>`COUNT(*)`,
+      daysBefore: sql<number | string>`COUNT(DISTINCT CASE WHEN ${ct.started_at} < ${dayAgo} THEN (${dayAgo - 1}::bigint - ${ct.started_at}) / ${sql.raw(String(DAY))} END)`,
       in24: sql<number | string>`SUM(CASE WHEN ${ct.started_at} >= ${dayAgo} THEN ${ct.uncached_input_tokens} ELSE 0 END)`,
       in7: sql<number | string>`SUM(${ct.uncached_input_tokens})`,
       cached24: sql<number | string>`SUM(CASE WHEN ${ct.started_at} >= ${dayAgo} THEN ${ct.cached_input_tokens} ELSE 0 END)`,
@@ -94,6 +97,7 @@ export async function getOpenAiActivityByPerson(nowS: number = Math.floor(Date.n
     const e = get(t.user_id);
     e.codex_turns_24h = Number(t.turns24) || 0;
     e.codex_turns_7d = Number(t.turns7) || 0;
+    e.codex_days_before = Number(t.daysBefore) || 0;
     e.codex_input_tokens_24h = Number(t.in24) || 0;
     e.codex_input_tokens_7d = Number(t.in7) || 0;
     e.codex_cached_input_tokens_24h = Number(t.cached24) || 0;

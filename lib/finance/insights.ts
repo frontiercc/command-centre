@@ -35,7 +35,8 @@ function safePct(numerator: number, denominator: number): number | null {
 function computeBiggestMover(
   current: ChargebackReport,
   prior: ChargebackReport | null,
-  projection: SpendProjection | null
+  projection: SpendProjection | null,
+  monthShare: number | null
 ): InsightFacts['biggestMover'] {
   if (!prior || current.costCentres.length === 0) return null;
   // Month in progress (a projection exists only then): compare with last month at the same pace,
@@ -43,7 +44,7 @@ function computeBiggestMover(
   // few days against a whole month read as "HR up 71%" on 3 October.
   const atPace = projection !== null;
   if (atPace && projection.daysElapsed < MIN_PROJECTION_DAYS) return null;
-  const pace = atPace ? projection.daysElapsed / Math.max(1, projection.daysInMonth) : 1;
+  const pace = atPace ? monthShare ?? projection.daysElapsed / Math.max(1, projection.daysInMonth) : 1;
 
   const priorByName = new Map(prior.costCentres.map(c => [c.name, c.totalUsd]));
 
@@ -102,10 +103,12 @@ function computeDataQuality(current: ChargebackReport): InsightFacts['dataQualit
 export function buildInsightFacts(
   current: ChargebackReport,
   prior: ChargebackReport | null,
-  projection: SpendProjection | null
+  projection: SpendProjection | null,
+  /** The exact share of the month gone by (monthShareElapsed), as the projection uses; whole days without it. */
+  monthShare: number | null = null
 ): InsightFacts {
   return {
-    biggestMover: computeBiggestMover(current, prior, projection),
+    biggestMover: computeBiggestMover(current, prior, projection, monthShare),
     concentration: computeConcentration(current),
     projection: computeProjection(prior, projection),
     dataQuality: computeDataQuality(current),
