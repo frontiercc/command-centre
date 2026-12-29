@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.9 (2026-12-29)
+
+- Bug fix. A Cowork skill that arrived under two spellings now counts as one.
+
 ## 1.10.8 (2026-12-29)
 
 - Bug fix. Skills that arrived without a name now show their real name where Claude sent it.
