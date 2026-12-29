@@ -1,7 +1,7 @@
 // Copyright 2026 Lee James
 // SPDX-License-Identifier: Apache-2.0
 
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
 import { getConfigValue, setConfigValue } from '@/lib/config';
@@ -37,7 +37,7 @@ export async function fillSkillNames(nowS = Math.floor(Date.now() / 1000)): Prom
   const since = last ? last - LOOK_BACK_S : 0;
   const placeholders = sql.join(PLACEHOLDERS.map(p => sql`${p}`), sql`, `);
 
-  // Each name is put on the Board once a run.
+  // Each name is put on the Board once a run, by product.
   const stored = new Map<string, string>();
   let looked = 0, named = 0, after = '0';
   for (;;) {
@@ -91,32 +91,56 @@ export async function fillSkillNames(nowS = Math.floor(Date.now() / 1000)): Prom
     const found = rows.filter((r): r is Found & { name: string } => r.name !== null);
     for (const r of found) {
       const surface = r.surface === 'code' ? 'code' : 'cowork';
-      if (!stored.has(r.name)) {
+      const key = `${surface}:${r.name}`;
+      if (!stored.has(key)) {
         const name = r.name;
-        stored.set(name, await client.transaction(async tx => registerSkill(tx as never, await nameInUse(tx as never, name), surface)));
+        stored.set(key, await client.transaction(async tx => registerSkill(tx as never, await nameInUse(tx as never, name, surface), surface)));
       }
     }
     if (found.length > 0) {
       await client.execute(sql`
         UPDATE cowork_skill_invocations i SET skill_name = f.name
-        FROM unnest(${sql.param(found.map(r => r.id))}::text[], ${sql.param(found.map(r => stored.get(r.name)!))}::text[]) AS f(id, name)
+        FROM unnest(${sql.param(found.map(r => r.id))}::text[], ${sql.param(found.map(r => stored.get(`${r.surface === 'code' ? 'code' : 'cowork'}:${r.name}`)!))}::text[]) AS f(id, name)
         WHERE i.id = f.id AND i.skill_name = ${UNNAMED_SKILL}`);
       named += found.length;
     }
     if (rows.length < BATCH) break;
   }
+  await joinSpellings(client);
   await setConfigValue('skillNamesLastRun', String(nowS));
   return { looked, named };
 }
 
 /**
- * Model calls name Anthropic's skills without their prefix ("docs") where their uses carry it
- * ("anthropic-skills:docs"). Once the prefixed one has been seen, both count as it, unless the
- * plain name is a skill of its own on the Board.
+ * Cowork's model calls name a skill without the prefix its uses carry: "docs" for
+ * "anthropic-skills:docs", which is how claude.ai sends every skill it holds, an organisation's
+ * own included. Once the prefixed name has been seen both count as it, unless somebody has claimed
+ * the plain one, made it from a use case or kept it to a department. A claimed one stays claimed
+ * when its author is erased.
+ *
+ * Claude Code is different: there a plain name can be a skill of its own (its built-in code-review
+ * is not anthropic-skills:code-review), so one already on the Board stays as it is.
  */
-async function nameInUse(tx: Awaited<ReturnType<typeof getTypedClient>>, name: string): Promise<string> {
+const sameSkill = (plain: string, prefixed: string): SQL => sql.raw(`(${prefixed}.name = 'anthropic-skills:' || ${plain}.name
+  AND ${plain}.name NOT LIKE '%:%' AND ${plain}.type = 'skill' AND ${plain}.author_user_id IS NULL
+  AND (${plain}.is_published = 0 OR ${plain}.source = 'anthropic') AND ${plain}.department IS NULL
+  AND NOT EXISTS (SELECT 1 FROM use_case_skill_drafts d WHERE d.library_entry_id = ${plain}.id))`);
+
+async function nameInUse(tx: Awaited<ReturnType<typeof getTypedClient>>, name: string, surface: 'cowork' | 'code'): Promise<string> {
   if (name.includes(':')) return name;
   const prefixed = `anthropic-skills:${name}`;
-  const seen = await rawAll<{ name: string }>(tx, sql`SELECT name FROM skill_library_entries WHERE name IN (${prefixed}, ${name})`);
-  return seen.length === 1 && seen[0].name === prefixed ? prefixed : name;
+  const [found] = await rawAll<{ plain: boolean; same: boolean }>(tx, sql`
+    SELECT b.id IS NOT NULL AS plain, COALESCE(${sameSkill('b', 'p')}, false) AS same
+    FROM skill_library_entries p LEFT JOIN skill_library_entries b ON b.name = ${name}
+    WHERE p.name = ${prefixed}`);
+  if (!found) return name;
+  return !found.plain || (surface === 'cowork' && found.same) ? prefixed : name;
+}
+
+/** Cowork uses already stored under the plain name of a skill since seen with its prefix. */
+async function joinSpellings(client: Awaited<ReturnType<typeof getTypedClient>>): Promise<void> {
+  await client.execute(sql`
+    UPDATE cowork_skill_invocations i SET skill_name = p.name
+    FROM skill_library_entries b JOIN skill_library_entries p ON ${sameSkill('b', 'p')}
+    WHERE i.skill_name = b.name AND i.surface = 'cowork' AND i.source = 'otel'`);
 }

@@ -73,12 +73,82 @@ describe('a skill used without its name', () => {
     expect(await sql.get(`SELECT COUNT(*)::int AS n FROM skill_library_entries WHERE name = 'docs'`)).toEqual({ n: 0 });
   });
 
-  it('keeps an organisation’s own skill apart from Anthropic’s of the same name', async () => {
-    await sql.run(`INSERT INTO skill_library_entries (name, type, surface, source, is_published, created_at, updated_at) VALUES ('anthropic-skills:learn', 'skill', 'cowork', 'org', 0, 1, 1), ('learn', 'skill', 'cowork', 'org', 1, 1, 1)`);
-    await use('a', T);
-    await call(T + 1, 'learn');
-    await fillSkillNames(NOW);
-    expect(await nameOf('a')).toBe('learn');
+  describe('two spellings of one skill', () => {
+    const entry = (name: string, author: string | null = null) => sql.run(
+      `INSERT INTO skill_library_entries (name, type, surface, source, is_published, author_user_id, created_at, updated_at) VALUES (?, 'skill', 'cowork', 'org', 0, ?, 1, 1)`, [name, author]);
+
+    it('count as one in Cowork, whether the plain one is already on the Board or already stored', async () => {
+      await entry('anthropic-skills:docs');
+      await entry('docs');
+      await use('a', T);
+      await call(T + 1, 'docs');
+      await use('stored', T - 50 * 86400, { name: 'docs', session: 's2' });
+      await fillSkillNames(NOW);
+      expect([await nameOf('a'), await nameOf('stored')]).toEqual(['anthropic-skills:docs', 'anthropic-skills:docs']);
+    });
+
+    it('are joined when the prefixed one is only seen later', async () => {
+      await use('a', T);
+      await call(T + 1, 'pack');
+      await fillSkillNames(NOW);
+      expect(await nameOf('a')).toBe('pack');
+      await entry('anthropic-skills:pack');
+      await fillSkillNames(NOW + 3700);
+      expect(await nameOf('a')).toBe('anthropic-skills:pack');
+    });
+
+    it('stay apart once somebody has claimed the plain one', async () => {
+      await entry('anthropic-skills:learn');
+      await entry('learn', 'u1');
+      await use('a', T);
+      await call(T + 1, 'learn');
+      await use('stored', T, { name: 'learn', session: 's2' });
+      await fillSkillNames(NOW);
+      expect([await nameOf('a'), await nameOf('stored')]).toEqual(['learn', 'learn']);
+    });
+
+    it.each([
+      ['claimed by somebody since erased', `is_published = 1`],
+      ['kept to one department', `department = 'Legal'`],
+    ])('stay apart when the plain one is %s', async (_, set) => {
+      await entry('anthropic-skills:policy');
+      await entry('policy');
+      await sql.run(`UPDATE skill_library_entries SET ${set} WHERE name = 'policy'`);
+      await use('a', T);
+      await call(T + 1, 'policy');
+      await use('stored', T, { name: 'policy', session: 's2' });
+      await fillSkillNames(NOW);
+      expect([await nameOf('a'), await nameOf('stored')]).toEqual(['policy', 'policy']);
+    });
+
+    it('join when the plain one is Anthropic’s own', async () => {
+      await entry('anthropic-skills:pdf');
+      await entry('pdf');
+      await sql.run(`UPDATE skill_library_entries SET is_published = 1, source = 'anthropic' WHERE name = 'pdf'`);
+      await use('stored', T, { name: 'pdf' });
+      await fillSkillNames(NOW);
+      expect(await nameOf('stored')).toBe('anthropic-skills:pdf');
+    });
+
+    it('stay apart in Claude Code, where the plain one can be a skill of its own', async () => {
+      await entry('anthropic-skills:code-review');
+      await entry('code-review');
+      await use('code', T, { surface: 'code' });
+      await call(T + 1, 'code-review', { surface: 'code' });
+      await use('stored', T, { name: 'code-review', surface: 'code', session: 's2' });
+      await use('cowork', T, { session: 's3' });
+      await call(T + 1, 'code-review', { session: 's3' });
+      await fillSkillNames(NOW);
+      expect([await nameOf('code'), await nameOf('stored'), await nameOf('cowork')]).toEqual(['code-review', 'code-review', 'anthropic-skills:code-review']);
+    });
+
+    it('leave other prefixes alone', async () => {
+      await entry('sales:docs');
+      await entry('docs');
+      await use('stored', T, { name: 'docs' });
+      await fillSkillNames(NOW);
+      expect(await nameOf('stored')).toBe('docs');
+    });
   });
 
   it('tells two skills in one prompt apart by when each was used', async () => {
