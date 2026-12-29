@@ -223,10 +223,11 @@ export function DepthPanel({ now, before, product, names }: { now: Tier; before:
 
 /* ── 13: Which skills and connectors are spreading? ─────────────── */
 
+const UNNAMED = 'custom_skill';
+
 function formatName(kind: 'skills' | 'connectors', name: string): string {
-  // Claude Code sends custom_skill for a person's own skill when tool details are off; here it
-  // stands for everyone's own skills together.
-  if (kind === 'skills' && name === 'custom_skill') return 'Own skills (names not sent)';
+  // Every skill whose name Claude held back, together.
+  if (kind === 'skills' && name === UNNAMED) return 'Skills with no name sent';
   return kind === 'skills' ? skillLabel(name) : connectorLabel(name);
 }
 
@@ -235,12 +236,15 @@ function SpreadPanel({ skills, connectors, activePeople, split, product }: { ski
   const list = kind === 'skills' ? skills : connectors;
   const one = kind === 'skills' ? 'skill' : 'connector';
   const rows = list.rows;
-  const grower = [...rows].sort((a, b) => (b.people - b.priorPeople) - (a.people - a.priorPeople))[0];
-  const answer = rows.length === 0
-    ? <>No {kind} used in the last 30 days.</>
+  // The unnamed row is many skills in one: counted, never said to be new, growing or spreading.
+  const isUnnamed = (r: SpreadRow) => kind === 'skills' && r.name === UNNAMED;
+  const named = rows.filter(r => !isUnnamed(r));
+  const grower = [...named].sort((a, b) => (b.people - b.priorPeople) - (a.people - a.priorPeople))[0];
+  const answer = named.length === 0
+    ? <>No {rows.length > 0 ? 'named ' : ''}{kind} used in the last 30 days.</>
     : grower && grower.people - grower.priorPeople > 0
       ? <><b>{formatName(kind, grower.name)}</b> reached {grower.people} {grower.people === 1 ? 'person' : 'people'} in the last 30 days, up from {grower.priorPeople}.</>
-      : <>No {one} is spreading: <b>{formatName(kind, rows[0].name)}</b> reaches the most people, {rows[0].people}.</>;
+      : <>No {one} is spreading: <b>{formatName(kind, named[0].name)}</b> reaches the most people, {named[0].people}.</>;
   const max = Math.max(1, activePeople, ...rows.map(r => r.people));
   const change = (r: SpreadRow) => {
     const d = r.people - r.priorPeople;
@@ -263,15 +267,15 @@ function SpreadPanel({ skills, connectors, activePeople, split, product }: { ski
             <span>{kind === 'skills' ? 'Skill' : 'Connector'}</span><span>People using it, of {activePeople.toLocaleString('en-GB')}</span><span className="text-right">Change</span>
           </div>
           {rows.map(r => {
-            const grew = r.people - r.priorPeople;
+            const grew = isUnnamed(r) ? 0 : r.people - r.priorPeople;
             return (
               <div key={r.name} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_90px] gap-3 items-center text-[13px] py-1.5 border-b border-[#F2F2F2] last:border-b-0">
                 <span className="truncate text-[#0A0A0A]">
                   {formatName(kind, r.name)}
-                  {r.isNew && <span className="ml-1.5 text-[10px] font-bold text-[#1F6F8B] bg-[#E4EFF3] rounded-[3px] px-1 align-[1px]">NEW</span>}
+                  {r.isNew && !isUnnamed(r) && <span className="ml-1.5 text-[10px] font-bold text-[#1F6F8B] bg-[#E4EFF3] rounded-[3px] px-1 align-[1px]">NEW</span>}
                 </span>
                 <span className="relative h-[6px] rounded-[3px] bg-[#F1F1F3]"><span className="absolute inset-y-0 left-0 rounded-[3px]" style={{ width: `${(r.people / max) * 100}%`, background: DASH }} /></span>
-                <span className={`text-right tabular-nums ${grew > 0 ? 'font-semibold text-[#0A0A0A]' : 'text-[#666666]'}`}>{r.people} · {change(r)}</span>
+                <span className={`text-right tabular-nums ${grew > 0 ? 'font-semibold text-[#0A0A0A]' : 'text-[#666666]'}`}>{isUnnamed(r) ? r.people : `${r.people} · ${change(r)}`}</span>
               </div>
             );
           })}

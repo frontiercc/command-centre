@@ -38,6 +38,7 @@ export const JOB_CATALOG: readonly JobCatalogEntry[] = [
   { name: 'pulse_session_descriptions', label: 'Cowork session descriptions' },
   { name: 'classifier_audit_draw', label: 'Classifier audit draw', infrequent: true },
   { name: 'code_hourly_aggregation', label: 'Developer Pulse aggregation' },
+  { name: 'skill_names', label: 'Skill names' },
   { name: 'use_case_tracker', label: 'Use case tracker' },
   { name: 'use_case_session_judge', label: 'Use case session judging', infrequent: true },
   { name: 'reply_outcomes', label: 'First-time answer checks', infrequent: true },

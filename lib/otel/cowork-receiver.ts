@@ -23,8 +23,7 @@ import { detectIntent } from '@/lib/intent/detect';
 import { getCustomCategories } from '@/lib/intent/custom';
 import { type AlertCheck, saveAlertCheck, startAlertChecks } from '@/lib/alerts/alert-checks';
 import { extractUploadedFilenames, createFileUploadAlerts } from '@/lib/alerts/file-upload-alerts';
-import { isKnownAnthropicSkill, anthropicSkillDescription } from '@/lib/library/known-anthropic-skills';
-import { resolveCodifiedSkillName } from '@/lib/library/codified-skill-name';
+import { registerSkill } from '@/lib/library/register-skill';
 import { CONTENT_PREVIEW_CHARS, CONTENT_FULL_CHARS } from '@/lib/otel/content-limits';
 import { resolveOtelUser } from '@/lib/otel/resolve-user';
 import { recordIngestFailure } from '@/lib/otel/ingest-failure';
@@ -540,16 +539,7 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
               case 'claude_code.skill_activated': {
                 // skill_activated goes to cowork_skill_invocations ONLY — no cowork_messages row.
                 const rawSkillName = getAttr(attrs, 'skill.name') ?? 'custom_skill';
-                // Names on the known-Anthropic allowlist are never normalised
-                // — that check runs on the RAW name first. Otherwise a
-                // marketplace-prefixed name whose bare suffix is a codified
-                // Board skill ("acme-library:x") is stored under the
-                // Board name — see lib/library/codified-skill-name.ts.
-                const anthropicSkill = isKnownAnthropicSkill(rawSkillName);
-                const resolved = anthropicSkill
-                  ? { name: rawSkillName, codified: false }
-                  : await resolveCodifiedSkillName(tx, rawSkillName);
-                const skillName = resolved.name;
+                const skillName = await registerSkill(tx, rawSkillName, 'cowork');
                 await tx.insert(schema.coworkSkillInvocations).values({
                   id: uuidv4(),
                   user_id: resolvedUserId,
@@ -559,33 +549,6 @@ export async function processOtlpLogs(payload: unknown): Promise<ProcessResult> 
                   prompt_id: promptId,
                   occurred_at: occurredAt,
                 });
-                // Auto-register in the library so the board shows real counts.
-                // Known Anthropic-bundled skills (docx, xlsx, ...) auto-publish — same
-                // treatment as an Anthropic marketplace connector above — since there's no
-                // real org owner to claim them; everything else lands unclaimed as usual.
-                const nowSec = Math.floor(Date.now() / 1000);
-                if (anthropicSkill) {
-                  // Its built-in description fills an entry that has none; an admin's own wording stays.
-                  await tx.insert(schema.skillLibraryEntries).values({
-                    name: skillName, type: 'skill', surface: 'cowork',
-                    description: anthropicSkillDescription(skillName),
-                    source: 'anthropic', is_published: 1, created_at: nowSec, updated_at: nowSec,
-                  }).onConflictDoUpdate({
-                    target: schema.skillLibraryEntries.name,
-                    set: {
-                      source: 'anthropic', is_published: 1, updated_at: sql`excluded.updated_at`,
-                      description: sql`COALESCE(${schema.skillLibraryEntries.description}, excluded.description)`,
-                    },
-                  });
-                } else if (!resolved.codified) {
-                  // A codified skill already has its (claimed) Board entry, so
-                  // nothing is registered for it. A plain codified name also
-                  // lands here and is a no-op on the name conflict.
-                  await tx.insert(schema.skillLibraryEntries).values({
-                    name: skillName, type: 'skill', surface: 'cowork',
-                    source: 'org', is_published: 0, created_at: nowSec, updated_at: nowSec,
-                  }).onConflictDoNothing();
-                }
                 result.logsInserted++;
                 break;
               }

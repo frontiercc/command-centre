@@ -318,7 +318,7 @@ The **Developer Pulse** panel, tagged measured, covers the last 30 days against 
 
 A figure that is not captured shows "Not measured" with the reason, never zero; the repositories card, for example, offers to connect GitHub. A link opens Developer Pulse.
 
-Last, **Which skills and connectors are spreading?**, tagged measured, lists the skills or connectors used in the last 30 days, with a switch between the two. Each bar counts the people using it out of all product users, not how often it was used, so one that is spreading stands out. Its change is against the 30 days before, and new entries are marked. A link opens the S&C Board.
+Last, **Which skills and connectors are spreading?**, tagged measured, lists the skills or connectors used in the last 30 days, with a switch between the two. Each bar counts the people using it out of all product users, not how often it was used, so one that is spreading stands out. Its change is against the 30 days before, and new entries are marked. A link opens the S&C Board. Claude holds back some skill names. Where it still named the skill on its model calls, and there is no doubt which one it was, that name is used within about two hours. The rest are counted together as **Skills with no name sent**, which shows how many people used one and no change.
 
 Without any Work Pulse data yet, the dashboard says work appears once Claude has classified it, and shows the Developer Pulse panel on its own. With Work Pulse switched off, only the Developer Pulse panel appears.
 
