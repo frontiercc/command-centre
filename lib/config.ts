@@ -199,6 +199,8 @@ export interface AppConfig {
   codePulseEnabled: boolean;
   codeModelRates: string;
   codeAggregatorLastRun: string;
+  /** When unnamed skill uses were last matched to their names (epoch seconds, job-written). */
+  skillNamesLastRun: string;
   /** Job-written: arrival time the past weeks were last brought up to date from. */
   codeWeeksChangedSince: string;
   /** Job-written: session-stats time the per-product past weeks were last brought up to date from. */
@@ -531,6 +533,7 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   codePulseEnabled: 'code_pulse_enabled',
   codeModelRates: 'code_model_rates',
   codeAggregatorLastRun: 'code_aggregator_last_run',
+  skillNamesLastRun: 'skill_names_last_run',
   codeWeeksChangedSince: 'code_weeks_changed_since',
   codeVendorWeeksChangedSince: 'code_vendor_weeks_changed_since',
   codeAlertCostSpikeEnabled: 'code_alert_cost_spike_enabled',
@@ -974,6 +977,7 @@ export async function getAllConfig(): Promise<AppConfig> {
     codePulseEnabled: resolve('codePulseEnabled', 'true') === 'true',
     codeModelRates: resolve('codeModelRates', '{}'),
     codeAggregatorLastRun: resolve('codeAggregatorLastRun'),
+    skillNamesLastRun: resolve('skillNamesLastRun'),
     codeWeeksChangedSince: resolve('codeWeeksChangedSince'),
     codeVendorWeeksChangedSince: resolve('codeVendorWeeksChangedSince'),
     codeAlertCostSpikeEnabled: resolve('codeAlertCostSpikeEnabled', 'true') === 'true',

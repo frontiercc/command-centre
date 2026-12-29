@@ -442,6 +442,15 @@ async function runCycle(): Promise<void> {
     await runCodeHourlyAggregation();
   });
 
+  // Skills used without their name: hourly, take it from the model calls the skill made.
+  // STARTED, NOT AWAITED: the first run reads everything stored.
+  void startJob('skill_names', 'Skill names', async () => {
+    const { fillSkillNames } = await import('@/lib/library/skill-names');
+    const r = await fillSkillNames();
+    if (!r) return JOB_SKIPPED;
+    if (r.named) console.log(`[Scheduler] Skill names: ${r.named} of ${r.looked} found`);
+  });
+
   // Use Cases incremental tracker — cadence-configurable (default hourly)
   await runJob('use_case_tracker', 'Use case tracker', async () => {
     await runUseCaseTrackerJob();

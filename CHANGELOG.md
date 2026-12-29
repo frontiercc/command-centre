@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.8 (2026-12-29)
+
+- Bug fix. Skills that arrived without a name now show their real name where Claude sent it.
+
 ## 1.10.7 (2026-12-29)
 
 - Bug fixes. Some figures will change, because they now count more accurately.
