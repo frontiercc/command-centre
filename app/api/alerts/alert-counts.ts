@@ -5,9 +5,10 @@
 // The list (getAlerts) stops at 500 rows, so every count the pages show is
 // read here with SQL instead of from the length of a list.
 
-import { eq, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
+import { departmentMembersSql } from '@/lib/pulse/department-members';
 import { ALERT_CATEGORIES, typesForCategory } from '@/lib/alerts/categories';
 
 export interface AlertCountRow {
@@ -20,12 +21,11 @@ export interface AlertCountRow {
 export async function countAlertsByStatusAndType(department?: string): Promise<AlertCountRow[]> {
   const db = await getTypedClient();
   const a = schema.alerts;
-  const u = schema.users;
   const base = db
     .select({ status: a.status, alert_type: a.alert_type, count: sql<number | string>`count(*)` })
     .from(a);
   const rows = department
-    ? await base.leftJoin(u, eq(a.user_id, u.id)).where(eq(u.department, department)).groupBy(a.status, a.alert_type)
+    ? await base.where(sql`${a.user_id} IN (${departmentMembersSql(department)})`).groupBy(a.status, a.alert_type)
     : await base.groupBy(a.status, a.alert_type);
   return rows.map(r => ({ status: r.status ?? '', alert_type: r.alert_type, count: Number(r.count) }));
 }

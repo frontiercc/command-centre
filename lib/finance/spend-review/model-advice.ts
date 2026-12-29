@@ -62,6 +62,18 @@ export function movePricing(current: string, usage: TokenUsage | undefined, rate
   };
 }
 
+/**
+ * Whether the price list has a clearly cheaper model (SAVE_MAX_COST_RATIO) from the same vendor for
+ * everyday work: a research, law or cyber model never counts.
+ */
+export function cheaperModelExists(model: string, rates: ModelRates): boolean {
+  const priceOf = (m: string) => { const r = rates[m] ?? rates[normalizeModelId(m)]; return r ? modelPrice(r) : null; };
+  const price = priceOf(model);
+  if (price === null) return false;
+  return Object.keys(rates).some(m => modelVendor(m) === modelVendor(model) && !OPENAI_SPECIALIST_MODELS.has(m)
+    && priceOf(m)! > 0 && priceOf(m)! <= price * SAVE_MAX_COST_RATIO);
+}
+
 export function savingWorthIt(saving: number | null, workSpendUsd: number | null): boolean {
   if (saving === null || saving < MIN_SAVE_FLOOR_USD) return false;
   return saving >= MIN_SAVE_USD || (workSpendUsd !== null && workSpendUsd > 0 && saving >= workSpendUsd * MIN_SAVE_SHARE);

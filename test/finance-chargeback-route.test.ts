@@ -206,10 +206,23 @@ describe('GET /api/finance/chargeback/export', () => {
     buildChargebackMock.mockReturnValue({ ...report, unallocated: { totalUsd: 1, users: [user('(unknown)', 1), user('Cara', 0, { unpricedOnly: true }), user('Dan', 0)] } });
     const { GET } = await import('../app/api/finance/chargeback/export/route');
     const lines = (await (await GET(makeRequest('/api/finance/chargeback/export?period=2026-03'))).text()).split('\n');
-    expect(lines).toContain('Unallocated,No person on it,1.00,0.00,1.00');
-    expect(lines).toContain('Unallocated,Cara,,,');
-    expect(lines).toContain('Unallocated,Dan,0.00,0.00,0.00');
-    expect(lines).toContain('TOTAL,,3.00,0.50,3.50');
+    expect(lines).toContain('Unallocated,No person on it,1.00,0.00,1.00,,Open,Yes');
+    expect(lines).toContain('Unallocated,Cara,,,,,Open,No');
+    expect(lines).toContain('Unallocated,Dan,0.00,0.00,0.00,,Open,No');
+    expect(lines).toContain('TOTAL,,3.00,0.50,3.50,,Open,Yes');
+  });
+
+  it('gives each centre\'s GL code, and says when the month is not finished or is closed', async () => {
+    const report = buildChargebackMock('2026-03');
+    const withCode = { ...report, costCentres: [{ ...report.costCentres[0], code: 'GL-100' }] };
+    const { GET } = await import('../app/api/finance/chargeback/export/route');
+    const csv = async (period: string) => (await (await GET(makeRequest(`/api/finance/chargeback/export?period=${period}`))).text()).split('\n');
+    buildChargebackMock.mockReturnValue(withCode);
+    const running = await csv(new Date().toISOString().slice(0, 7));
+    expect(running[0]).toBe('Cost Centre,User,Code USD,Cowork USD,Total USD,GL Code,Month status,Includes estimated spend');
+    expect(running).toContain('Legal,Alice,2.00,0.50,2.50,GL-100,"Open, month not finished",Yes');
+    buildChargebackMock.mockReturnValue({ ...withCode, status: 'closed' });
+    expect(await csv('2026-03')).toContain('Legal,Alice,2.00,0.50,2.50,GL-100,Closed,Yes');
   });
 
   it('returns 404 when the feature flag is off', async () => {

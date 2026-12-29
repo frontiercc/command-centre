@@ -17,6 +17,7 @@ import { getConfigValue } from '@/lib/config';
 import { grantPage, roleCacheKey, sessionCan } from '@/lib/auth/nav-access';
 import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
 import { getTypedClient } from '@/lib/db/client';
+import { shownCapabilityBody, shownPromptPreview } from '@/lib/pulse/capability-prompt';
 import { readPersonDepartments } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { weekStart, weekStarts } from '@/lib/pulse/period';
@@ -251,7 +252,9 @@ async function buildCio(session: Awaited<ReturnType<typeof getAdminSession>>, se
   const capabilityLog = capabilityRows.map(r => ({
     ...r,
     department: departments.get(r.user_id ?? '') ?? null,
-    ...(r.user_id && promptVisible.has(r.user_id) ? {} : { body: null, content_preview: null }),
+    ...(r.user_id && promptVisible.has(r.user_id)
+      ? { body: shownCapabilityBody(r.body), content_preview: shownPromptPreview(r.content_preview) }
+      : { body: null, content_preview: null }),
   }));
   // Whether this viewer is shown prompt text: recorded by the request on every visit, kept or not.
   const promptRead = promptVisible.size > 0;

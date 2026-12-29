@@ -196,9 +196,10 @@ export default function AiBriefing({ refreshKey, coversBoth = false }: { refresh
 
           {/* Risk score */}
           <div className="p-3 border-t lg:border-t-0 lg:border-l border-[#F2F2F2] flex flex-col items-center justify-center gap-2.5">
-            <span className="text-[13px] text-[#666666]">Organisation risk</span>
+            <span className="flex items-center gap-2 text-[13px] text-[#666666]">Organisation risk <Tag tone="judged">Claude&apos;s opinion</Tag></span>
             <RiskGauge score={data.risk_score} tone={riskTone} />
             <span><Pill tone={riskTone}><span className="capitalize">{data.risk_label}</span>&nbsp;risk</Pill></span>
+            {data.risk_reasoning && <p className="m-0 text-[13px] leading-5 text-[#666666] text-center">{data.risk_reasoning}</p>}
           </div>
         </div>
       </Panel>

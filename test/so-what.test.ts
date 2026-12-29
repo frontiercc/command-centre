@@ -11,7 +11,10 @@ import {
   hireCard, backfillCard, buildSoWhat, followUpSentence, refusalFor,
   standardJobCard, expandCard, rarelyUsedCard, keyPeopleCard, measureSentence, type CardFigures,
 } from '@/lib/pulse/code/so-what';
+import type { HardlyUsed } from '@/lib/pulse/hardly-used';
 import type { DecisionRecord } from '@/lib/pulse/code/decision-log';
+
+const hardly = (over: Partial<HardlyUsed>): HardlyUsed => ({ page: 'code', vendor: 'claude', people: 150, claudeSeats: 150, costAMonth: null, days: 90, ...over });
 
 const NOW = 1_700_000_000;
 const DAY = 86400;
@@ -48,7 +51,7 @@ describe('See the work behind this', () => {
     expect(hireCard(team(), 1, undefined, NOW).link).toBe('/pulse/code/dept?dept=Engineering');
     expect(backfillCard(team(), undefined, NOW).link).toBe('/pulse/code/dept?dept=Engineering');
     expect(keyPeopleCard({ department: 'R&D', people: 10, holders: 2, share: 0.72 }, undefined, NOW).link).toBe('/pulse/code/coaching?department=R%26D');
-    expect(rarelyUsedCard({ people: 5, costAMonth: null, days: 90 }, undefined, NOW).link).toBeNull();
+    expect(rarelyUsedCard(hardly({ people: 5 }), undefined, NOW).link).toBeNull();
     expect(expandCard([{ month: '2023-10', people: 6, reached: 4, weeksToHalf: 3 }], undefined, NOW)!.link).toBeNull();
     expect(standardJobCard({
       workType: 'debugging', label: 'Debugging', people: 8, deepPeople: 4, shallowPeople: 4, deepMinutes: 10, shallowMinutes: 20, hoursAMonth: 5, compared: ['claude_code'], onlyIn: null, shallowByTool: {}, shallowOverall: 20,
@@ -113,18 +116,21 @@ describe('the hiring card', () => {
     expect(c.buttons).toEqual({ hold: 'Coach first', go: 'Hire anyway' });
   });
 
-  it('approves them when there is no gap left to close', () => {
+  it('recommends nothing when there is no gap to close: it cannot see how much work there is', () => {
     const c = hireCard(team({ deepEach: 10, shallowEach: 12 }), 2, undefined, NOW);
-    expect(c.headline).toBe('Engineering asked for 2 hires. Approve them.');
-    expect(c.recommended).toBe('go');
-    expect(c.buttons.go).toBe('Approve the hires');
+    expect(c.headline).toBe('Engineering asked for 2 hires. There is no gap to coach.');
+    expect(c.body).toContain('This page cannot see whether the team has too much work.');
+    expect(c.recommended).toBe('none');
+    expect(c.buttons).toEqual({ go: 'Approve the hires', hold: 'Hold' });
   });
 
   it('is honest when the gap covers only part of the request', () => {
     // Six behind by ten each, against twenty each, is three people against five asked for.
     const c = hireCard(team(), 5, undefined, NOW);
-    expect(c.headline).toBe('Engineering asked for 5 hires. Hire 2, and coach the 6 first.');
+    expect(c.headline).toBe('Engineering asked for 5 hires. Coach the 6 first.');
     expect(c.body.join(' ')).toContain('short of the 5 asked for');
+    expect(c.body).toContain('This page cannot see whether the team has too much work.');
+    expect(c.recommended).toBe('hold');
   });
 
   it('answers nothing, and offers no decision, when the team cannot be read', () => {
@@ -178,10 +184,29 @@ describe('the backfill card', () => {
     expect(c.recommended).toBe('hold');
   });
 
-  it('says replace them when nothing in how the team works would make it up', () => {
+  it('recommends nothing when closing the gap would not make it up', () => {
     const c = backfillCard(team({ deepEach: 10, shallowEach: 12 }), undefined, NOW);
-    expect(c.headline).toBe('Someone has left Engineering. Replace them.');
-    expect(c.recommended).toBe('go');
+    expect(c.headline).toBe('Someone has left Engineering. There is no gap to coach.');
+    expect(c.recommended).toBe('none');
+    expect(c.buttons).toEqual({ go: 'Replace them', hold: 'Hold' });
+    const small = backfillCard(team({ deep: 4, shallow: 3, deepEach: 11, shallowEach: 10 }), undefined, NOW);
+    expect(small.headline).toBe('Someone has left Engineering. Coaching the others would not cover the work.');
+    expect(small.recommended).toBe('none');
+  });
+});
+
+describe('a decision saved while the page still said Approve', () => {
+  it('keeps what it recommended then, whatever the card says now', () => {
+    const g = team({ deepEach: 10, shallowEach: 12 });
+    const saved = { card: 'hire', department: 'Engineering', recommended: 'go', chosen: 'hold', headline: 'x', note: null, decidedBy: 'a', decidedAt: NOW - DAY, lookAgainAt: NOW + DAY, figures: {} } as unknown as DecisionRecord;
+    const c = hireCard(g, 2, saved, NOW);
+    expect(c.recommended).toBe('none');
+    expect(c.decided).toMatchObject({ recommended: 'go', chosen: 'hold' });
+    // The team has a gap now, or has lost it since: the words stay the ones chosen from that day.
+    expect(hireCard(team(), 2, saved, NOW).buttons).toEqual({ go: 'Approve the hires', hold: 'Hold' });
+    expect(hireCard(g, 2, { ...saved, recommended: 'hold' }, NOW).buttons.hold).toBe('Coach first');
+    expect(backfillCard(g, { ...saved, recommended: 'hold' }, NOW).buttons).toEqual({ hold: 'Coach first', go: 'Replace anyway' });
+    expect(backfillCard(team(), saved, NOW).buttons).toEqual({ go: 'Replace them', hold: 'Hold' });
   });
 });
 
@@ -291,17 +316,35 @@ describe('the cards the page finds on its own', () => {
   });
 
   it('never shows a cost for people who hardly use it unless a seat price is set', () => {
-    const without = rarelyUsedCard({ people: 150, costAMonth: null, days: 90 }, undefined, NOW);
+    const without = rarelyUsedCard(hardly({}), undefined, NOW);
     expect(without.body.join(' ')).toContain('no seat price is set');
-    const withPrice = rarelyUsedCard({ people: 150, costAMonth: 6000, days: 90 }, undefined, NOW);
+    const withPrice = rarelyUsedCard(hardly({ costAMonth: 6000 }), undefined, NOW);
     expect(withPrice.body.join(' ')).toContain('an estimated $6,000 a month');
+    // Nobody among them uses Claude: no Claude seat is mentioned, priced or not.
+    const noClaude = rarelyUsedCard(hardly({ vendor: 'openai', claudeSeats: 0 }), undefined, NOW);
+    expect(noClaude.body.join(' ')).not.toContain('seat');
+    expect(noClaude.headline).toContain('ChatGPT or Codex');
+  });
+
+  it('says which tool they tried, and that every product was counted', () => {
+    const c = rarelyUsedCard(hardly({ vendor: 'all', people: 1, claudeSeats: 1 }), undefined, NOW);
+    expect(c.headline).toBe('Decide what to do about 1 person who has hardly used any AI tool.');
+    expect(c.body[0]).toBe('1 person has used a coding tool at some point, and had fewer than two sessions in any AI tool in the last 90 days.');
+  });
+
+  it('never compares a count made the older way with this one', () => {
+    const old: DecisionRecord = { chosen: 'go', recommended: 'go', decidedBy: 'a', decidedAt: NOW - 40 * DAY, note: null, lookAgainAt: NOW - DAY,
+      figures: { measure: { label: 'x', value: 40, unit: '', lowerIsBetter: true } } } as unknown as DecisionRecord;
+    expect(rarelyUsedCard(hardly({}), old, NOW).decided?.followUp?.sentence).toContain('cannot be compared');
+    const fresh = { ...old, figures: { measure: rarelyUsedCard(hardly({ people: 300 }), undefined, NOW).measure } } as unknown as DecisionRecord;
+    expect(rarelyUsedCard(hardly({}), fresh, NOW).decided?.followUp?.sentence).toContain('from 300 to 150');
   });
 
   it('names no one on the key-person card', () => {
     const c = keyPeopleCard({ department: 'Engineering', people: 10, holders: 2, share: 0.72 }, undefined, NOW);
     expect(c.headline).toBe('Spread what two people in Engineering know.');
     expect(c.body.join(' ')).toContain('72% of the Delegated work or Frontier delegation done by the 10 people in Engineering who use Claude Code');
-    expect(c.caption).toContain('named on the team');
+    expect(c.caption).toBe('Counted from sessions over the last 30 days.');
   });
 
   it('shows at most five found cards, under whatever was asked', () => {
@@ -312,7 +355,7 @@ describe('the cards the page finds on its own', () => {
       finds: {
         jobs: [job, { ...job, workType: 'bugfix', label: 'Fixing defects' }, { ...job, workType: 'refactor', label: 'Restructuring code' }],
         waves: [wave],
-        rarelyUsed: { people: 150, costAMonth: null, days: 90 },
+        rarelyUsed: hardly({}),
         keyPeople: [{ department: 'Engineering', people: 10, holders: 1, share: 0.8 }],
       },
       nowS: NOW,

@@ -28,6 +28,7 @@ import type {
   MeasuredBreakdownItem,
   Surface,
 } from '@/lib/finance/model-efficiency';
+import { PREMIUM_SHARE_MIN } from '@/lib/finance/model-efficiency/flag-limits';
 import { formatModelLabel } from '@/lib/pulse/code/model-label';
 import { Panel, Tag, Pill, T, Segmented, Notice, Muted, SubHead, cx, LOAD_FAILED } from '@/components/precision/ui';
 import { compactTokens, tokensText } from '@/lib/ui/tokens';
@@ -78,7 +79,7 @@ export function shadeForModel(model: string, modelOrder: string[]): string {
 
 interface ReviewChip {
   label: string;
-  tone: 'warn' | 'neutral' | 'good';
+  tone: 'warn' | 'neutral';
 }
 
 function reviewChipFor(activity: ActivityRow, belowVolumeKeys: Set<string>): ReviewChip {
@@ -94,7 +95,7 @@ function reviewChipFor(activity: ActivityRow, belowVolumeKeys: Set<string>): Rev
   if (activity.key === 'unclassified') {
     return { label: 'Classifier gap', tone: 'neutral' };
   }
-  return { label: 'Efficient', tone: 'good' };
+  return { label: 'Not flagged', tone: 'neutral' };
 }
 
 function ModelSpendBar({ activity, modelOrder }: { activity: ActivityRow; modelOrder: string[] }) {
@@ -218,7 +219,7 @@ export function OpportunityCard({ activity }: { activity: ActivityRow }) {
           )}
         </p>
       ) : (
-        <p className="m-0 text-[13px] text-[#8F8F8F]">Concentration only</p>
+        <p className="m-0 text-[13px] text-[#8F8F8F]">No cheaper model was used for this work, so no saving is estimated.</p>
       )}
     </div>
   );
@@ -486,6 +487,12 @@ export default function ModelEfficiencySection({ period, month }: {
             ))}
             {report.modelOrder.length > 0 && <span>most expensive first</span>}
             <span className="sm:ml-auto">Measured spend, model mix and cache usage for this period.</span>
+          </div>
+
+          <div className="px-4 pb-3">
+            <Muted>
+              Worth reviewing: {fmtPct(PREMIUM_SHARE_MIN)} or more of the spend was on the dearest model used, and a cheaper one exists. Price only, not quality.
+            </Muted>
           </div>
 
           {report.unpricedModels.length > 0 && (

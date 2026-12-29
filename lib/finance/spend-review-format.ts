@@ -61,14 +61,24 @@ export function sessionsFact(w: { sessions: number; activeSecs: number | null; f
 
 /**
  * How sure a route is, best first: a save colleagues' results back up, then an untested trial
- * (price alone), then routes with no saving figure (a step up, a tool, long conversations).
+ * (price alone), then routes with no saving figure (a tool, long conversations), then a step up
+ * to a dearer model, so it leads only where there is nothing else.
  * A proven save always outranks a trial, whatever the trial's (bigger, untested) saving.
  */
 export function routeRank(r: { kind: string; direction?: string; estSavingUsd: number | null }): number {
   if (r.kind === 'model' && r.direction === 'save' && r.estSavingUsd !== null) return 0;
   if (r.kind === 'model' && r.direction === 'trial' && r.estSavingUsd !== null) return 1;
-  return 2;
+  return isStepUp(r) ? 3 : 2;
 }
+
+/** A move to a dearer model: worth knowing, but never a saving. */
+export const isStepUp = (r: { kind: string; direction?: string }): boolean => r.kind === 'model' && r.direction === 'step_up';
+
+type Routed = { topRoute?: { kind: string; direction?: string } | null };
+/** Whether a person has a route that could cost less. A step up leads only when it is all they have. */
+export const couldCostLess = (p: Routed): boolean => !!p.topRoute && !isStepUp(p.topRoute);
+/** How many do: FinOps's Where to save, and Spend Review's figure, list and filter. */
+export const peopleWhoCouldSave = (people: Routed[]): number => people.filter(couldCostLess).length;
 
 /** Whole US dollars with separators ("$2,266"); a non-zero amount under a dollar reads "under $1". */
 export function usdWhole(n: number): string {

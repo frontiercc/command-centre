@@ -42,6 +42,8 @@ export interface AppConfig {
   retentionLastResult: string;
   sessionCleanupLastRun: string;
   anomalyDetectionLastRun: string;
+  /** The daily AI check has read events up to here (epoch seconds, job-written). */
+  anomalyDetectionCheckedTo: string;
   retentionErrorDays: number;
   retentionCodeDays: number;
   retentionAlertsDays: number;
@@ -433,6 +435,7 @@ export const CONFIG_KEYS: Record<keyof AppConfig, string> = {
   retentionLastResult: 'retention_last_result',
   sessionCleanupLastRun: 'session_cleanup_last_run',
   anomalyDetectionLastRun: 'anomaly_detection_last_run',
+  anomalyDetectionCheckedTo: 'anomaly_detection_checked_to',
   retentionErrorDays: 'retention_error_days',
   retentionCodeDays: 'retention_code_days',
   retentionAlertsDays: 'retention_alerts_days',
@@ -868,6 +871,7 @@ export async function getAllConfig(): Promise<AppConfig> {
     retentionLastRun: resolve('retentionLastRun'),
     retentionLastResult: resolve('retentionLastResult'),
     anomalyDetectionLastRun: resolve('anomalyDetectionLastRun'),
+    anomalyDetectionCheckedTo: resolve('anomalyDetectionCheckedTo'),
     retentionErrorDays: parseInt(resolve('retentionErrorDays', '90'), 10),
     retentionCodeDays: parseInt(resolve('retentionCodeDays', '90'), 10),
     retentionAlertsDays: parseInt(resolve('retentionAlertsDays', '90'), 10),

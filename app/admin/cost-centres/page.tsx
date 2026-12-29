@@ -38,6 +38,7 @@ export default function CostCentresAdminPage() {
   const [creating, setCreating] = useState(false);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [codeValue, setCodeValue] = useState('');
   const [renaming, setRenaming] = useState(false);
   const { showToast } = useToast();
 
@@ -90,6 +91,7 @@ export default function CostCentresAdminPage() {
   const startRename = (centre: CostCentre) => {
     setRenamingId(centre.id);
     setRenameValue(centre.name);
+    setCodeValue(centre.code ?? '');
   };
 
   const cancelRename = () => {
@@ -103,26 +105,25 @@ export default function CostCentresAdminPage() {
     if (!name) return;
     setRenaming(true);
     try {
-      // GOTCHA: renameCentre overwrites `code` from the request body — round-trip
-      // the centre's existing code here or the GL code is silently nulled.
+      // renameCentre saves both: a blank code clears it.
       const res = await fetch('/api/finance/cost-centres', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'renameCentre', id: centre.id, name, code: centre.code ?? undefined }),
+        body: JSON.stringify({ action: 'renameCentre', id: centre.id, name, code: codeValue.trim() || undefined }),
       });
       if (res.status === 409) {
         showToast('A cost centre with that name already exists', 'error');
       } else if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        showToast(d.error || 'Failed to rename cost centre', 'error');
+        showToast(d.error || 'Failed to save cost centre', 'error');
       } else {
-        showToast('Cost centre renamed', 'success');
+        showToast('Cost centre saved', 'success');
         setRenamingId(null);
         setRenameValue('');
         await load();
       }
     } catch {
-      showToast('Failed to rename cost centre', 'error');
+      showToast('Failed to save cost centre', 'error');
     } finally {
       setRenaming(false);
     }
@@ -214,6 +215,7 @@ export default function CostCentresAdminPage() {
 
         <p className="m-0 text-[14px] text-[#666666]">
           Unmapped departments are billed under their own name. Group several departments by pointing them at one centre.
+          A change here also moves the spend of every past month that isn&apos;t closed; closed months stay as they were.
         </p>
 
         {/* Section 1: Cost centres */}
@@ -236,10 +238,21 @@ export default function CostCentresAdminPage() {
                           if (e.key === 'Escape') cancelRename();
                         }}
                         autoFocus
-                        aria-label="New cost centre name"
+                        aria-label="Cost centre name"
                         className={cx(B.input, 'flex-1 min-w-[160px]')}
                       />
-                      <GlCode code={centre.code} />
+                      <input
+                        type="text"
+                        value={codeValue}
+                        onChange={e => setCodeValue(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') handleRename(centre);
+                          if (e.key === 'Escape') cancelRename();
+                        }}
+                        placeholder="GL code"
+                        aria-label="GL code"
+                        className={cx(B.input, 'w-36 font-mono')}
+                      />
                       <button
                         type="button"
                         onClick={() => handleRename(centre)}
@@ -269,7 +282,7 @@ export default function CostCentresAdminPage() {
                           onClick={() => startRename(centre)}
                           className={B.secondary}
                         >
-                          Rename
+                          Edit
                         </button>
                         <button
                           type="button"

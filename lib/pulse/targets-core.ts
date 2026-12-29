@@ -33,6 +33,8 @@ export interface TargetRow {
 }
 
 export const MIN_FIRST_TIME_ANSWERS = 20;
+/** The hardly-used figure in words, wherever it shows. */
+export const USED_ONCE_LABEL = 'Used it only once, of the people who used it';
 
 /** Pure: a saved percentage as a target: null for 0 (no target), `blankDefault` for blank, nonsense or out of range. */
 export function parseTargetPct(raw: unknown, blankDefault: number | null = null): number | null {
@@ -70,7 +72,7 @@ export function buildTargetRows(input: {
   }
   if (t.hardlyUsedPct !== null) {
     rows.push({
-      key: 'hardly_used', label: 'People who used it only once',
+      key: 'hardly_used', label: USED_ONCE_LABEL,
       value: input.hardlyUsedShare, targetPct: t.hardlyUsedPct, kind: 'ceiling', status: status(input.hardlyUsedShare, t.hardlyUsedPct, 'ceiling'),
     });
   }

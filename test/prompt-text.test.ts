@@ -3,6 +3,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { cleanPromptText, stripIdentity, SCHEDULED_TASK_PREAMBLE } from '@/lib/usecases/prompt-text';
+import { shownCapabilityBody, shownPromptPreview } from '@/lib/pulse/capability-prompt';
+import { STRIPPED_MARKER } from '@/lib/retention/marker';
 
 describe('cleanPromptText', () => {
   it('drops Cowork\'s system text and keeps the person\'s words', () => {
@@ -23,6 +25,24 @@ describe('cleanPromptText', () => {
 
   it('drops a wrapper that was opened and cut off by the storage cap', () => {
     expect(cleanPromptText('check the totals <system-reminder>This session can reach the device and then the text was cut')).toBe('check the totals');
+  });
+
+  it('drops a wrapper cut off inside its opening tag', () => {
+    expect(cleanPromptText('fix it <artifact-view-context artifact="https://claude.ai/very/long')).toBe('fix it');
+  });
+
+  it('cleans a stored capability for show: the person\'s words only, and no prompt line when none are left', () => {
+    const flagged = 'Tier 3 session flagged as a potential new capability.';
+    const cut = '<artifact-view-context artifact="a1">\n{"context":{"x":"y"}}\n(The JSON line above is';
+    expect(shownCapabilityBody(`${flagged} Prompt: "${cut}"`)).toBe(flagged);
+    expect(shownCapabilityBody(`${flagged} Prompt: "<system-reminder>x</system-reminder>\nbuild a "deal" tracker"`)).toBe(`${flagged} Prompt: "build a "deal" tracker"`);
+    expect(shownCapabilityBody(`Prompt: "${cut}"`)).toBeNull();
+    expect(shownCapabilityBody('Tier 3 Analysis session flagged. Awaiting admin review.')).toBe('Tier 3 Analysis session flagged. Awaiting admin review.');
+    expect(shownCapabilityBody(null)).toBeNull();
+    expect(shownPromptPreview(cut)).toBeNull();
+    // What retention removed is still said to be removed.
+    expect(shownPromptPreview(STRIPPED_MARKER)).toBe(STRIPPED_MARKER);
+    expect(shownCapabilityBody(`${flagged} Prompt: "${STRIPPED_MARKER}"`)).toBe(flagged);
   });
 
   it('returns empty for a redacted prompt or one that was only a wrapper', () => {

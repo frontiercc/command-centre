@@ -245,7 +245,7 @@ A report is generated on request by an administrator, manager or viewer, who cho
 
 - the chosen sections;
 - up to 50 stored daily usage snapshots;
-- the twenty most recent alerts in the report's scope (the selected department, where one is chosen), each with its title, explanation, the person's display name (or email address where no name is set) and the evidence recorded with it.
+- how many alerts raised in the report's period are still on record, by status, and the twenty most recent of them (for the selected department, where one is chosen), each with its title, explanation, the person's display name (or email address where no name is set) and the evidence recorded with it.
 
 For a personal-data alert, that evidence includes up to 200 characters of the matched prompt or reply opening as received, unmasked. For an intent alert, it includes the model's assessment, which can quote the prompt. Both are removed from the alert when retention removes the prompt.
 

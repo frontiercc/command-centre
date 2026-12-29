@@ -32,6 +32,12 @@ describe('buildGovernanceNarrative at-risk sentence', () => {
     expect(text).toContain('Recruiting Screener has had no matching activity for 2 completed weeks');
     expect(text).not.toContain('0 weeks');
   });
+  it('names every at-risk bet, or the first three and how many more', () => {
+    const at = (title: string, quietWeeks: number, ownerDisplayName: string | null = null) => bet({ id: title, title, quietWeeks, ownerDisplayName });
+    expect(buildGovernanceNarrative([at('Drafting', 2, 'Lisa'), at('Screening', 1)])).toContain(
+      '2 at-risk bets: Drafting has had no matching activity for 2 completed weeks, owner Lisa; Screening has had no matching activity for 1 completed week.');
+    expect(buildGovernanceNarrative(['A', 'B', 'C', 'D', 'E'].map(t => at(t, 0)))).toContain('5 at-risk bets: A is at risk; B is at risk; C is at risk; and 2 more.');
+  });
   it('never claims a quiet length it cannot count', () => {
     const text = buildGovernanceNarrative([bet({ series: [4, null], quietWeeks: 0 })]);
     expect(text).toContain('Recruiting Screener is at risk');

@@ -39,7 +39,7 @@ import { schema } from '@/lib/db/schema';
 import { insertAlert } from '@/lib/db/queries';
 import { isBedrockProvider } from '@/lib/bedrock/settings';
 import { JOB_CATALOG, jobLabel } from '@/lib/health/job-catalog';
-import { planSilenceAlerts, silenceSettingsFrom, type SilenceSurface } from '@/lib/alerts/telemetry-silence';
+import { planSilenceAlerts, silenceSettingsFrom, type SilenceSettings, type SilenceSurface } from '@/lib/alerts/telemetry-silence';
 import { OPENAI_SOURCES } from '@/lib/openai/sources';
 import { readOpenAiLastArrivals } from '@/lib/health/openai-arrivals';
 
@@ -157,7 +157,17 @@ export function planSystemHealthAlerts(rows: JobRunRow[], nowS: number, { viaBed
  * raised for a source that has not sent data, nor while the OpenAI sync is
  * paused (openaiSyncPaused): nothing arrives then by design.
  */
-async function readSilenceSurfaces(): Promise<SilenceSurface[]> {
+/** The silence rule's settings, for the alert and for Data quality alike. */
+export async function readSilenceSettings(): Promise<SilenceSettings> {
+  const { getConfigValue } = await import('@/lib/config');
+  return silenceSettingsFrom({
+    hours: await getConfigValue('telemetrySilenceHours'),
+    timeZone: await getConfigValue('telemetrySilenceTimezone'),
+    workHours: await getConfigValue('telemetrySilenceWorkHours'),
+  });
+}
+
+export async function readSilenceSurfaces(): Promise<SilenceSurface[]> {
   const client = await getTypedClient();
   const cm = schema.coworkMessages;
   const com = schema.codeOtelMetrics;
@@ -229,11 +239,7 @@ export async function runSystemHealthAlerts(nowS: number = Math.floor(Date.now()
       explanation: `The stored value of ${k} cannot be decrypted with this server's CCC_ENCRYPTION_KEY, so that integration is not working. Re-enter it on the admin page, or restore the key it was saved with.`,
     });
   }
-  const settings = silenceSettingsFrom({
-    hours: await getConfigValue('telemetrySilenceHours'),
-    timeZone: await getConfigValue('telemetrySilenceTimezone'),
-    workHours: await getConfigValue('telemetrySilenceWorkHours'),
-  });
+  const settings = await readSilenceSettings();
   planned.push(...planSilenceAlerts(await readSilenceSurfaces(), nowS, settings));
   let raised = 0;
   for (const p of planned) {

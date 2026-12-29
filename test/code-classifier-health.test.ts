@@ -76,6 +76,11 @@ async function runSpec(): Promise<void> {
     await seedClassification({ session_id: 'c', status: 'classified', tier: 3, confidence: 1.0 });
     const d = await getTierDistribution();
     expect(d).toEqual({ tier1: 1, tier2: 0, tier3: 2 });
+    // A script's runs are stamped tier 1 at full confidence by a rule: in neither chart.
+    await client.insert(schema.codeSessionStats).values({ session_id: 'bot', user_id: 'u1', first_at: NOW, last_at: NOW, computed_at: NOW });
+    await client.insert(schema.codeSessionClassifications).values({ session_id: 'bot', user_id: 'u1', work_type: 'automated', tier: 1, confidence: 1, classifier_model: 'rule:automated', status: 'classified', classified_at: NOW, provisional: 0 });
+    expect(await getTierDistribution()).toEqual({ tier1: 1, tier2: 0, tier3: 2 });
+    expect((await getConfidenceHistogram()).reduce((a, b) => a + b, 0)).toBe(3);
     await clearAll();
 
     // ── confidence histogram buckets by 0.1, with 1.0 in the top bucket ─────
@@ -93,7 +98,9 @@ async function runSpec(): Promise<void> {
     await seedClassification({ session_id: 'ok', status: 'classified', tier: 1, confidence: 0.9 });
     await seedClassification({ session_id: 'f1', status: 'failed', tier: 1, confidence: 0, error: 'boom', classified_at: 100 });
     await seedClassification({ session_id: 'f2', status: 'failed', tier: 1, confidence: 0, error: 'bang', classified_at: 200 });
+    await client.insert(schema.users).values({ id: 'u1', email: 'u1@test.local', display_name: 'Ana Reyes' }).onConflictDoUpdate({ target: schema.users.id, set: { display_name: 'Ana Reyes' } });
     const f = await getCurrentFailures(10);
+    expect(f[0].user).toBe('Ana Reyes');
     expect(f.map(r => r.session_id)).toEqual(['f2', 'f1']);
     await clearAll();
 

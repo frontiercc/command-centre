@@ -31,7 +31,10 @@ interface HealthData {
   queueDepth: number;
   tierDist: TierDay[];
   confidenceHist: ConfBucket[];
+  /** The newest 50. */
   failures: FailureRow[];
+  /** Every failed classification: what Retry resets. */
+  failedTotal: number;
   modelLog: ModelRow[];
 }
 
@@ -166,9 +169,9 @@ export default function HealthTab() {
         />
         <Figure label="Classified (30 days)" value={totalClassified.toLocaleString()} />
         <Figure
-          label="Failed (pending retry)"
-          value={data.failures.length.toLocaleString()}
-          tone={data.failures.length > 0 ? 'bad' : 'neutral'}
+          label="Failed"
+          value={data.failedTotal.toLocaleString('en-GB')}
+          tone={data.failedTotal > 0 ? 'bad' : 'neutral'}
         />
         <Figure label="Models used" value={data.modelLog.length.toLocaleString()} />
       </Strip>
@@ -252,7 +255,7 @@ export default function HealthTab() {
       {/* Failure log */}
       <Panel
         title="Failure log"
-        subtitle={`${data.failures.length}`}
+        subtitle={data.failedTotal > data.failures.length ? `The newest ${data.failures.length} of ${data.failedTotal.toLocaleString('en-GB')}` : `${data.failures.length}`}
         right={
           <>
             {retryMsg && <SaveMsg msg={retryMsg} ok={retryMsg !== 'Retry failed.'} />}
@@ -263,7 +266,7 @@ export default function HealthTab() {
                 disabled={retrying}
                 className={B.secondary}
               >
-                {retrying ? 'Resetting…' : `Retry all ${data.failures.length} failed`}
+                {retrying ? 'Resetting…' : `Retry all ${data.failedTotal.toLocaleString('en-GB')} failed`}
               </button>
             )}
           </>
@@ -345,7 +348,7 @@ interface GovernanceHealthData {
     queue_review_latency: { median_hours: number | null; score: number | null };
     alert_acknowledgment: { rate: number | null };
     queue_health: { pending_now: number; score: number | null };
-    reviewer_spread: { distinct_reviewers: number; score: number | null };
+    reviewer_spread: { distinct_reviewers: number | null; score: number | null };
   };
 }
 
@@ -382,15 +385,16 @@ function GovernanceHealthSection() {
       flush
     >
       <p className="m-0 px-4 py-3 text-[13px] text-[#666666] leading-5">
-        Automated score for governance quality, derived entirely from observable system activity.
-        Combines queue review latency, alert acknowledgment rate, backlog health, and reviewer spread.
+        From 0 to 1, over the last 30 days: how long new ways of working wait to be confirmed or dismissed, the share
+        of alerts raised that have been resolved, how many are waiting for review now, and how many different people
+        have reviewed them.
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-t border-[#F2F2F2] [&>*+*]:border-t sm:[&>*+*]:border-t-0 sm:[&>*+*]:border-l [&>*]:border-[#F2F2F2]">
         {[
-          { label: 'Queue latency', value: gov.components.queue_review_latency.median_hours !== null ? `${gov.components.queue_review_latency.median_hours.toFixed(0)}h median` : 'No data' },
-          { label: 'Alert acknowledgment', value: gov.components.alert_acknowledgment.rate !== null ? `${Math.round(gov.components.alert_acknowledgment.rate * 100)}%` : 'No alerts' },
-          { label: 'Queue backlog', value: `${gov.components.queue_health.pending_now} pending` },
-          { label: 'Reviewer spread', value: `${gov.components.reviewer_spread.distinct_reviewers} reviewer${gov.components.reviewer_spread.distinct_reviewers === 1 ? '' : 's'}` },
+          { label: 'Time to review', value: gov.components.queue_review_latency.median_hours !== null ? `${gov.components.queue_review_latency.median_hours.toFixed(0)}h median` : 'No data' },
+          { label: 'Alerts resolved', value: gov.components.alert_acknowledgment.rate !== null ? `${Math.round(gov.components.alert_acknowledgment.rate * 100)}%` : 'No alerts' },
+          { label: 'Waiting for review', value: String(gov.components.queue_health.pending_now) },
+          { label: 'People reviewing', value: gov.components.reviewer_spread.distinct_reviewers === null ? 'Not measured yet' : `${gov.components.reviewer_spread.distinct_reviewers} reviewer${gov.components.reviewer_spread.distinct_reviewers === 1 ? '' : 's'}` },
         ].map(c => (
           <div key={c.label} className="px-4 py-3 flex flex-col gap-0.5">
             <span className="text-[13px] text-[#666666]">{c.label}</span>

@@ -6,12 +6,12 @@ import { withThinkingOff } from '@/lib/anthropic/thinking';
 import { v4 as uuidv4 } from 'uuid';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
-import { getAllConfig } from '@/lib/config';
+import { getAllConfig, getConfigValue, setConfigValue } from '@/lib/config';
 import { extractText, stripCodeFences } from '@/lib/anthropic/constants';
 import { getCoreAiModel } from '@/lib/anthropic/model';
 import { queueAiCall } from '@/lib/ingestion/scheduler';
 import { getClient } from '@/lib/anthropic/ai/client';
-import { formatDataForAnalysis } from '@/lib/anthropic/ai/anomaly-data';
+import { formatDataForAnalysis, summariseSnapshots } from '@/lib/anthropic/ai/anomaly-data';
 import { buildAnomalySystemPrompt } from '@/lib/anthropic/ai/anomaly-prompt';
 import { replaceUserIdsWithNames } from '@/lib/alerts/person-label';
 import { getOpenAiActivityByPerson } from '@/lib/openai/activity-by-person';
@@ -22,7 +22,6 @@ import {
   getRecentChatMessages,
   getSnapshotsForPeriod,
   insertAlert,
-  getLatestAlertTimestamp,
   hasRecentAlertForUserAndType,
 } from '@/lib/db/queries';
 
@@ -42,23 +41,21 @@ export async function runAnomalyDetection(): Promise<AnomalyAlert[]> {
                      config.riskAlertAdoptionEnabled || config.riskAlertRiskEnabled;
   if (!anyEnabled) return [];
 
-  // ── Watermark: only analyse events newer than the last alert ──
-  const watermark = await getLatestAlertTimestamp(); // epoch seconds, 0 if no alerts
+  // ── Watermark: only events since this check last finished ──
+  // Its own time, never an alert's: another check's alert says nothing about what this one has read.
+  const startedS = Math.floor(Date.now() / 1000);
+  const watermark = parseInt(await getConfigValue('anomalyDetectionCheckedTo') || '', 10) || startedS - 86400;
+  const checked = () => setConfigValue('anomalyDetectionCheckedTo', String(startedS - 1)); // what arrives later in this same second is read next time
 
-  const complianceEvents = (await getRecentComplianceEvents(100))
-    .filter(e => e.occurred_at > watermark);
-  const otelEvents = (await getRecentOtelEvents(100))
-    .filter(e => e.occurred_at > watermark);
-  // Filter snapshots by watermark too — convert epoch to date string
-  const watermarkDate = watermark > 0
-    ? new Date(watermark * 1000).toISOString().split('T')[0]
-    : null;
-  const snapshots = (await getSnapshotsForPeriod(7))
-    .filter(s => !watermarkDate || s.snapshot_date > watermarkDate);
-  const coworkMessages = (await getRecentCoworkMessages(100))
-    .filter(m => m.occurred_at > watermark);
-  const chatMessages = (await getRecentChatMessages(50))
-    .filter(m => m.occurred_at > watermark);
+  // By when each event reached Command Centre: one that arrives late through a sync is still read.
+  const complianceEvents = await getRecentComplianceEvents(100, watermark);
+  const otelEvents = await getRecentOtelEvents(100, watermark);
+  // Anthropic's daily figures arrive a day or more late, so the last two days are read again.
+  const snapshotsFrom = new Date((watermark - 2 * 86400) * 1000).toISOString().split('T')[0];
+  const week = await getSnapshotsForPeriod(7);
+  const snapshots = week.some(s => s.snapshot_date >= snapshotsFrom) ? summariseSnapshots(week) : null;
+  const coworkMessages = await getRecentCoworkMessages(100, watermark);
+  const chatMessages = await getRecentChatMessages(50, watermark);
   // Each person's OpenAI tokens and reply counts (numbers only, no text): the
   // token figures the detector lacked for Codex and ChatGPT. Sent whole (the
   // 24-hour and 7-day figures are what make a spike readable), and counted as
@@ -66,8 +63,9 @@ export async function runAnomalyDetection(): Promise<AnomalyAlert[]> {
   const openAiActivity = await getOpenAiActivityByPerson();
   const openAiNew = openAiActivity.some(a => a.last_at > watermark);
 
-  if (complianceEvents.length === 0 && otelEvents.length === 0 && snapshots.length === 0
+  if (complianceEvents.length === 0 && otelEvents.length === 0 && !snapshots
       && coworkMessages.length === 0 && chatMessages.length === 0 && !openAiNew) {
+    await checked();
     return [];
   }
 
@@ -76,9 +74,9 @@ export async function runAnomalyDetection(): Promise<AnomalyAlert[]> {
   const client = await getClient();
   const anomalySystemPrompt = await buildAnomalySystemPrompt();
   const coreModel = await getCoreAiModel();
-  const message = await queueAiCall(() => client.messages.create(withThinkingOff({
+  const ask = () => queueAiCall(() => client.messages.create(withThinkingOff({
     model: coreModel,
-    max_tokens: 4096,
+    max_tokens: 8192, // room for the 20 alerts it may return
     system: anomalySystemPrompt,
     messages: [
       {
@@ -88,9 +86,32 @@ export async function runAnomalyDetection(): Promise<AnomalyAlert[]> {
     ],
   })));
 
-  const responseText = extractText(message);
-
-  const rawAlerts = parseAlertResponse(responseText);
+  // A failure that would come back the same with the same data moves the time on before it is
+  // reported, so it is recorded once and tomorrow's run reads new activity. Any other (network, rate
+  // limit, a setting to put right) leaves the time where it was, and the same activity is tried again.
+  const giveUp = async (why: string, cause?: unknown): Promise<never> => {
+    await checked();
+    throw new Error(`The daily AI check failed: ${why}. The activity since the check before it was not checked.`, { cause });
+  };
+  let rawAlerts: AnomalyAlert[] | null = null;
+  let why = '';
+  for (let attempt = 0; attempt < 2 && rawAlerts === null; attempt++) {
+    let message: Awaited<ReturnType<typeof ask>>;
+    try {
+      message = await ask();
+    } catch (err) {
+      const status = (err as { status?: unknown } | null)?.status;
+      if (status === 413 || (err instanceof Error && /too long/i.test(err.message))) return giveUp('the request was too long for Claude', err);
+      throw err;
+    }
+    if (message.stop_reason === 'refusal') return giveUp('Claude declined to answer');
+    if (message.stop_reason === 'max_tokens') why = "Claude's reply was cut off for length";
+    else {
+      rawAlerts = parseAlertResponse(extractText(message));
+      why = "Claude's reply could not be read";
+    }
+  }
+  if (rawAlerts === null) return giveUp(`${why}, twice`);
 
   // ── Belt-and-braces: filter by enabled alert types (LLM may ignore prompt instructions) ──
   const enabledTypes = new Set<string>();
@@ -102,7 +123,7 @@ export async function runAnomalyDetection(): Promise<AnomalyAlert[]> {
 
   // Every user id the model was shown, for replacing ids it writes into text.
   const dataUserIds = new Set<string>(
-    [...complianceEvents, ...otelEvents, ...snapshots, ...coworkMessages, ...chatMessages, ...openAiActivity]
+    [...complianceEvents, ...otelEvents, ...(snapshots?.changed ?? []), ...coworkMessages, ...chatMessages, ...openAiActivity]
       .map(r => (r as { user_id?: string | null }).user_id)
       .filter((x): x is string => !!x),
   );
@@ -144,10 +165,12 @@ export async function runAnomalyDetection(): Promise<AnomalyAlert[]> {
     persisted.push(alert);
   }
 
+  await checked();
   return persisted;
 }
 
-function parseAlertResponse(text: string): AnomalyAlert[] {
+/** The alerts in the reply, or null when it cannot be read. */
+function parseAlertResponse(text: string): AnomalyAlert[] | null {
   try {
     const parsed = JSON.parse(stripCodeFences(text));
 
@@ -163,7 +186,7 @@ function parseAlertResponse(text: string): AnomalyAlert[] {
     return [];
   } catch {
     console.error(`[AI] Failed to parse anomaly response (${text.length} characters)`);
-    return [];
+    return null;
   }
 }
 

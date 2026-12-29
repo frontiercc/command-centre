@@ -76,7 +76,7 @@ export async function getAvgSessionsPerWeek(): Promise<{ cowork: number; code: n
   return { cowork, code, chat: chatAvg };
 }
 
-export async function getRecentCoworkMessages(limit: number = 100): Promise<Array<{
+export async function getRecentCoworkMessages(limit: number = 100, receivedAfter?: number): Promise<Array<{
   user_id: string | null;
   surface: string;
   /** Which product the event came from (Claude Cowork, Claude Code, ChatGPT Chat, ChatGPT Work, Codex). */
@@ -101,7 +101,8 @@ export async function getRecentCoworkMessages(limit: number = 100): Promise<Arra
     })
     .from(cm)
     // Claude Chat prompts (surface 'chat') come through getRecentChatMessages.
-    .where(or(isNull(cm.surface), sql`${cm.surface} <> 'chat'`))
+    .where(and(or(isNull(cm.surface), sql`${cm.surface} <> 'chat'`),
+      receivedAfter === undefined ? undefined : sql`COALESCE(${cm.ingested_at}, ${cm.occurred_at}) > ${receivedAfter}`))
     .orderBy(desc(cm.occurred_at))
     .limit(limit);
   return rows as Array<{ user_id: string | null; surface: string; product: string; message_type: string; flagged: number; flag_reason: string | null; occurred_at: number }>;

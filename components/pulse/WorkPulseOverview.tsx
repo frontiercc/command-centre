@@ -20,8 +20,10 @@ import type { ActNextItem, DeptProcessBoxItem } from '@/components/pulse/ActNext
 import { depthColumns, depthDirection, depthSentence, DepthChart, DepthSwitch, type DepthWindow, type TierWeek } from '@/components/pulse/DepthChart';
 import { deepWords, tierNamesOr, type TierNames } from '@/lib/pulse/tier-names';
 import { FAMILY_LABEL, PRODUCT_FAMILY, PRODUCT_LABEL, type WorkProduct } from '@/lib/pulse/cowork/products';
+import { timesAsLong } from '@/lib/pulse/times-as-long';
 import { NEW_WAYS_OF_WORKING } from '@/lib/pulse/cowork/coaching-words';
 import type { Vendor } from '@/lib/dashboard/vendor';
+import { useSessionAccess } from '@/components/shared/useSessionRole';
 
 const AMBER = '#DC8A00';
 const words = (v: number) => (v < 0.15 ? `${Math.round(v * 100)}%` : shareWords(v));
@@ -59,15 +61,19 @@ export const linkCls = 'text-[#1F6F8B] font-medium hover:underline';
 /* ── 2: Use cases to act on next ───────────────────────────────── */
 
 export function UseCasesNext({ boxes, items, failed = false }: { boxes: DeptProcessBoxItem[]; items: ActNextItem[]; failed?: boolean }) {
-  type Row = { key: string; title: string; detail: string; kind: string; reach: number; href: string; action: string };
+  type Row = { key: string; title: string; detail: string; kind: string; reach: number; href: string | null; action: string };
+  // Each link shows only to someone whose role opens the page behind it.
+  const access = useSessionAccess();
+  const canUseCases = access.can('usecases.overview');
+  const canCoach = (access.role === 'admin' || access.role === 'manager') && access.can('pulse.dept');
   const rows: Row[] = [
     ...boxes.flatMap(b => b.suggestions.map(s => ({
       key: `p-${s.id}`, title: s.title,
       detail: `${b.department}${(s as { people?: number | null }).people ? ` · ${(s as { people?: number | null }).people} people repeat it` : ''}`,
-      kind: 'PROCESS TO REVIEW', reach: (s as { people?: number | null }).people ?? 1, href: '/use-cases', action: 'Review',
+      kind: 'PROCESS TO REVIEW', reach: (s as { people?: number | null }).people ?? 1, href: canUseCases ? '/use-cases' : null, action: 'Review',
     }))),
     ...items.filter(i => i.type === 'coaching').map((i, n) => ({
-      key: `c-${n}`, title: i.title, detail: i.detail, kind: 'COACHING', reach: i.reach, href: i.href, action: 'See who',
+      key: `c-${n}`, title: i.title, detail: i.detail, kind: 'COACHING', reach: i.reach, href: canCoach ? i.href : null, action: 'See who',
     })),
   ].sort((a, b) => b.reach - a.reach);
   if (rows.length === 0) return (
@@ -89,10 +95,12 @@ export function UseCasesNext({ boxes, items, failed = false }: { boxes: DeptProc
           <span className="w-5 h-5 rounded-full bg-[#EEF4F6] text-[11px] font-bold flex items-center justify-center" style={{ color: DASH }}>{i + 1}</span>
           <span className="min-w-0 truncate"><span className="font-semibold text-[#0A0A0A]">{r.title}</span> <span className="text-[#777777]">· {r.detail}</span></span>
           <span className="text-[10px] font-semibold text-[#4D4D4D] bg-[#F2F2F2] rounded-[3px] px-1.5 py-px justify-self-start">{r.kind}</span>
-          <Link href={r.href} className={`${linkCls} text-right`}>{r.action}</Link>
+          {r.href ? <Link href={r.href} className={`${linkCls} text-right`}>{r.action}</Link> : <span />}
         </div>
       ))}
-      {rows.length > shown.length && <div className="mt-1.5 text-[13px]"><Link href="/use-cases" className={linkCls}>and {rows.length - shown.length} more in Use Cases</Link></div>}
+      {rows.length > shown.length && <div className="mt-1.5 text-[13px]">{canUseCases
+        ? <Link href="/use-cases" className={linkCls}>and {rows.length - shown.length} more in Use Cases</Link>
+        : <span className="text-[#777777]">and {rows.length - shown.length} more</span>}</div>}
     </Frame>
   );
 }
@@ -161,8 +169,10 @@ export function DeptRealWork({ rows, floorPct, names }: { rows: Array<{ dept: st
   const below = floor === null ? [] : rows.filter(r => r.share < floor);
   const top = rows[0];
   const list = (xs: string[]) => (xs.length <= 1 ? xs[0] ?? '' : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-  const answer = below.length === 0
-    ? <>Every department is above your floor of {words(floor ?? 0)} tasks being {deep}. <b>{top.dept}</b> does the most.</>
+  const answer = !floor
+    ? <><b>{top.dept}</b> does the most.</>
+    : below.length === 0
+    ? <>Every department is at or above your floor of {words(floor)} tasks being {deep}. <b>{top.dept}</b> does the most.</>
     : below.length <= 3
       ? <><b>{list(below.map(b => b.dept))}</b> {below.length === 1 ? 'is' : 'are'} below your floor of {words(floor!)}. {top.dept} does the most.</>
       : <><b>{below.length} of {rows.length}</b> departments are below your floor of {words(floor!)}. {top.dept} does the most.</>;
@@ -172,14 +182,14 @@ export function DeptRealWork({ rows, floorPct, names }: { rows: Array<{ dept: st
       judged
       period="Last 4 weeks"
       answer={answer}
-      note={<>Each bar is the share of the department&apos;s tasks that were {deep}.{floor !== null ? ` The dashed line is your floor, set in Admin → System; departments below it are amber.` : ''} <Link href="/pulse/dept" className={linkCls}>See every department and its people</Link></>}
+      note={<>Each bar is the share of the department&apos;s tasks that were {deep}.{floor ? ` The dashed line is your floor, set in Admin → System; departments below it are amber.` : ''} <Link href="/pulse/dept" className={linkCls}>See every department and its people</Link></>}
     >
       {rows.map(r => {
         const isBelow = floor !== null && r.share < floor;
         return (
           <div key={r.dept} className="grid grid-cols-[minmax(0,120px)_minmax(0,1fr)_40px] gap-2.5 items-center py-[3px] text-[13px]">
             <span className="truncate text-[#333333]">{r.dept}</span>
-            <Track value={r.share} colour={isBelow ? AMBER : DASH} floor={floor} />
+            <Track value={r.share} colour={isBelow ? AMBER : DASH} floor={floor || null} />
             <span className={`text-right tabular-nums ${isBelow ? 'font-semibold text-[#B54708]' : 'text-[#0A0A0A]'}`}>{Math.round(r.share * 100)}%</span>
           </div>
         );
@@ -200,13 +210,13 @@ export function Produced({ output, human, loading = false }: { output: SessionOu
   const shown = kinds.slice(0, 5);
   const ratio = human?.ratio ?? null;
   const h = (m: number) => Math.round(m / 60).toLocaleString('en-GB');
-  const times = ratio === null ? null : ratio >= 1.8 && ratio < 2.5 ? 'about twice as long' : ratio >= 2.5 && ratio < 3.5 ? 'about three times as long' : `about ${Math.round(ratio)} times as long`;
+  const times = ratio === null ? null : timesAsLong(ratio, human?.byProduct ? 'AI' : 'Claude');
   return (
     <Frame
       title="What did the work produce?"
       tag={times ? 'Includes an estimate' : undefined}
       period="Last quarter"
-      answer={<>{output.rate === null ? 'Not measured yet.' : <><b>{cap(words(output.rate))}</b> {output.rate >= 1 ? '' : 'of the '}sessions produced a file.</>}{times ? <> By hand, the same work would have taken <b>{times}</b>.</> : null}</>}
+      answer={<>{output.rate === null ? 'Not measured yet.' : <><b>{cap(words(output.rate))}</b> {output.rate >= 1 ? '' : 'of the '}sessions produced a file.</>}{times && human ? <> For the {human.sessions.toLocaleString('en-GB')} sessions with a by-hand estimate, the work would have taken <b>{times}</b> by hand.</> : null}</>}
       note={<>A session produced a file when Claude saved, sent or published one, in Claude Chat when a reply made an artifact or a file, and in ChatGPT when a reply listed a file.{times ? ' The by-hand time is Claude’s estimate.' : ''}</>}
     >
       {ratio !== null && human && (
@@ -292,6 +302,10 @@ interface Candidate { id: number; title: string; detected_at: number; department
 export function NewWaysOfWorking({ confirmedTotal, confirmedRecent, vendor }: { confirmedTotal: number | null; confirmedRecent: number; vendor: Vendor }) {
   const [list, setList] = useState<Candidate[] | null | 'failed'>(null);
   const [busy, setBusy] = useState<number | null>(null);
+  // The list holds everyone's for an admin and only the viewer's own for anyone else.
+  const access = useSessionAccess();
+  const everyones = access.role === 'admin';
+  const canQueue = access.can('admin.pulse');
   const load = () => fetch(`/api/pulse/capabilities?vendor=${vendor}`).then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then(d => setList(Array.isArray(d?.candidates) ? d.candidates : 'failed')).catch(() => setList('failed'));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [vendor]);
@@ -309,7 +323,7 @@ export function NewWaysOfWorking({ confirmedTotal, confirmedRecent, vendor }: { 
     <Frame
       title="New ways of working"
       answer={<>
-        {list.length > 0 ? <><b>{list.length.toLocaleString('en-GB')}</b> {list.length === 1 ? 'is' : 'are'} waiting for your review.</> : <>Nothing is waiting for review.</>}
+        {list.length > 0 ? <><b>{list.length.toLocaleString('en-GB')}</b> {everyones ? '' : 'of yours '}{list.length === 1 ? 'is' : 'are'} waiting for your review.</> : everyones ? <>Nothing is waiting for review.</> : <>None of yours is waiting for review.</>}
         {' '}{confirmedRecent === 0 ? 'None were' : `${confirmedRecent.toLocaleString('en-GB')} ${confirmedRecent === 1 ? 'was' : 'were'}`} confirmed in the last 30 days.
       </>}
       note={NEW_WAYS_OF_WORKING}
@@ -330,7 +344,7 @@ export function NewWaysOfWorking({ confirmedTotal, confirmedRecent, vendor }: { 
         </>
       )}
       <div className="mt-1.5 text-[13px]">
-        {oldest.length > 3 && <><Link href="/admin/pulse?tab=overview" className={linkCls}>and {oldest.length - 3} more</Link> · </>}
+        {oldest.length > 3 && <>{canQueue ? <Link href="/admin/pulse?tab=overview" className={linkCls}>and {oldest.length - 3} more</Link> : <span className="text-[#777777]">and {oldest.length - 3} more</span>} · </>}
         <Link href="#capability-log" className={linkCls}>{(confirmedTotal ?? 0).toLocaleString('en-GB')} confirmed in all</Link>
       </div>
     </Frame>

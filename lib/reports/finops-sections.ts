@@ -11,6 +11,7 @@
 // immutable snapshot against it. Reports run over an arbitrary start/end. We
 // therefore resolve the month containing the report's END date and say so in
 // the output rather than silently implying the figures match the report window.
+import { includesEstimate } from '@/lib/finance/estimated';
 import { partMonthNote } from '@/lib/finance/months';
 import { buildChargeback, type ChargebackReport, type SurfaceSpend } from '@/lib/finance/chargeback';
 import { peopleIn, unmatchedUsd } from '@/lib/finance/unmatched';
@@ -104,6 +105,7 @@ Cache efficiency: ${pct(r.cacheEfficiency.ratio)} of input-side tokens served fr
 function dataQualityNotes(report: ChargebackReport, effs: ModelEfficiencyReport[]): string {
   const notes: string[] = [];
 
+  if (includesEstimate(report)) notes.push('- Claude Code spend is **estimated**: measured tokens at list price. Treat it as visibility, not billing.');
   if (report.estimated) {
     notes.push(
       '- Some spend is **estimated**: provider-decorated model IDs (Bedrock or Vertex) are priced at Anthropic list rates, which differ from actual provider billing. Treat these figures as visibility, not billing.',
@@ -204,7 +206,7 @@ export function renderFinopsSection(
 
 ${scopeNote}
 
-**Total attributed spend: ${usd(report.grandTotalUsd)}**${report.estimated ? ' (partly estimated; see data quality below)' : ''}${report.vendors ? `: Claude ${usd(report.vendors.claudeUsd)}, OpenAI ${usd(report.vendors.openaiUsd)}` : ''}
+**Total attributed spend: ${usd(report.grandTotalUsd)}**${includesEstimate(report) ? ' (partly estimated; see data quality below)' : ''}${report.vendors ? `: Claude ${usd(report.vendors.claudeUsd)}, OpenAI ${usd(report.vendors.openaiUsd)}` : ''}
 
 ### Spend by surface
 

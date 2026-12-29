@@ -13,6 +13,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { latestRunStart } from '@/lib/pulse/code/vendor-view';
 import { rawAll } from '@/lib/db/raw';
+import { departmentMembersSql } from '@/lib/pulse/department-members';
 
 export interface CodeDeptMember {
   user_id: string;
@@ -58,9 +59,8 @@ interface RawDeptMemberRow {
  * only appeared if they had Code activity in the aggregation window — a 5-person
  * department where one person used Claude Code recently showed a single member.
  *
- * The roster is the union of both department-resolution paths CCC uses (and that
- * the aggregator uses for the dept rollup): `users.department` and
- * `admin_users.department → linked_cowork_user_id`. Each member LEFT JOINs their
+ * Everyone counts in one department, as in the aggregator's department rows
+ * (lib/pulse/department-members.ts). Each member LEFT JOINs their
  * latest user-scope `code_metrics`, so members with no recent Code activity still
  * appear with null/zero metrics instead of being dropped.
  */
@@ -80,11 +80,7 @@ export async function getCodeDeptMembers(
             COALESCE(cm.input_tokens, 0)  AS input_tokens,
             COALESCE(cm.output_tokens, 0) AS output_tokens
      FROM (
-       SELECT id, display_name, email FROM users WHERE department = ${dept}
-       UNION
-       SELECT u.id, u.display_name, u.email
-         FROM admin_users au JOIN users u ON u.id = au.linked_cowork_user_id
-        WHERE au.department = ${dept}
+       SELECT id, display_name, email FROM users WHERE id IN (${departmentMembersSql(dept)})
      ) roster
      LEFT JOIN (
        SELECT scope_id, MAX(id) AS max_id FROM ${source.table}

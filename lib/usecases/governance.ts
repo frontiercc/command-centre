@@ -191,14 +191,18 @@ export function buildGovernanceNarrative(bets: GovernanceBet[]): string {
   }
 
   if (atRisk.length > 0) {
-    const b = atRisk[0];
-    const owner = b.ownerDisplayName ? `, owner ${b.ownerDisplayName}` : '';
     // Quiet time is the run of completed weeks with no matching activity, not
     // the time since the lifecycle changed (that read "quiet for 0 weeks").
-    const quiet = b.quietWeeks > 0
-      ? `has had no matching activity for ${b.quietWeeks} completed ${b.quietWeeks === 1 ? 'week' : 'weeks'}`
-      : 'is at risk';
-    parts.push(`${atRisk.length} at-risk ${atRisk.length === 1 ? 'bet' : 'bets'}: ${b.title} ${quiet}${owner}.`);
+    const say = (b: GovernanceBet) => {
+      const quiet = b.quietWeeks > 0
+        ? `has had no matching activity for ${b.quietWeeks} completed ${b.quietWeeks === 1 ? 'week' : 'weeks'}`
+        : 'is at risk';
+      return `${b.title} ${quiet}${b.ownerDisplayName ? `, owner ${b.ownerDisplayName}` : ''}`;
+    };
+    // Every one is named, or the first three and how many more.
+    const named = atRisk.slice(0, 3).map(say);
+    if (atRisk.length > 3) named.push(`and ${atRisk.length - 3} more`);
+    parts.push(`${atRisk.length} at-risk ${atRisk.length === 1 ? 'bet' : 'bets'}: ${named.join('; ')}.`);
   }
   if (parts.length > 0) return parts.join(' ');
   // Nothing adopted or at risk: every bet is piloting or not seen, and the ones nobody is doing are named.

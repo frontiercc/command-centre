@@ -191,12 +191,16 @@ export async function readWorkSessions(opts: { since: number; until?: number; ve
   return out;
 }
 
-/** How many conversations each person had in the window, on every platform the vendor covers. */
+/**
+ * How many times each person used it in the window, on every platform the vendor covers: their
+ * conversations or the different days they typed, whichever is more, so one long conversation picked
+ * up again on another day is not a single use.
+ */
 export async function readSessionsPerPerson(opts: { since: number; until?: number; vendor: Vendor }): Promise<Map<string, number>> {
   const client = await getTypedClient();
   const until = opts.until ?? Number.MAX_SAFE_INTEGER;
   const rows = await rawAll<{ user_id: string; sessions: number | string }>(client, sql`
-    SELECT cm.user_id, COUNT(DISTINCT cm.session_id) AS sessions
+    SELECT cm.user_id, GREATEST(COUNT(DISTINCT cm.session_id), COUNT(DISTINCT cm.occurred_at / 86400)) AS sessions
     FROM cowork_messages cm
     WHERE cm.message_type = 'cowork_user_message' AND ${isWorkPulseSurface(sql`cm.surface`, true)}
       AND cm.session_id IS NOT NULL AND cm.user_id IS NOT NULL

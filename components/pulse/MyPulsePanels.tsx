@@ -20,6 +20,7 @@ import {
 } from '@/components/pulse/DepthChart';
 import { PERIOD_SHAPE, type MyPeriod, type PulsePeriod } from '@/lib/pulse/period-shape';
 import type { Vendor } from '@/lib/dashboard/vendor';
+import { timesAsLong } from '@/lib/pulse/times-as-long';
 import { deepWords, DeepWords, tierList, tierNamesOr, type TierNames } from '@/lib/pulse/tier-names';
 import { NEW_WAYS_OF_WORKING } from '@/lib/pulse/cowork/coaching-words';
 import { humanTimeKindLabel } from '@/components/pulse/HumanTimeCard';
@@ -50,12 +51,12 @@ export type DrillKind = 'realwork' | 'tasks' | 'capabilities' | 'humantime';
 
 /* ── The period switch, shared by the strip ───────────────────── */
 
-export function PeriodSwitch({ period, onPeriod }: { period: PulsePeriod; onPeriod: (p: PulsePeriod) => void }) {
+export function PeriodSwitch({ period, onPeriod, labels }: { period: PulsePeriod; onPeriod: (p: PulsePeriod) => void; /** Where a page's periods are its own. */ labels?: Partial<Record<PulsePeriod, string>> }) {
   return (
     <span className="inline-flex border border-[#EAEAEA] rounded-[8px] overflow-hidden bg-white">
       {(['week', 'month', 'quarter'] as const).map(p => (
         <button key={p} type="button" onClick={() => onPeriod(p)} className={`text-[12px] px-2 py-0.5 ${p === period ? 'bg-[#F2F2F2] text-[#0A0A0A] font-medium' : 'bg-white text-[#666666]'}`}>
-          {PERIOD_SHAPE[p].label}
+          {labels?.[p] ?? PERIOD_SHAPE[p].label}
         </button>
       ))}
     </span>
@@ -83,8 +84,9 @@ export function WorkPanel({ q, product, who, period, onPeriod, onDrill, drill, r
   // A department's page sets its share beside the rest of the organisation's; a person's page
   // sets their count beside their department's per-person average.
   const pct = (v: number) => `${Math.round(v * 100)}%`;
-  const deptLine = r.orgShare !== undefined
-    ? (r.orgShare === null || r.all === 0
+  // Nothing judged here: there is nothing to compare, so no comparison is made.
+  const deptLine = r.all === 0 ? undefined : r.orgShare !== undefined
+    ? (r.orgShare === null
       ? 'Not enough work judged elsewhere yet to compare.'
       : `${pct(r.now / r.all)} of ${who.name}'s tasks are ${deep}, against ${pct(r.orgShare)} across the rest of the organisation.`)
     : r.deptAverage === null ? 'No department average yet.'
@@ -112,11 +114,14 @@ export function WorkPanel({ q, product, who, period, onPeriod, onDrill, drill, r
             question={`People doing ${deep} work`}
             value={`${num(q.people.deep)} of ${num(q.people.active)}`}
             unit="people"
-            sub={q.people.active > q.people.deep
-              ? `${num(q.people.active - q.people.deep)} only did ${t.t1.toLowerCase()} work`
-              : 'everyone active did some'}
-            notMeasured={q.people.active === 0 ? `Nobody active ${shape.label.toLowerCase()}` : undefined}
-            todo="Counts people with any classified task in the period."
+            sub={[
+              q.people.adminOnly > 0 ? `${num(q.people.adminOnly)} only did ${t.t1.toLowerCase()} work` : null,
+              q.people.tooLittle > 0 ? `${num(q.people.tooLittle)} had too few judged tasks to tell` : null,
+              q.people.elsewhere > 0 ? `${num(q.people.elsewhere)} did it in another product` : null,
+              q.people.deactivated > 0 ? `${num(q.people.deactivated)} since deactivated` : null,
+            ].filter(Boolean).join(', ') || 'everyone with judged tasks did some'}
+            notMeasured={q.people.active === 0 ? `No judged tasks ${shape.label.toLowerCase()}` : undefined}
+            todo="Out of the people with any judged task in the period."
           />
         )}
         <QuestionCard
@@ -187,10 +192,7 @@ export function ByHandPanel({ h, who, onSeeSessions, tool = 'Claude', surface = 
     </Frame>
   );
   const whose = who.you ? 'your work' : `${who.name}'s work`;
-  const longer = h.ratio === null ? null
-    : h.ratio >= 1.8 && h.ratio < 2.5 ? 'about twice as long'
-      : h.ratio >= 2.5 && h.ratio < 3.5 ? 'about three times as long'
-        : h.ratio >= 1.2 ? `about ${Math.round(h.ratio)} times as long` : null;
+  const longer = h.ratio === null ? null : timesAsLong(h.ratio, tool);
   const kinds = [...h.byKind].sort((a, b) => b.humanMinutes - a.humanMinutes).slice(0, 4)
     .map(k => ({ ...k, label: humanTimeKindLabel(k.kind, surface) }));
   // Every session without a row of its own, so the rows add up to the total.
@@ -367,9 +369,12 @@ export interface PersonRow {
   lastActive: number | null;
 }
 
-export function PeoplePanel({ rows, dept, names, thenVsNow }: {
+export function PeoplePanel({ rows, dept, period, product, names, thenVsNow }: {
   rows: PersonRow[];
   dept: string;
+  period: PulsePeriod;
+  /** What the chosen view covers: Claude, ChatGPT, or both. */
+  product: string;
   names?: TierNames;
   /** Each person's share then against now, from the delegation window. */
   thenVsNow?: Map<string, { then: number; now: number; arrow: 'up' | 'flat' | 'down' }>;
@@ -384,6 +389,7 @@ export function PeoplePanel({ rows, dept, names, thenVsNow }: {
   const tiers = tierList(names);
   const top = rows[0];
   const quiet = rows.filter(r => r.all === 0);
+  const when = PERIOD_SHAPE[period].label;
   const since = (s: number | null) => {
     if (!s) return 'not seen';
     const d = Math.floor((Date.now() / 1000 - s) / 86400);
@@ -397,10 +403,10 @@ export function PeoplePanel({ rows, dept, names, thenVsNow }: {
     <Frame
       title={`Who is in ${dept}`}
       judged
-      period={plural(rows.length, 'person', 'people')}
+      period={`${when} · ${product} · ${plural(rows.length, 'person', 'people')}`}
       answer={<>
-        {top.share !== null ? <><b>{top.display_name ?? top.email}</b> has the highest share of {deepWords(names)} work: {Math.round(top.share * 100)}% of their tasks.</> : <>Nobody has classified work in this period.</>}
-        {quiet.length > 0 ? <> {quiet.length === 1 ? `${quiet[0].display_name ?? quiet[0].email} has` : `${num(quiet.length)} people have`} handed over nothing.</> : null}
+        {top.share !== null ? <><b>{top.display_name ?? top.email}</b> has the highest share of {deepWords(names)} work: {Math.round(top.share * 100)}% of their tasks.</> : <>Nobody has judged tasks {when.toLowerCase()}.</>}
+        {top.share !== null && quiet.length > 0 ? <> {quiet.length === 1 ? `${quiet[0].display_name ?? quiet[0].email} has` : `${num(quiet.length)} people have`} no judged tasks {when.toLowerCase()}.</> : null}
       </>}
       note={`${canOpen ? "Click a name to open that person's page. " : ''}Sorted by how much of their work reached the top two tiers.`}
     >
@@ -417,7 +423,7 @@ export function PeoplePanel({ rows, dept, names, thenVsNow }: {
             {canOpen
               ? <Link href={`/pulse/users?userId=${encodeURIComponent(r.id)}`} className="truncate text-[#0A0A0A] hover:text-[#1F6F8B]">{r.display_name ?? r.email}</Link>
               : <span className="truncate text-[#0A0A0A]">{r.display_name ?? r.email}</span>}
-            <span className="text-right tabular-nums text-[#333333]">{r.all > 0 ? `${num(r.deep)} of ${num(r.all)}` : 'not judged'}</span>
+            <span className="text-right tabular-nums text-[#333333]">{r.all > 0 ? `${num(r.deep)} of ${num(r.all)}` : 'none judged'}</span>
             <span>{r.share !== null && <Track value={r.share} />}</span>
             <span className="text-right tabular-nums">{r.share !== null ? `${Math.round(r.share * 100)}%` : ''}</span>
             <span className="text-[12px] whitespace-nowrap" style={{ color: t ? arrowInk[t.arrow] : '#B3B3B3' }}>
@@ -457,7 +463,7 @@ export function ProducedPanel({ q, who, period, uploads }: {
       title={who.you ? 'What you produced' : 'What they produced'}
       period={PERIOD_SHAPE[period].label}
       answer={p.files === 0
-        ? <>No files saved, sent or published, from <b>{plural(p.sessions, 'session', 'sessions')}</b>.</>
+        ? <>No named files recorded, from <b>{plural(p.sessions, 'session', 'sessions')}</b>.</>
         : <><b>{plural(p.files, 'file', 'files')}</b> from {plural(p.sessions, 'session', 'sessions')}{top.length ? <>, mostly {top.join(' and ')}</> : null}.</>}
       note={<>A session produced a file when Claude saved, sent or published one, in Claude Chat when a reply made an artifact or a file, and in ChatGPT when a reply listed a file.{uploads && uploads.sessions > 0 ? ` ${num(uploads.sessions)} ${uploads.sessions === 1 ? 'session had' : 'sessions had'} documents brought in, ${plural(uploads.files, 'file', 'files')} in all.` : ''}</>}
     >

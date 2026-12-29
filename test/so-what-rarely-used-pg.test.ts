@@ -1,8 +1,8 @@
 // Copyright 2026 Lee James
 // SPDX-License-Identifier: Apache-2.0
 
-// So What's "used it once and hardly since": the count is the same as reading every prompt ever
-// stored (the old query, kept here as the reference), in each vendor view, and the "ever used"
+// Work Pulse So What's "hardly used it": activity in every product counts, deactivated people and
+// new starters are left out, a Claude seat is priced only for people who use Claude, and the "ever used"
 // look-up uses the per-vendor indexes from migration 0056 rather than reading all history.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { Pool } from 'pg';
@@ -26,33 +26,20 @@ async function prompt(user: string, session: string, daysAgo: number, surface: s
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [id, session, user, type, surface, source, `prompt ${id}`, NOW - daysAgo * DAY]);
 }
 
-/** The old query: every Work Pulse prompt ever stored, grouped by person. */
-async function reference(vendor: 'all' | 'claude' | 'openai'): Promise<number> {
-  const row = await sql.get<{ people: number }>(`
-    SELECT COUNT(*) AS people FROM (
-      SELECT cm.user_id, COUNT(DISTINCT CASE WHEN cm.occurred_at >= ? THEN cm.session_id END) AS recent
-      FROM cowork_messages cm
-      WHERE cm.message_type = 'cowork_user_message' AND cm.user_id IS NOT NULL
-        AND (cm.surface IN ('cowork', 'chat') OR cm.surface IS NULL) AND ${vendorClause(vendor, 'cm.')}
-      GROUP BY cm.user_id
-    ) q WHERE q.recent < 2`, [NOW - 90 * DAY]);
-  return row!.people;
-}
-
 beforeAll(async () => {
   const t = await createTestDatabase();
   sql = t.sql;
   cleanup = t.cleanup;
   pool = (t.client as unknown as { $client: Pool }).$client;
 
-  const people = ['steady', 'lapsed', 'once', 'gpt-steady', 'gpt-once', 'both', 'dev', 'nobody'];
-  for (const p of people) await sql.run(`INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)`, [p, `${p}@test.local`, p]);
+  const people = ['steady', 'lapsed', 'once', 'gpt-steady', 'gpt-once', 'both', 'dev', 'nobody', 'left'];
+  for (const p of people) await sql.run(`INSERT INTO users (id, email, display_name, first_seen_at, deactivated_at) VALUES (?, ?, ?, ?, ?)`, [p, `${p}@test.local`, p, NOW - 400 * DAY, p === 'left' ? NOW - DAY : null]);
   // Claude, two recent sessions: not counted.
   await prompt('steady', 's1', 5, 'cowork', 'otel');
   await prompt('steady', 's2', 10, 'chat', 'compliance');
-  // Claude, busy long ago, nothing lately: counted.
+  // Claude, busy long ago, nothing lately: counted in All and Claude.
   for (let i = 0; i < 5; i++) await prompt('lapsed', `l${i}`, 200 + i, 'cowork', 'otel');
-  // Claude, one recent session: counted.
+  // First used it three days ago: too new to count.
   await prompt('once', 'o1', 3, 'chat', 'compliance');
   await prompt('once', 'o1', 3, 'chat', 'compliance');
   // ChatGPT, two recent sessions: not counted.
@@ -60,10 +47,13 @@ beforeAll(async () => {
   await prompt('gpt-steady', 'g2', 6, 'cowork', 'chatgpt_work');
   // ChatGPT, used once long ago: counted.
   await prompt('gpt-once', 'g3', 300, 'cowork', 'chatgpt_chat');
-  // One Claude session lately and ChatGPT long ago: counted in every view.
+  // One Claude session lately and ChatGPT long ago: hardly used either.
   await prompt('both', 'b1', 2, 'cowork', 'otel');
   await prompt('both', 'b2', 400, 'cowork', 'chatgpt_chat');
-  // Developer Pulse only (code surface) and Claude's own replies: never Work Pulse prompts.
+  await prompt('left', 'x1', 200, 'cowork', 'otel');
+  // Tried Cowork once, and codes most days: a busy user, not a wasted seat.
+  await prompt('dev', 'd0', 150, 'cowork', 'otel');
+  await prompt('dev', 'd3', 9, 'code', 'otel', 'code_user_message');
   await prompt('dev', 'd1', 1, 'code', 'otel', 'code_user_message');
   await prompt('dev', 'd2', 2, 'cowork', 'otel', 'cowork_api_request');
 }, 120_000);
@@ -73,19 +63,18 @@ afterAll(async () => cleanup());
 describe('So What: used it once and hardly since', () => {
   const empty = { rows: [], sessionsByUser: new Map<string, number>(), outputs: new Map(), times: [] };
 
-  for (const vendor of ['all', 'claude', 'openai'] as const) {
-    it(`counts the same as reading every prompt ever, in the ${vendor} view`, async () => {
-      const finds = await getWorkFinds(vendor, empty, undefined, NOW);
-      const expected = await reference(vendor);
-      expect(expected).toBeGreaterThan(0);
-      expect(finds.rarelyUsed?.people).toBe(expected);
-    });
-  }
+  it('counts people who hardly use anything, in each view', async () => {
+    const count = async (v: 'all' | 'claude' | 'openai') => (await getWorkFinds(v, empty, undefined, NOW)).rarelyUsed;
+    // lapsed, gpt-once and both. Not once (three days in), dev (codes most days) or left (deactivated).
+    expect(await count('all')).toMatchObject({ page: 'work', people: 3, claudeSeats: 2 });
+    expect((await count('claude'))?.people).toBe(1); // lapsed; both's only Claude prompt is two days old, too new
+    expect(await count('openai')).toMatchObject({ people: 2, claudeSeats: 0, costAMonth: null }); // gpt-once, both
+  });
 
-  it('gives the counts the seeded people should give', async () => {
-    expect(await reference('all')).toBe(4); // lapsed, once, gpt-once, both
-    expect(await reference('claude')).toBe(3); // lapsed, once, both
-    expect(await reference('openai')).toBe(2); // gpt-once, both
+  it('prices a Claude seat only for the people who use Claude', async () => {
+    await sql.run(`INSERT INTO config (key, value) VALUES ('finops_seat_price_monthly', '20')`);
+    const r = (await getWorkFinds('all', empty, undefined, NOW)).rarelyUsed;
+    expect(r?.costAMonth).toBe(40);
   });
 
   it('looks up "ever used" in the per-vendor indexes, not by reading every prompt', async () => {

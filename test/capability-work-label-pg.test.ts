@@ -40,3 +40,17 @@ it('uses the label of the deepest work in the session, and the given one when th
   expect(await title('b1')).toContain('capability creation');
   expect(await title('c1')).toContain('analysis');
 });
+
+it('stores what the person typed, not the text added around it', async () => {
+  const { detectCapabilityCreation } = await import('@/lib/pulse/events/capability');
+  const typed = await prompt('w1', 'w', 'analysis', 3, 1);
+  const none = await prompt('w2', 'w', 'analysis', 3, 1);
+  const wrapper = `<artifact-view-context artifact="a">{"context":"${'x'.repeat(400)}"}</artifact-view-context>`;
+  const set = (id: string, text: string) => sql.run('UPDATE cowork_messages SET content_full = ?, content_preview = ? WHERE id = ?', [text, text.slice(0, 250), id]);
+  await set('w1', `${wrapper} Build a deal tracker`);
+  await set('w2', wrapper);
+  await detectCapabilityCreation([typed, none]);
+  const body = async (id: string) => (await sql.get<{ body: string }>(`SELECT body FROM pulse_events WHERE cowork_message_id = ?`, [id]))!.body;
+  expect(await body('w1')).toBe('Tier 3 session flagged as a potential new capability. Prompt: "Build a deal tracker"');
+  expect(await body('w2')).not.toContain('Prompt:');
+});

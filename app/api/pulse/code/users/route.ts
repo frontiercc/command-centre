@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The Developer Pulse Users list. Built by lib/pulse/code/users-list.ts.
+import { withoutTokens } from '@/lib/pulse/code/without-tokens';
+import { unnamedToColleagues } from '@/lib/pulse/department-members';
+import { getTypedClient } from '@/lib/db/client';
 import { NextRequest, NextResponse } from 'next/server';
 import { NO_DEPARTMENT_MESSAGE } from '@/lib/auth/no-department';
 import { visibleVendor } from '@/lib/sources/openai-visibility';
@@ -48,8 +51,10 @@ export async function GET(request: NextRequest) {
   // the list in name order, so neither a figure nor the order says what a colleague spent.
   if (!canAccessPulseAdmin(session.role)) {
     const me = await ownUserId(session);
+    const unnamed = isDeptScoped(session.role) && dept ? await unnamedToColleagues(await getTypedClient(), dept, me) : new Set<string>();
     const hidden = rows
-      .map(r => (r.user_id === me ? r : { ...r, spend_usd: null, spend_hidden: true }))
+      .filter(r => !unnamed.has(r.user_id))
+      .map(r => (r.user_id === me ? r : withoutTokens({ ...r, spend_usd: null, spend_hidden: true })))
       .sort((a, b) => (a.display_name ?? a.email ?? '').localeCompare(b.display_name ?? b.email ?? ''));
     return NextResponse.json({ users: hidden, vendor, codexPresent });
   }

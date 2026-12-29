@@ -267,6 +267,31 @@ describe('GET /api/pulse/governance-health', () => {
     expect(body.components.alert_acknowledgment.rate).toBeCloseTo(0.5, 6);
     expect(typeof body.governanceScore).toBe('number');
   });
+
+  it('leaves reviewers out until at least five reviews, and all in the window, say who made them', async () => {
+    const { GET } = await import('../app/api/pulse/governance-health/route');
+    const { getTypedClient } = await import('@/lib/db/client');
+    const { schema } = await import('@/lib/db/schema');
+    const { eq } = await import('drizzle-orm');
+    const db = await getTypedClient();
+    const e = schema.pulseEvents;
+    const now = Math.floor(Date.now() / 1000);
+    const review = (by: string | null) => db.insert(e).values({
+      user_id: 'u1', event_type: 'capability_creation', status: 'confirmed', title: 'spread-test', detected_at: now - 100, confirmed_at: now - 50, confirmed_by: by,
+    });
+    const spread = async () => (await (await GET(makeRequest('/api/pulse/governance-health'))).json()).components.reviewer_spread;
+    try {
+      for (let i = 0; i < 4; i++) await review('one@test.local');
+      expect(await spread()).toEqual({ distinct_reviewers: null, score: null });
+      await review(null); // made before reviewers were recorded
+      await review('one@test.local');
+      expect(await spread()).toEqual({ distinct_reviewers: null, score: null });
+      await db.update(e).set({ confirmed_by: 'two@test.local' }).where(eq(e.title, 'spread-test'));
+      expect(await spread()).toEqual({ distinct_reviewers: 1, score: 0.2 });
+    } finally {
+      await db.delete(e).where(eq(e.title, 'spread-test'));
+    }
+  });
 });
 
 describe('POST /api/pulse/briefing (all_users)', () => {

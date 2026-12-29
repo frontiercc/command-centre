@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from 'vitest';
-import { resolveCalibrations, calibrationValues, computeValueEstimate } from '@/lib/pulse/code/value';
+import { assumptionWords, resolveCalibrations, calibrationValues, computeValueEstimate } from '@/lib/pulse/code/value';
 
 const fromData = { activeUsers: 71, annualSpend: 113779 };
 const noOverrides = { codeValueLiftPct: '', codeValueLoadedComp: '', codeValueCodingHrs: '', codeValueTeamSize: '', codeValueAnnualSpend: '' };
@@ -56,5 +56,14 @@ describe('calibrationValues round-trip', () => {
     expect(c.loadedComp).toBe(300000);
     expect(c.codingHrs).toBe(15);
     expect(c.annualSpend).toBe(113779);
+  });
+});
+
+describe('assumptionWords', () => {
+  const words = (team: string, comp: string) => assumptionWords(resolveCalibrations(
+    { codeValueLiftPct: '', codeValueLoadedComp: comp, codeValueCodingHrs: '', codeValueTeamSize: team, codeValueAnnualSpend: '' }, { activeUsers: 83, annualSpend: 1 }));
+  it('says what the headline assumes, and whose figures they are', () => {
+    expect(words('', '')).toBe('Assumes 83 developers at $300,000 a year, each 30% more productive. The 83 is everyone who used these tools in the last 30 days; the cost and lift are standard assumptions, not your own figures.');
+    expect(words('40', '120000')).toBe('Assumes 40 developers at $120,000 a year, each 30% more productive. The lift is a standard assumption, not your own figure.');
   });
 });

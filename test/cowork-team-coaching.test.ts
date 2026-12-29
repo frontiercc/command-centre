@@ -19,6 +19,8 @@ function team(over: Partial<CoworkTeamFigures> = {}): CoworkTeamFigures {
   return {
     department: 'Finance',
     people: 10,
+    teamSize: 14,
+    used: 10,
     prompts: 200,
     sessions: 60,
     deepShare: 0.4,
@@ -36,6 +38,7 @@ function team(over: Partial<CoworkTeamFigures> = {}): CoworkTeamFigures {
     produced: [],
     repeated: [],
     newStarters: [],
+    newStarterCount: over.newStarters?.length ?? 0,
     soloWork: [],
     capabilities: 0,
     ...over,
@@ -64,9 +67,23 @@ describe('what the plan says', () => {
     expect(p.actions.some(a => a.key === 'learn_from')).toBe(true);
   });
 
-  it('says "All N people" when everyone uses it regularly', () => {
-    const all = team({ hardlyUsed: 0, hardlyUsedShare: 0 });
-    expect(teamParts(all, figures(all)).where.join(' ')).toMatch(/All [0-9]+ people use it regularly[.]/);
+  it('says how many of the whole team used it, and how often', () => {
+    const says = (over: Partial<CoworkTeamFigures>) => { const t = team(over); return teamParts(t, figures(t)).where; };
+    expect(says({ teamSize: 21, used: 14, hardlyUsed: 0 })).toContain('14 of 21 people used it in the last 30 days, all at least twice.');
+    expect(says({ teamSize: 21, used: 14, hardlyUsed: 3 })).toContain('14 of 21 people used it in the last 30 days, 3 of them only once.');
+    expect(says({ teamSize: 5, used: 1, hardlyUsed: 1 })).toContain('1 of 5 people used it in the last 30 days, only once.');
+  });
+
+  it('gives the number of prompts instead of calling it a lot, and counts every new starter', () => {
+    const t = team({
+      stuck: [{ userId: 'u2', name: 'Bea', prompts: 60, deepShare: 0.05 }],
+      newStarters: Array.from({ length: 5 }, (_, i) => ({ userId: `n${i}`, name: `N${i}`, firstAt: NOW - 86400, prompts: 3, deepShare: 0.1 })),
+      newStarterCount: 8,
+    });
+    const where = teamParts(t, figures(t)).where.join(' ');
+    expect(where).toContain('Bea (60 prompts in 30 days) mostly gets single answers');
+    expect(where).not.toContain('a lot');
+    expect(where).toContain('8 people started in the last six weeks');
   });
 
   it('says so, and suggests handing a job over, when the team is under the floor', () => {
@@ -164,7 +181,7 @@ describe('whether an action worked', () => {
   });
 
   it('reads fewer people who have hardly used it, and fewer empty sessions, as better', () => {
-    expect(compareMetric('hardly_used_share', 0.5, 0.3, rules)).toBe('better');
+    expect(compareMetric('used_once_share', 0.5, 0.3, rules)).toBe('better');
     expect(compareMetric('produced_nothing_share', 0.8, 0.5, rules)).toBe('better');
     expect(compareMetric('produced_nothing_share', 0.5, 0.8, rules)).toBe('worse');
   });
@@ -183,6 +200,7 @@ describe('whether an action worked', () => {
 
   it('puts the figure in plain words', () => {
     expect(metricWords('deep_share')).toBe('Work Claude judged meaningful work or better');
+    expect(metricWords('used_once_share')).toBe('Used it only once, of the people who used it');
     expect(metricWords('hardly_used_share')).toBe('People who have hardly used it');
     expect(metricWords('produced_nothing_share')).toBe('Sessions that produced nothing');
     expect(metricWords(null)).toBeNull();
@@ -263,5 +281,36 @@ describe('marking an action done', () => {
 
   it('refuses an action the plan does not suggest', () => {
     expect(findCoworkAction('Finance', 'made_up', figures(team()))).toBeNull();
+  });
+});
+
+describe('an action saved while "hardly used" was counted another way', () => {
+  const t = team({ hardlyUsed: 7, hardlyUsedShare: 0.7 });
+  const saved = (metric: string) => [{
+    actionKey: 'hardly_used', actionText: 'Ask them.', metric, baseline: 0.4, orgBaseline: 0.2, note: null, doneBy: 'lead@example.com', doneAt: NOW - 60 * 86400,
+  }];
+  const doneOf = (metric: string, f = figures(t)) => {
+    const p = buildCoworkCoachingPlan('Finance', f, saved(metric), NOW)!;
+    return [...p.actions, ...p.pastActions].find(a => a.key === 'hardly_used')!;
+  };
+
+  it('keeps its saved figure and is never compared, suggested still or not', async () => {
+    for (const f of [figures(t), figures(team({ hardlyUsed: 0, hardlyUsedShare: 0 }))]) {
+      expect(doneOf('hardly_used_share', f).done).toMatchObject({ before: 0.4, now: null, orgNow: null, result: null, notComparable: true });
+    }
+    const { createElement } = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { default: CoachingDone } = await import('@/components/pulse/CoachingDone');
+    const html = renderToStaticMarkup(createElement(CoachingDone, { a: doneOf('hardly_used_share') }));
+    expect(html).toContain('40% then. This is now counted differently, so it can&#x27;t be compared.');
+    expect(html).not.toContain('checked again');
+  });
+
+  it('is left out of the board pack, and a new one is saved under its own name and compared', async () => {
+    const { tried } = await import('@/lib/pulse/coaching-tried');
+    expect(tried([doneOf('hardly_used_share')])).toEqual([]);
+    expect(findCoworkAction('Finance', 'hardly_used', figures(t))).toMatchObject({ action: { metric: 'used_once_share' }, baseline: 0.7 });
+    expect(doneOf('used_once_share').done).toMatchObject({ before: 0.4, now: 0.7, result: 'worse', notComparable: false });
+    expect(tried([doneOf('used_once_share')])).toHaveLength(1);
   });
 });

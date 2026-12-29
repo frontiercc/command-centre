@@ -41,7 +41,7 @@ export default function DepartmentHeatmap({ data: all, targetPct, productNames =
   const below = target === null ? [] : rows.filter(r => r.active < target);
   const top = rows[0];
   const answer = target === null
-    ? <><b className="font-semibold">{top.department}</b> uses it most: {Math.round(top.active * 100)}% of the department in the last 30 days.</>
+    ? <><b className="font-semibold">{top.department}</b> uses it most: {Math.round(top.active * 100)}% of the people on record there were active in the last 30 days.</>
     : below.length === 0
       ? <>Every department is at or above your <b className="font-semibold">{targetPct}%</b> target.</>
       : below.length <= 3
@@ -71,7 +71,7 @@ export default function DepartmentHeatmap({ data: all, targetPct, productNames =
         })}
       </div>
       <p className="m-0 mt-2.5 pt-2 border-t border-dashed border-[#EAEAEA] text-[12px] text-[#8F8F8F]">
-        Each bar is the share of the department active in the last 30 days.{target !== null ? ` The dashed line is your ${targetPct}% target, set in Admin → System; departments below it are amber.` : ''}
+        Each bar is the share of the people Command Centre has on record in the department who were active in the last 30 days. People an admin deactivated are left out.{target !== null ? ` The dashed line is your ${targetPct}% target, set in Admin → System; departments below it are amber.` : ''}
       </p>
     </Panel>
   );

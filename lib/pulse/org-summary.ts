@@ -22,6 +22,7 @@ import { getConfigValue } from '@/lib/config';
 import { readHumanTime } from '@/lib/pulse/human-time-summary';
 import { vendorClause, workPulseToolClause, personPerProduct, vendorExpr } from '@/lib/dashboard/product-sql';
 import { messageVendor } from '@/lib/pulse/vendor-filter';
+import { readAdminOnlyPeople } from '@/lib/pulse/admin-only-people';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
 import { orgSummaryWindow } from '@/lib/pulse/org-window';
 import type { Vendor } from '@/lib/dashboard/vendor';
@@ -220,11 +221,14 @@ export async function buildOrgSummary(vendor: Vendor, quarterly: boolean) {
     WHERE pc.classifier_status = 'classified' AND cm.occurred_at >= ${pStart} AND cm.occurred_at < ${bStart}
       AND ${sql.raw(vendorClause(vendor, 'cm.'))}
   `);
+  // New ways of working in the chosen view: found in that vendor's prompts. The bars and the counts share it.
+  const capVendor = vendor === 'all' ? sql`TRUE` : sql`EXISTS (SELECT 1 FROM cowork_messages cm
+    WHERE cm.id = pe.cowork_message_id AND ${sql.raw(vendorClause(vendor, 'cm.'))})`;
   const capWeekRows = await rawAll<{ w: number | string; n: number | string }>(client, sql`
-    SELECT FLOOR((confirmed_at - ${firstWeek}) / ${7 * 86400}) AS w, COUNT(*) AS n
-    FROM pulse_events
-    WHERE event_type = 'capability_creation' AND status = 'confirmed'
-      AND confirmed_at >= ${firstWeek} AND confirmed_at < ${thisWeek}
+    SELECT FLOOR((pe.confirmed_at - ${firstWeek}) / ${7 * 86400}) AS w, COUNT(*) AS n
+    FROM pulse_events pe
+    WHERE pe.event_type = 'capability_creation' AND pe.status = 'confirmed'
+      AND pe.confirmed_at >= ${firstWeek} AND pe.confirmed_at < ${thisWeek} AND ${capVendor}
     GROUP BY 1
   `);
   const capByWeek = new Map(capWeekRows.map(r => [Number(r.w), Number(r.n)]));
@@ -232,8 +236,7 @@ export async function buildOrgSummary(vendor: Vendor, quarterly: boolean) {
     SELECT SUM(CASE WHEN status = 'confirmed' AND confirmed_at >= ${bStart} AND confirmed_at < ${bEnd} THEN 1 ELSE 0 END) AS recent,
            SUM(CASE WHEN status = 'candidate' THEN 1 ELSE 0 END) AS pending
     FROM pulse_events pe WHERE event_type = 'capability_creation'
-      AND (${sql.raw(vendor === 'all' ? 'TRUE' : 'FALSE')} OR EXISTS (SELECT 1 FROM cowork_messages cm WHERE cm.id = pe.cowork_message_id
-        AND ${sql.raw(vendorClause(vendor, 'cm.'))}))
+      AND ${capVendor}
   `);
   // Skills and connectors by the number of people using them: last 30 days against the 30
   // before, and whether each was first seen in the last 30 days.
@@ -284,6 +287,9 @@ export async function buildOrgSummary(vendor: Vendor, quarterly: boolean) {
     WHERE pc.classifier_status = 'classified' AND pc.tier >= 2 AND cm.occurred_at >= ${bStart} AND cm.occurred_at < ${bEnd}
       AND cm.user_id IS NOT NULL AND ${sql.raw(vendorClause(vendor, 'cm.'))}
   `);
+  // The people whose judged work is all administrative, and what the rest without deep work did: the
+  // same reading as the card's "See who" list.
+  const adminOnly = await readAdminOnlyPeople({ start: bStart, end: bEnd, vendor });
   const deepPeopleWeekRows = await rawAll<{ w: number | string; n: number | string }>(client, sql`
     SELECT FLOOR((cm.occurred_at - ${firstWeek}) / ${7 * 86400}) AS w, COUNT(DISTINCT ${sql.raw(personPerProduct('cm.'))}) AS n
     FROM pulse_classifications pc ${PC_MESSAGE}
@@ -349,6 +355,9 @@ export async function buildOrgSummary(vendor: Vendor, quarterly: boolean) {
     weeks,
     tierCounts: { t1: Number(windowTier?.t1 ?? 0), t2: Number(windowTier?.t2 ?? 0), t3: Number(windowTier?.t3 ?? 0) },
     deepPeople30d: Number(deepPeopleRow?.n ?? 0),
+    adminOnlyPeople: adminOnly.adminOnly.length,
+    tooLittlePeople: adminOnly.tooLittle,
+    elsewherePeople: adminOnly.elsewhere,
     deepPeopleWeeks: weeks.map((_, i) => deepPeopleByWeek.get(i) ?? 0),
     frontierPeople30d: frontierByPerson.length,
     frontierTasks30d: frontierTotal,

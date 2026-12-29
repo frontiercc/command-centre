@@ -9,6 +9,7 @@
  * Every percentage is guarded against divide-by-zero: an undefined ratio
  * becomes `null`, never a fabricated 0% or 100%.
  */
+import { includesEstimate } from '@/lib/finance/estimated';
 import type { ChargebackReport } from '@/lib/finance/chargeback';
 import type { SpendProjection } from '@/lib/pulse/code/projection';
 import { computeSpendConcentration } from '@/lib/pulse/code/concentration';
@@ -96,7 +97,7 @@ function computeDataQuality(current: ChargebackReport): InsightFacts['dataQualit
   return {
     unallocatedPct: safePct(current.unallocated.totalUsd, current.grandTotalUsd) ?? 0,
     unpricedModelCount: current.unpricedModels.length,
-    estimated: current.estimated,
+    estimated: includesEstimate(current),
   };
 }
 
@@ -150,7 +151,7 @@ export function composeInsightNarrative(facts: InsightFacts): string {
   if (facts.dataQuality.unpricedModelCount > 0) {
     dq.push(`${facts.dataQuality.unpricedModelCount} unpriced model${facts.dataQuality.unpricedModelCount > 1 ? 's' : ''}`);
   }
-  if (facts.dataQuality.estimated) dq.push('some spend estimated at list rates');
+  if (facts.dataQuality.estimated) dq.push('Claude Code spend is an estimate at list price');
   if (dq.length) parts.push(`Data quality: ${dq.join(', ')}.`);
 
   return parts.join(' ');

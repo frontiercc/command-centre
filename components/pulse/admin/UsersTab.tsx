@@ -155,8 +155,8 @@ export default function UsersTab() {
             <tr className={T.headRow}>
               <SortHdr k="name" label="Name" />
               <SortHdr k="dept" label="Department" />
-              <SortHdr k="deep" label="Meaningful or frontier" right />
-              <th scope="col" className={T.th}>Tier mix</th>
+              <SortHdr k="deep" label="Meaningful or frontier, last 7 days" right />
+              <th scope="col" className={T.th}>Tier mix, last 7 days</th>
               <SortHdr k="last_active" label="Last active" />
               <th scope="col" className={T.th}>Briefing</th>
               <th scope="col" className={T.th}>Queue</th>
@@ -183,7 +183,7 @@ export default function UsersTab() {
                 <td className={cx(T.tdRight, 'font-medium tabular-nums')}>
                   {(() => {
                     const share = deepShareOf(u.tier_1_count, u.tier_2_count, u.tier_3_count);
-                    return share === null ? 'Not judged' : `${Math.round(share * 100)}% of tasks`;
+                    return share === null ? 'None judged' : `${Math.round(share * 100)}% of tasks`;
                   })()}
                 </td>
                 <td className={T.td}>

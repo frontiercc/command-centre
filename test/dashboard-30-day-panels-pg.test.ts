@@ -58,6 +58,10 @@ describe('dashboard panels over 30 days', () => {
     expect(claude).toMatchObject({ user_count: 2, active_users: 1 });
     const openai = (await getDepartmentBreakdownByProduct('openai', NOW)).find(d => d.department === 'Finance')!;
     expect(openai.active_users).toBe(0);
+    // Someone deactivated is in neither the department's size nor its active people.
+    await sql.run(`UPDATE users SET deactivated_at = ? WHERE id = 'u-ben'`, [NOW]);
+    expect((await getDepartmentBreakdownByProduct('all', NOW)).find(d => d.department === 'Finance')).toMatchObject({ user_count: 1, active_users: 1 });
+    await sql.run(`UPDATE users SET deactivated_at = NULL WHERE id = 'u-ben'`);
   });
 
   it('labels both panels with 30 days, and keeps the Active users sentence on 7 days', () => {

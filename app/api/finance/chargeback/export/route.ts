@@ -10,7 +10,7 @@ import { logAccess } from '@/lib/audit/log';
 import { buildChargeback } from '@/lib/finance/chargeback';
 import { errorResponse } from '@/lib/api/errors';
 import { UNMATCHED_LABEL, UNMATCHED_USER_ID } from '@/lib/finance/unmatched';
-import { currentPeriod } from '@/lib/finance/period';
+import { currentPeriod, monthEnded } from '@/lib/finance/period';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,15 +58,20 @@ export async function GET(request: NextRequest) {
   // Codex (priced at OpenAI's USD token rates); otherwise unchanged.
   const openai = report.vendors !== undefined;
   const lines: string[] = [];
+  // On every row, so a pasted extract still says what it is. After the figures: the columns before keep their places.
+  const monthStatus = report.status === 'closed' ? 'Closed'
+    : monthEnded(period, Math.floor(Date.now() / 1000)) ? 'Open' : 'Open, month not finished';
+  // Claude Code, ChatGPT and Codex are priced from their tokens; only Cowork's cost is as reported.
+  const estimated = (code: number, chatgpt: number, codex: number) => (code + chatgpt + codex > 0 ? 'Yes' : 'No');
   lines.push(rowToCSV(openai
-    ? ['Cost Centre', 'User', 'Claude Code USD', 'Claude Cowork USD', 'ChatGPT USD', 'Codex USD', 'Total USD']
-    : ['Cost Centre', 'User', 'Code USD', 'Cowork USD', 'Total USD']));
+    ? ['Cost Centre', 'User', 'Claude Code USD', 'Claude Cowork USD', 'ChatGPT USD', 'Codex USD', 'Total USD', 'GL Code', 'Month status', 'Includes estimated spend']
+    : ['Cost Centre', 'User', 'Code USD', 'Cowork USD', 'Total USD', 'GL Code', 'Month status', 'Includes estimated spend']));
 
   let totalCode = 0;
   let totalCowork = 0;
   let totalChatgpt = 0;
   let totalCodex = 0;
-  const row = (centre: string, user: (typeof report.unallocated.users)[number]) => {
+  const row = (centre: string, code: string | null | undefined, user: (typeof report.unallocated.users)[number]) => {
     totalCode += user.codeUsd;
     totalCowork += user.coworkUsd;
     totalChatgpt += user.chatgptUsd ?? 0;
@@ -74,19 +79,21 @@ export async function GET(request: NextRequest) {
     const name = user.userId === UNMATCHED_USER_ID ? UNMATCHED_LABEL : user.displayName;
     // Nothing they used had a price: blank, never a measured 0.00.
     const usd = (n: number) => (user.unpricedOnly ? '' : money(n));
+    const tail = [code ?? '', monthStatus, estimated(user.codeUsd, user.chatgptUsd ?? 0, user.codexUsd ?? 0)];
     lines.push(rowToCSV(openai
-      ? [centre, name, usd(user.codeUsd), usd(user.coworkUsd), usd(user.chatgptUsd ?? 0), usd(user.codexUsd ?? 0), usd(user.totalUsd)]
-      : [centre, name, usd(user.codeUsd), usd(user.coworkUsd), usd(user.totalUsd)]));
+      ? [centre, name, usd(user.codeUsd), usd(user.coworkUsd), usd(user.chatgptUsd ?? 0), usd(user.codexUsd ?? 0), usd(user.totalUsd), ...tail]
+      : [centre, name, usd(user.codeUsd), usd(user.coworkUsd), usd(user.totalUsd), ...tail]));
   };
 
   for (const centre of report.costCentres) {
-    for (const user of centre.users) row(centre.name, user);
+    for (const user of centre.users) row(centre.name, centre.code, user);
   }
-  for (const user of report.unallocated.users) row('Unallocated', user);
+  for (const user of report.unallocated.users) row('Unallocated', null, user);
 
+  const totalTail = ['', monthStatus, estimated(totalCode, totalChatgpt, totalCodex)];
   lines.push(rowToCSV(openai
-    ? ['TOTAL', '', money(totalCode), money(totalCowork), money(totalChatgpt), money(totalCodex), money(report.grandTotalUsd)]
-    : ['TOTAL', '', money(totalCode), money(totalCowork), money(report.grandTotalUsd)]));
+    ? ['TOTAL', '', money(totalCode), money(totalCowork), money(totalChatgpt), money(totalCodex), money(report.grandTotalUsd), ...totalTail]
+    : ['TOTAL', '', money(totalCode), money(totalCowork), money(report.grandTotalUsd), ...totalTail]));
 
   const csv = lines.join('\n');
   const filename = `chargeback-${period}.csv`;

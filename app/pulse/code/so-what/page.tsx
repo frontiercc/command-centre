@@ -76,13 +76,17 @@ function Dots({ card, words }: { card: Card; words: GroupWords }) {
   );
 }
 
+/** The two buttons, the recommended one first. Neither stands out where the page recommends nothing. */
+const choices = (card: Card): Choice[] => (card.recommended === 'hold' ? ['hold', 'go'] : ['go', 'hold']);
+
 function DecidedLine({ card }: { card: Card }) {
   const d = card.decided!;
-  const agreed = d.chosen === d.recommended;
+  // Decided when the page recommended nothing: there was no recommendation to go against.
+  const agreed = d.recommended === 'none' || d.chosen === d.recommended;
   return (
     <p className="m-0 text-[13px] text-[#666666]">
       Decided {day(d.at)} by {d.by}: {d.chosen === 'hold' ? card.buttons.hold.toLowerCase() : card.buttons.go.toLowerCase()}
-      {agreed ? '' : ', against the recommendation'}
+      {agreed ? '' : ', against the recommendation that day'}
       {d.note ? <> &middot; &ldquo;{d.note}&rdquo;</> : null}
       {d.followUp ? null : <> &middot; back on {day(d.lookAgainAt)}</>}
     </p>
@@ -101,12 +105,15 @@ export default function SoWhatPage() {
 function SoWhatBody() {
   const params = useSearchParams();
   const { can } = useSessionAccess();
-  const [data, setData] = useState<(SoWhat & { department: string | null; targets?: TargetRow[] }) | null>(null);
+  const [data, setData] = useState<(SoWhat & { department: string | null; everyTeam?: boolean; targets?: TargetRow[] }) | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [department, setDepartment] = useState(params.get('department') ?? '');
   const [ask, setAsk] = useState<'hire' | 'backfill'>(params.get('ask') === 'backfill' ? 'backfill' : 'hire');
   const [hires, setHires] = useState(params.get('hires') ?? '');
+  // Said once somebody has asked, never on opening the page, which picks a team by itself.
+  const [answered, setAnswered] = useState(false);
+  const needsNumber = !!department && ask === 'hire' && (answered || hires !== '') && !(Number(hires) >= 1 && Number(hires) <= 99);
   const [busy, setBusy] = useState<string | null>(null);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -132,7 +139,7 @@ function SoWhatBody() {
       .then(async r => {
         const body = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(body.error || "Couldn't load this page. Try again.");
-        return body as SoWhat & { department: string | null; targets?: TargetRow[] };
+        return body as SoWhat & { department: string | null; everyTeam?: boolean; targets?: TargetRow[] };
       })
       .then(d => { if (request.current()) { setData(d); setDepartment(d.department ?? ''); request.ready(); } })
       .catch(e => { if (request.current()) { setData(null); setError(e.message); request.failed(); } })
@@ -179,8 +186,9 @@ function SoWhatBody() {
       <PageBody className="dash-compact">
         <p className="m-0 mb-3 text-[14px] leading-[21px] text-[#333333] max-w-[860px]">
           Find insights here on the gap between the people who get the most from AI and everyone else doing the same
-          work, and what closing it is worth to you. Use it to decide on hiring, repeated work, rollout and reliance on
-          key people.
+          work, and what closing it is worth to you. {data?.everyTeam === false
+            ? 'Use it to decide on hiring, and on replacing someone who has left your team.'
+            : 'Use it to decide on hiring, repeated work, rollout and reliance on key people.'}
         </p>
         <Panel>
           <div className="flex items-end gap-3 flex-wrap text-[14px]">
@@ -219,8 +227,11 @@ function SoWhatBody() {
                 className={cx(B.input, 'w-[120px] text-[14px]')}
               />
             </label>
-            <button type="button" onClick={() => load(department, ask, hires)} className={cx(B.primary, 'mb-[1px]')}>Answer</button>
+            <button type="button" onClick={() => { setAnswered(true); load(department, ask, hires); }} className={cx(B.primary, 'mb-[1px]')}>Answer</button>
           </div>
+          {needsNumber && (
+            <p role="status" className="m-0 mt-2 text-[13px] text-[#B54708]">Enter how many people they asked for, from 1 to 99.</p>
+          )}
         </Panel>
 
         {can('boardpack') && <div className="flex justify-end -mb-2"><Link href="/pulse/board-pack" className={B.link}>Print a board pack</Link></div>}
@@ -233,7 +244,7 @@ function SoWhatBody() {
           </Panel>
         )}
 
-        {!loading && !error && cards.length === 0 && (
+        {!loading && !error && cards.length === 0 && !needsNumber && (
           <Notice tone="info" title="Nothing asked yet.">
             Pick a team and the question you are asking.
           </Notice>
@@ -303,21 +314,19 @@ function SoWhatBody() {
                     maxLength={500}
                     className="flex-1 min-w-[200px] border border-[#DADADA] rounded-[8px] px-2 py-1 text-[13px]"
                   />
-                  <button type="button" disabled={busy === card.key} onClick={() => decide(card, card.recommended)} className={B.primary}>
-                    {card.recommended === 'hold' ? card.buttons.hold : card.buttons.go}
-                  </button>
-                  <button type="button" disabled={busy === card.key} onClick={() => decide(card, card.recommended === 'hold' ? 'go' : 'hold')} className={B.secondary}>
-                    {card.recommended === 'hold' ? card.buttons.go : card.buttons.hold}
-                  </button>
+                  {choices(card).map(c => (
+                    <button key={c} type="button" disabled={busy === card.key} onClick={() => decide(card, c)} className={c === card.recommended ? B.primary : B.secondary}>
+                      {card.buttons[c]}
+                    </button>
+                  ))}
                 </>
               ) : (
                 <>
-                  <button type="button" onClick={() => { setNoteFor(card.key); setNote(''); setFailed(null); }} className={B.primary}>
-                    {card.recommended === 'hold' ? card.buttons.hold : card.buttons.go}
-                  </button>
-                  <button type="button" onClick={() => { setNoteFor(card.key); setNote(''); setFailed(null); }} className={B.secondary}>
-                    {card.recommended === 'hold' ? card.buttons.go : card.buttons.hold}
-                  </button>
+                  {choices(card).map(c => (
+                    <button key={c} type="button" onClick={() => { setNoteFor(card.key); setNote(''); setFailed(null); }} className={c === card.recommended ? B.primary : B.secondary}>
+                      {card.buttons[c]}
+                    </button>
+                  ))}
                 </>
               )}
             </div>

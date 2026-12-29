@@ -31,12 +31,16 @@ beforeAll(async () => {
     { id: 'b', email: 'b@corp.com', display_name: 'Ben', department: 'Sales' },
     { id: 'c', email: 'c@corp.com', display_name: 'Cy', department: 'Legal' },
     { id: 'd', email: 'd@corp.com', display_name: 'Dee', department: 'Legal' },
+    { id: 'e', email: 'e@corp.com', display_name: 'Eve', department: 'Legal' },
+    { id: 'f', email: 'f@corp.com', display_name: 'Fay', department: 'Sales' },
+    { id: 'g', email: 'g@corp.com', display_name: 'Gus', department: 'Sales' },
+    { id: 'h', email: 'h@corp.com', display_name: 'Hal', department: 'Sales', deactivated_at: NOW - DAY },
   ]);
   // [user, source, tier, count]: Ada deep on Claude, admin-only on ChatGPT; Ben admin-only on
   // Claude; Cy frontier on Claude; Dee frontier on ChatGPT.
   const work: Array<[string, string, number, number]> = [
-    ['a', 'otel', 3, 6], ['a', 'chatgpt_chat', 1, 2], ['b', 'otel', 1, 3],
-    ['c', 'otel', 3, 2], ['d', 'chatgpt_chat', 3, 4],
+    ['a', 'otel', 3, 6], ['a', 'chatgpt_chat', 1, 2], ['b', 'otel', 1, 5],
+    ['c', 'otel', 3, 2], ['d', 'chatgpt_chat', 3, 4], ['g', 'otel', 1, 4], ['h', 'otel', 1, 9],
   ];
   let i = 0;
   for (const [user, source, tier, n] of work) {
@@ -52,6 +56,26 @@ beforeAll(async () => {
       });
     }
   }
+  // Eve was active but nothing of hers has been judged. Fay's judged prompts are administrative,
+  // but she did frontier work in a coding session.
+  await client.insert(schema.coworkMessages).values({
+    id: 'eve1', session_id: 's-e', user_id: 'e', message_type: 'cowork_user_message', surface: 'cowork', source: 'otel', occurred_at: NOW - 2 * DAY,
+  });
+  await client.insert(schema.coworkMessages).values({
+    id: 'fay1', session_id: 's-f', user_id: 'f', message_type: 'cowork_user_message', surface: 'cowork', source: 'otel', occurred_at: NOW - 2 * DAY,
+  });
+  await client.insert(schema.pulseClassifications).values({
+    cowork_message_id: 'fay1', user_id: 'f', tier: 1, task_type: 'analysis', classifier_status: 'classified',
+    classifier_confidence: 0.9, classifier_model: 'test', classified_at: NOW - 2 * DAY,
+  });
+  await client.insert(schema.codeSessionStats).values({ session_id: 'code-f', user_id: 'f', first_at: NOW - 3 * DAY, last_at: NOW - 3 * DAY + 600, computed_at: NOW });
+  await client.insert(schema.codeSessionClassifications).values({
+    session_id: 'code-f', user_id: 'f', work_type: 'feature', tier: 3, confidence: 0.9, classifier_model: 'test', classified_at: NOW - 2 * DAY,
+  });
+  // A new way of working found in a Claude prompt, confirmed nine days ago or more, so inside the weekly bars.
+  await client.insert(schema.pulseEvents).values({
+    user_id: 'a', event_type: 'capability_creation', status: 'confirmed', title: 'New', cowork_message_id: 'm0', detected_at: NOW - 20 * DAY, confirmed_at: NOW - 9 * DAY,
+  });
 }, 120_000);
 
 afterAll(async () => cleanup?.());
@@ -70,20 +94,33 @@ describe('See who lists', () => {
   it('match their cards on All, Claude and ChatGPT', async () => {
     for (const vendor of ['all', 'claude', 'openai']) {
       const d = await card(vendor);
-      const adminOnly = (await people('admin-only', vendor)).body.people;
+      const { people: adminOnly, tooLittle } = (await people('admin-only', vendor)).body;
       const half = (await people('frontier-half', vendor)).body.people;
-      expect(adminOnly.length).toBe(d.activePeople30d - d.deepPeople30d);
+      expect(adminOnly.length).toBe(d.adminOnlyPeople);
+      expect(tooLittle).toBe(d.tooLittlePeople);
       expect(half.length).toBe(d.frontierHalfPeople ?? 0);
     }
+  });
+
+  it('draws the new ways of working bars for the chosen product, as the number beside them', async () => {
+    const bars = async (vendor: string) => { const d = await card(vendor); return [d.capabilityWeeks.reduce((a: number, b: number) => a + b, 0), d.capabilitiesRecent]; };
+    expect(await bars('all')).toEqual([1, 1]);
+    expect(await bars('claude')).toEqual([1, 1]);
+    expect(await bars('openai')).toEqual([0, 0]);
   });
 
   it('says whether ChatGPT is there, so the page shows the product switch when its neighbours do', async () => {
     expect((await people('admin-only', 'claude')).body.openaiPresent).toBe(true);
   });
 
-  it('names the right people, one row per person per product', async () => {
+  it('names only people with judged tasks and no deeper work in any product, and counts the ones with too little to say apart', async () => {
     const adminOnly = (await people('admin-only', 'all')).body.people.map((p: { name: string; product: string }) => `${p.name}:${p.product}`).sort();
-    expect(adminOnly).toEqual(['Ada:openai', 'Ben:claude']);
+    expect(adminOnly).toEqual(['Ben:claude']);
+    expect((await people('admin-only', 'all')).body.tooLittle).toBe(2); // Eve with nothing judged, Gus with four
+    // Hal, who is deactivated, is in none of them. Ada and Fay do that work elsewhere.
+    expect((await card('all')).elsewherePeople).toBe(2);
+    // Ada only asked ChatGPT small questions, but her frontier work in Claude keeps her off this view too.
+    expect((await people('admin-only', 'openai')).body.people).toEqual([]);
     const half = (await people('frontier-half', 'all')).body.people.map((p: { name: string; product: string }) => `${p.name}:${p.product}`).sort();
     expect(half).toEqual(['Ada:claude', 'Dee:openai']);
   });

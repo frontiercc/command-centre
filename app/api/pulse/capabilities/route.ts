@@ -11,6 +11,7 @@ import { getAdminSession, canAccessPulseAdmin } from '@/lib/auth/admin-auth';
 import { ownUserId } from '@/lib/auth/own-user';
 import { grantPage, sessionCanAny } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
+import { shownCapabilityBody } from '@/lib/pulse/capability-prompt';
 import { readPersonDepartments } from '@/lib/pulse/department-members';
 import { schema } from '@/lib/db/schema';
 import { getConfigValue } from '@/lib/config';
@@ -76,7 +77,7 @@ export async function GET(request: NextRequest) {
     .orderBy(desc(pe.detected_at))
     .limit(100);
   const departments = await readPersonDepartments(client, [...new Set(found.map(c => c.user_id))]);
-  const candidates = found.map(c => ({ ...c, department: departments.get(c.user_id) ?? null }));
+  const candidates = found.map(c => ({ ...c, body: shownCapabilityBody(c.body), department: departments.get(c.user_id) ?? null }));
 
   const descriptionsOn = (await getConfigValue('pulseSessionDescriptionsEnabled')) !== 'false';
   return NextResponse.json({
@@ -177,13 +178,15 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Event not in candidate state' }, { status: 400 });
   }
 
-  // confirmed_at stays unchanged for non-confirm actions: the field is simply
-  // omitted from `.set()` when not confirming.
+  // confirmed_at and confirmed_by hold when the review was made and by whom, for a dismissal as for
+  // a confirmation (governance health reads both). Restoring puts it back to unreviewed.
   await client
     .update(pe)
     .set(action === 'confirm'
-      ? { status: newStatus, confirmed_at: now, ...(valueSet ? { ...valueSet, attributed_at: now } : {}) }
-      : { status: newStatus })
+      ? { status: newStatus, confirmed_at: now, confirmed_by: session.email ?? null, ...(valueSet ? { ...valueSet, attributed_at: now } : {}) }
+      : action === 'dismiss'
+        ? { status: newStatus, confirmed_at: now, confirmed_by: session.email ?? null }
+        : { status: newStatus, confirmed_at: null, confirmed_by: null })
     .where(eq(pe.id, id));
 
   // Priority 5 — fire an alert when confirming a capability creation

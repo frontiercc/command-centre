@@ -76,10 +76,9 @@ export default function PsrBaselines({ isAdmin = true }: { isAdmin?: boolean }) 
   return (
     <Panel title="Process baselines" flush>
       <p className="m-0 px-4 pt-3 pb-3 text-[13px] text-[#666666] leading-5">
-        The share of each department&apos;s processes handed to AI needs a baseline process count: the number
-        of manual or recurring processes a department could plausibly substitute with AI. Set it here,
-        or use the suggestion drawn from distinct task types that department has actually run in
-        the last 30 days.
+        How many recurring processes each department could hand to AI, kept here for reference: no figure
+        on any page uses it. The suggestion is the number of different kinds of work the department did
+        in the last 30 days.
       </p>
 
       {loading ? (
@@ -89,8 +88,7 @@ export default function PsrBaselines({ isAdmin = true }: { isAdmin?: boolean }) 
       ) : teams.length === 0 ? (
         <div className="px-4 pb-4">
           <Muted>
-            No departments found yet. PSR needs users assigned to a department (admin_users.department)
-            and a baseline process count before it can be computed.
+            No departments yet. A department appears here once somebody is in it.
           </Muted>
         </div>
       ) : (
@@ -101,7 +99,7 @@ export default function PsrBaselines({ isAdmin = true }: { isAdmin?: boolean }) 
                 <div className="min-w-0">
                   <p className="m-0 text-[14px] font-medium text-[#0A0A0A]">{t.teamName}</p>
                   <p className="m-0 mt-0.5 text-[13px] text-[#8F8F8F] tabular-nums">
-                    Suggested from your data: {t.suggestion} distinct recurring task types (last 30d)
+                    Suggested from your data: {t.suggestion} kinds of work in the last 30 days
                     {t.confirmedCapabilities > 0 && ` · ${t.confirmedCapabilities.toLocaleString('en-GB')} confirmed ${t.confirmedCapabilities === 1 ? 'new way of working' : 'new ways of working'}`}
                   </p>
                 </div>

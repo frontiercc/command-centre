@@ -11,6 +11,7 @@ import { formatCurrency, FigureGrid } from '@/components/pulse/code/CodeStatStri
 import { PageBody, Panel, PanelFoot, Figure, Tag, Notice, Empty, Muted, Toolbar, Bar } from '@/components/precision/ui';
 import { useVendor, useOpenAiOnly, VendorSwitch } from '@/components/shared/VendorSwitch';
 import { useFigures } from '@/components/shared/useFigures';
+import { assumptionWords } from '@/lib/pulse/code/value';
 import { DEVELOPER_PULSE_VENDOR_LABELS, type Vendor } from '@/lib/dashboard/vendor';
 
 interface ResolvedField { value: number; provenance: 'from_data' | 'default' | 'edited'; }
@@ -83,7 +84,7 @@ export default function CodeValuePage() {
 
   return (
     <>
-      <TopBar title="Developer Pulse: Value" subtitle="An estimate of value created: benchmark-based, anchored to measured usage" />
+      <TopBar title="Developer Pulse: Value" subtitle="An estimate of value from an industry benchmark, beside what is measured" />
       <PageBody>
         {(codexPresent || vendor !== 'all') && !openaiOnly && (
           <Toolbar>
@@ -109,7 +110,7 @@ export default function CodeValuePage() {
               ['Industry benchmark model', 'judged', 'Estimate'],
               ['Time saved', 'judged', 'Estimate'],
               ['Observed signal', 'judged', 'Beta'],
-              ['Measured, not estimated', 'measured', 'Measured'],
+              ['Spend and output', 'measured', 'Measured'],
               ['Unit economics', 'measured', 'Measured'],
               ['Calibrations', null, null],
             ].map(([title, tone, tag]) => (
@@ -125,7 +126,8 @@ export default function CodeValuePage() {
               <FigureGrid cols={4}>
                 {heroCells.map(c => <Figure key={c.label} label={c.label} value={c.value} tone="judged" />)}
               </FigureGrid>
-              <div className="px-4 py-2.5 border-t border-[#F2F2F2]">
+              <div className="px-4 py-2.5 border-t border-[#F2F2F2] flex flex-col items-start gap-1.5">
+                {cal && <Muted>{assumptionWords(cal)}</Muted>}
                 <button
                   type="button"
                   onClick={() => setShowFormula(s => !s)}
@@ -188,9 +190,9 @@ export default function CodeValuePage() {
             ) : <Panel title="Observed signal" right={<Tag tone="judged">Beta</Tag>}><Muted>{codexView ? "Codex doesn't send this." : 'Needs more weeks of measured work to compare.'}</Muted></Panel>}
 
             {/* Measured anchor — blue (Claude Code plus Codex when shown, each part under the figure) */}
-            <Panel title="Measured, not estimated" right={<Tag tone="measured">Measured</Tag>} flush>
+            <Panel title="Spend and output" right={<Tag tone="measured">Measured</Tag>} flush>
               <div className="px-4 pt-3">
-                <Muted>{me!.metricsWindowDays ? `Last ${me!.metricsWindowDays} days` : 'Last 30 days'}{data?.split ? ', Claude Code and Codex' : ''}.</Muted>
+                <Muted>{me!.metricsWindowDays ? `Last ${me!.metricsWindowDays} days` : 'Last 30 days'}{data?.split ? ', Claude Code and Codex' : ''}. Spend is measured tokens at list price.</Muted>
               </div>
               <FigureGrid cols={5}>
                 {[
@@ -201,9 +203,9 @@ export default function CodeValuePage() {
                       : undefined,
                   },
                   {
-                    label: 'Active Code users', value: me!.activeUsers.toLocaleString('en-GB'),
+                    label: 'Active coding users', value: me!.activeUsers.toLocaleString('en-GB'),
                     sub: data?.split
-                      ? `Claude Code ${data.split.claudeCode.activeUsers.toLocaleString('en-GB')} · Codex ${data.split.codex.activeUsers === null ? 'not measured' : data.split.codex.activeUsers.toLocaleString('en-GB')}`
+                      ? `Claude Code ${data.split.claudeCode.activeUsers.toLocaleString('en-GB')} · Codex ${data.split.codex.activeUsers === null ? 'not measured' : data.split.codex.activeUsers.toLocaleString('en-GB')}${data.split.claudeCode.activeUsers + (data.split.codex.activeUsers ?? 0) > me!.activeUsers ? ', some use both' : ''}`
                       : undefined,
                   },
                   {

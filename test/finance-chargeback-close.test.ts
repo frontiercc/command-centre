@@ -143,6 +143,26 @@ describe('POST /api/finance/chargeback/close', () => {
     expect(report.grandTotalUsd).toBeCloseTo(1.0, 6); // NOT 2.0
   });
 
+  it('refuses the month still running and any later one, in words, and freezes nothing', async () => {
+    const { POST } = await import('../app/api/finance/chargeback/close/route');
+    const { monthLabel, shiftPeriod, currentPeriod } = await import('../lib/finance/period');
+    const now = currentPeriod(Math.floor(Date.now() / 1000));
+    for (const period of [now, shiftPeriod(now, 1)]) {
+      const res = await POST(jsonRequest('/api/finance/chargeback/close', 'POST', { period }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(`${monthLabel(period)} has not ended yet, so it cannot be closed`);
+    }
+    expect(await sql.all('SELECT period FROM chargeback_periods')).toEqual([]);
+  });
+
+  it('a month has ended from the first second of the next one, in UTC', async () => {
+    const { monthEnded, monthLabel } = await import('../lib/finance/period');
+    const end = Date.UTC(2026, 10, 1) / 1000;
+    expect(monthEnded('2026-10', end - 1)).toBe(false);
+    expect(monthEnded('2026-10', end)).toBe(true);
+    expect(monthLabel('2026-10')).toBe('October 2026');
+  });
+
   it('returns 409 when re-closing an already-closed period', async () => {
     const { POST } = await import('../app/api/finance/chargeback/close/route');
     const first = await POST(jsonRequest('/api/finance/chargeback/close', 'POST', { period: PERIOD }));

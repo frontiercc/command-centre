@@ -44,6 +44,8 @@ interface DeptDetail {
 
 /** The department's total would show what one or two people spent. */
 const SPEND_NOTE = 'Hidden because it would show what one or two people spent. Admins and managers can see it.';
+/** The period's total can be many people's and still be held back for one stretch of it. */
+const PERIOD_SPEND_NOTE = 'Hidden because in part of this period only one or two people spent. Admins and managers can see it.';
 
 function DeptContent() {
   const searchParams = useSearchParams();
@@ -178,7 +180,7 @@ function DeptContent() {
             {detail.periodWork ? (
               <CodeWorkPanel
                 w={detail.periodWork}
-                spendNote={SPEND_NOTE}
+                spendNote={PERIOD_SPEND_NOTE}
                 who={who(detail.dept)}
                 period={period}
                 onPeriod={setPeriod}

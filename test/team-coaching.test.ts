@@ -32,6 +32,7 @@ function team(over: Partial<TeamFigures> = {}): TeamFigures {
     freed: null,
     repeated: [],
     newStarters: [],
+    newStarterCount: over.newStarters?.length ?? 0,
     longNothing: null,
     editAcceptance: null,
     costlyOnSimple: null,
@@ -61,10 +62,16 @@ describe('what the plan says', () => {
     expect(p.actions.some(a => a.key === 'learn_from')).toBe(true);
   });
 
-  it('says "All N people" when everyone uses it regularly, and the split otherwise', () => {
+  it('counts every new starter, though only the newest five are named', () => {
+    const five = Array.from({ length: 5 }, (_, i) => ({ name: `N${i}`, firstAt: 1, sessions: 3, deepShare: 0.1 }));
+    const t = team({ newStarters: five, newStarterCount: 9 });
+    expect(teamParts(t, figures(t)).where.join(' ')).toContain('9 people started in the last six weeks');
+  });
+
+  it('says how many used it more than once, never that they use it regularly', () => {
     const all = team({ hardlyUsed: 0, hardlyUsedShare: 0 });
-    expect(teamParts(all, figures(all)).where.join(' ')).toContain('All 10 people use it regularly.');
-    expect(teamParts(team(), figures(team())).where.join(' ')).toContain('Of 10 people, 8 use it regularly and 2 have hardly used it.');
+    expect(teamParts(all, figures(all)).where.join(' ')).toContain('All 10 people who used it did so more than once.');
+    expect(teamParts(team(), figures(team())).where.join(' ')).toContain('Of the 10 people who used it, 8 used it more than once and 2 only once.');
   });
 
   it('suggests acting when a kind of work is far from what was intended', () => {

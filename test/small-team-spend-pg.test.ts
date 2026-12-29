@@ -86,8 +86,9 @@ it('no view can be taken from another to give what one person spent', async () =
   };
   expect(await spend('quarter')).toEqual({ now: 1531, before: 0 });
   session.role = 'viewer';
-  expect(await spend('week')).toEqual({ now: 120, before: 121 });
-  expect(await spend('month')).toEqual({ now: 486, before: 502 });
+  // The same point last week is part of a week the month shows whole: a viewer gets no comparison.
+  expect(await spend('week')).toEqual({ now: 120, before: null });
+  expect(await spend('month')).toEqual({ now: 486, before: null });
   expect(await spend('quarter')).toBeNull();
 });
 it('the organisation\u2019s spend by skill and by subagent is for admins and managers', async () => {
@@ -102,9 +103,13 @@ it('the organisation\u2019s spend by skill and by subagent is for admins and man
   expect(await org()).toBe(false);
 });
 it('the list of departments carries spend for admins and managers only, in an order that says nothing', async () => {
-  const list = async () => (await (await (await import('@/app/api/pulse/code/depts/route')).GET(new NextRequest('http://localhost/api/pulse/code/depts'))).json()).depts.map((x: { department: string; spend_usd: number | null }) => [x.department, x.spend_usd]);
+  const all = async () => (await (await (await import('@/app/api/pulse/code/depts/route')).GET(new NextRequest('http://localhost/api/pulse/code/depts'))).json()).depts;
+  const list = async () => (await all()).map((x: { department: string; spend_usd: number | null }) => [x.department, x.spend_usd]);
   expect((await list())[0]).toEqual(['Trio', 15]);
+  expect((await all())[0]).toHaveProperty('input_tokens');
   session.role = 'viewer';
+  expect(JSON.stringify(await all())).not.toContain('_tokens');
+  expect((await all()).every((x: { cache_hit_ratio: number | null }) => x.cache_hit_ratio === null)).toBe(true);
   expect(await list()).toEqual([['Left behind', null], ['Mostly quiet', null], ['Solo', null], ['Trio', null]]);
 });
 
@@ -132,7 +137,7 @@ it('counts the people who were in the department that week, not who is in it now
   };
   expect(await spend('Joined')).toBeNull();
   expect(await spend('Unrecorded')).toBeNull();
-  expect(await spend('Left')).toEqual({ now: 0, before: 30 });
+  expect(await spend('Left')).toEqual({ now: 0, before: null });
 });
 
 it('holds the 30-day total back until it includes the people who joined', async () => {
@@ -165,6 +170,6 @@ it('counts a department\u2019s people though it was first recorded after the wee
     const r = await (await import('@/app/api/pulse/code/dept/[dept]/route')).GET(new NextRequest(`http://localhost/api/pulse/code/dept/${dept}?period=week`), { params: Promise.resolve({ dept }) });
     return (await r.json()).periodWork.spendUsd;
   };
-  expect((await spend('Synced'))?.before).toBeCloseTo(40.4, 2);
+  expect(await spend('Synced')).toEqual({ now: 0, before: null });
   expect(await spend('Renamed')).toBeNull();
 });

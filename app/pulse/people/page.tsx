@@ -4,8 +4,7 @@
 /**
  * The people behind a Work Pulse headline figure, opened from its "See who" link: who only hands
  * over administrative work, or who the frontier work rests on. Same window and the same All /
- * Claude / ChatGPT view as the card, and one row per person per product, so the count is the
- * card's figure. Names and departments only.
+ * Claude / ChatGPT view as the card, and the same count. Names and departments only.
  */
 'use client';
 
@@ -16,15 +15,16 @@ import TopBar from '@/components/layout/TopBar';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import { PageBody, Toolbar, Panel, Notice, Muted, T, Tag } from '@/components/precision/ui';
 import { useVendor, VendorSwitch } from '@/components/shared/VendorSwitch';
+import { useSessionAccess } from '@/components/shared/useSessionRole';
 import { WORK_PULSE_VENDOR_LABELS } from '@/lib/dashboard/vendor';
 import { tierNamesOr, deepWords, type TierNames } from '@/lib/pulse/tier-names';
 
 interface PersonRow {
-  userId: string; name: string; department: string | null; product: 'claude' | 'openai'; tasks: number; share: number | null;
+  userId: string; name: string; department: string | null; product: 'claude' | 'openai' | 'both'; tasks: number; share: number | null;
 }
-interface PeopleData { list: 'admin-only' | 'frontier-half'; window: 'quarter' | 'month'; vendor: string; openaiPresent?: boolean; start: number; end: number; people: PersonRow[]; departmentOnly: string | null; tierNames?: TierNames | null }
+interface PeopleData { list: 'admin-only' | 'frontier-half'; window: 'quarter' | 'month'; vendor: string; openaiPresent?: boolean; start: number; end: number; people: PersonRow[]; tooLittle?: number; departmentOnly: string | null; tierNames?: TierNames | null }
 
-const PRODUCT: Record<PersonRow['product'], string> = { claude: 'Claude', openai: 'ChatGPT' };
+const PRODUCT: Record<PersonRow['product'], string> = { claude: 'Claude', openai: 'ChatGPT', both: 'Claude and ChatGPT' };
 const day = (s: number) => new Date(s * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
 function PeopleInner() {
@@ -52,7 +52,8 @@ function PeopleInner() {
   const t = tierNamesOr(data?.tierNames ?? undefined);
   const title = list === 'admin-only' ? `People who only hand over ${t.t1.toLowerCase()} work` : `Who the ${t.t3.toLowerCase()} work rests on`;
   const back = windowParam === 'quarter' ? { href: '/pulse/cio', label: 'Back to Work Pulse' } : { href: '/', label: 'Back to the Dashboard' };
-  const both = data ? new Set(data.people.map(p => p.product)).size > 1 : false;
+  const both = data?.list === 'frontier-half' && new Set(data.people.map(p => p.product)).size > 1;
+  const canOpen = useSessionAccess().can('pulse.users');
 
   return (
     <>
@@ -70,7 +71,7 @@ function PeopleInner() {
           >
             <p className="m-0 px-4 py-3 text-[14px] text-[#333333] border-b border-[#F2F2F2]">
               {data.list === 'admin-only'
-                ? <>{data.people.length.toLocaleString('en-GB')} {data.people.length === 1 ? 'person' : 'people'} used it in this period without handing over anything judged {deepWords(data.tierNames ?? undefined)}.</>
+                ? <>{data.people.length.toLocaleString('en-GB')} {data.people.length === 1 ? 'person' : 'people'} had at least five tasks judged in this period, and none of them, in any product, was {deepWords(data.tierNames ?? undefined)}.{data.tooLittle ? <> Another {data.tooLittle.toLocaleString('en-GB')} {data.tooLittle === 1 ? 'person has' : 'people have'} too little judged work to say, so they are not listed.</> : null}</>
                 : <>{data.people.length.toLocaleString('en-GB')} {data.people.length === 1 ? 'person does' : 'people do'} half of the {t.t3.toLowerCase()} work{both ? ' on each product' : ''}. If they left, that work would be at risk.</>}
               {both && <> A person using both Claude and ChatGPT appears once for each, as the card counts them.</>}
             </p>
@@ -91,11 +92,13 @@ function PeopleInner() {
                   {data.people.map(p => (
                     <tr key={`${p.userId}:${p.product}`} className={T.row}>
                       <td className={T.td}>
-                        <Link href={`/pulse/users?userId=${encodeURIComponent(p.userId)}`} className="text-[#0A0A0A] font-medium hover:text-[#1F6F8B] hover:underline">{p.name}</Link>
+                        {canOpen
+                          ? <Link href={`/pulse/users?userId=${encodeURIComponent(p.userId)}`} className="text-[#0A0A0A] font-medium hover:text-[#1F6F8B] hover:underline">{p.name}</Link>
+                          : <span className="text-[#0A0A0A] font-medium">{p.name}</span>}
                       </td>
                       <td className={T.tdMute}>{p.department ?? 'No department'}</td>
                       <td className={T.tdMute}>{PRODUCT[p.product]}</td>
-                      <td className={T.tdRight}>{p.tasks > 0 ? p.tasks.toLocaleString('en-GB') : <span className="text-[#8F8F8F]">none judged yet</span>}</td>
+                      <td className={T.tdRight}>{p.tasks.toLocaleString('en-GB')}</td>
                       {data.list === 'frontier-half' && <td className={T.tdRight}>{p.share === null ? 'not measured' : `${Math.round(p.share * 100)}%`}</td>}
                     </tr>
                   ))}

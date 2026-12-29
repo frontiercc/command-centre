@@ -8,6 +8,7 @@
 // comes back as a STRING on Postgres).
 import { NextRequest, NextResponse } from 'next/server';
 import { confirmedPersonDepartment } from '@/lib/auth/person-department';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { notBoardHiddenConnector, entryNotBoardHidden } from '@/lib/library/built-in-connectors';
 import { and, eq, gte, notInArray, sql } from 'drizzle-orm';
 import { canAccessOrgOverview, getAdminSession } from '@/lib/auth/admin-auth';
@@ -161,7 +162,7 @@ export async function GET(request: NextRequest) {
             ) a) AS last_at
     FROM skill_library_entries e
     LEFT JOIN users ou ON ou.id = e.author_user_id
-    LEFT JOIN admin_users au ON au.linked_cowork_user_id = e.author_user_id
+    ${loginJoinSql(sql`e.author_user_id`)}
     WHERE e.is_published = 1 AND e.source <> 'anthropic'
       AND ${entryNotBoardHidden(sql.raw('e.type'), sql.raw('e.name'))}
       AND ${boardVisible}
@@ -190,7 +191,7 @@ export async function GET(request: NextRequest) {
     soleIds.length === 0 ? Promise.resolve([]) : rawAll<{ id: string; name: string | null; department: string | null }>(client, sql`
     SELECT u.id, COALESCE(NULLIF(au.display_name, ''), u.display_name, u.email) AS name,
            COALESCE(NULLIF(au.department, ''), u.department) AS department
-    FROM users u LEFT JOIN admin_users au ON au.linked_cowork_user_id = u.id
+    FROM users u ${loginJoinSql(sql`u.id`)}
     WHERE u.id IN (${sql.join(soleIds.map(id => sql`${id}`), sql`, `)})
   `),
     readUnused(),

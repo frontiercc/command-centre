@@ -21,9 +21,9 @@
  * anyone.
  */
 import { sql, type SQL } from 'drizzle-orm';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
-import { loginJoinSql } from '@/lib/pulse/department-members';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import type { Vendor } from '@/lib/dashboard/vendor';

@@ -28,9 +28,10 @@ export default function GithubTab({ github, retryLoad, retrying }: {
       {data && <Panel title="GitHub access" flush>
         <div className="px-4 py-3 flex flex-col gap-3">
           <p className="m-0 text-[13px] text-[#666666] leading-5">
-            Command Centre stores daily commit and PR counts per repo, plus per-person daily commit counts via
-            commit-author matching (see Commit author mapping below), never commit contents,
-            messages, or SHAs. Alert thresholds live on the Risk Scoring page.
+            Command Centre stores daily commit and pull request counts per repo, daily commit counts per person (see
+            Commit author mapping below), and for each closed pull request its number, when it was opened, closed and
+            merged, whether Claude Code or Codex helped, and its author&apos;s department. It reads commit messages and
+            pull request descriptions to tell whether an AI tool helped, and never stores them, any code or a commit SHA. Alert thresholds live on the Risk Scoring page.
           </p>
           <div className="flex items-center gap-2 flex-wrap">
             <input
@@ -115,7 +116,7 @@ export default function GithubTab({ github, retryLoad, retrying }: {
         </PanelActions>
       </Panel>}
 
-      <GithubIdentityPanel onToast={showToast} />
+      <GithubIdentityPanel onToast={showToast} synced={!!data?.lastSync} />
     </div>
   );
 }

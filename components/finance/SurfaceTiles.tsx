@@ -30,7 +30,7 @@ export interface SurfaceSummary {
 
 export const BASIS_TEXT: Record<SurfaceBasis, string> = {
   dormant: 'dormant',
-  estimate: 'estimated at list rates',
+  estimate: 'measured tokens at list price (estimate)',
   actual: 'actual, per request',
   openai_rates: "at OpenAI's USD token rates",
 };

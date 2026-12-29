@@ -99,7 +99,7 @@ export async function getChatFlaggedCount(sinceUnix?: number): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
-export async function getRecentChatMessages(limit: number = 50): Promise<Array<{
+export async function getRecentChatMessages(limit: number = 50, receivedAfter?: number): Promise<Array<{
   user_id: string | null;
   prompt_length: number;
   flagged: number;
@@ -117,7 +117,7 @@ export async function getRecentChatMessages(limit: number = 50): Promise<Array<{
       occurred_at: cm.occurred_at,
     })
     .from(cm)
-    .where(chatPromptWhere())
+    .where(and(chatPromptWhere(), receivedAfter === undefined ? undefined : sql`COALESCE(${cm.ingested_at}, ${cm.occurred_at}) > ${receivedAfter}`))
     .orderBy(desc(cm.occurred_at))
     .limit(limit);
   return rows.map((r) => ({ ...r, prompt_length: Number(r.prompt_length) })) as Array<{ user_id: string | null; prompt_length: number; flagged: number; flag_reason: string | null; occurred_at: number }>;

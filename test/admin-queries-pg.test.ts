@@ -70,6 +70,17 @@ async function runSpec(): Promise<void> {
       department: 'Engineering',
     });
     expect((await listAdminUsers()).map((u) => u.id).sort()).toEqual([created.id, second.id].sort());
+    // Accounts made in the same second keep one order, whatever was last changed.
+    const { schema: tables } = await import('@/lib/db/schema');
+    const { eq: isEqual } = await import('drizzle-orm');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = client as any;
+    await db.update(tables.adminUsers).set({ created_at: 1000 });
+    const byId = [created.id, second.id].sort();
+    for (const touched of [byId[0], byId[1]]) {
+      await db.update(tables.adminUsers).set({ created_at: 1000 }).where(isEqual(tables.adminUsers.id, touched));
+      expect((await listAdminUsers()).map((u) => u.id)).toEqual(byId);
+    }
 
     // ── updateAdminRole: rowcount-based update (rowsAffected) ────────────
     const roleChanged = await updateAdminRole(second.id, 'manager');

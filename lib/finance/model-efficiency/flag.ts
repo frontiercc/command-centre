@@ -4,15 +4,11 @@
 // The "worth reviewing" flag and its thresholds.
 import type { ModelRates, TokenUsage } from '@/lib/pulse/code/rates';
 import { rankModelsByPrice, nextCheaperInUse, estimateCeilingUsd } from '@/lib/finance/model-tiering';
-import { movePricing } from '@/lib/finance/spend-review/model-advice';
+import { cheaperModelExists, movePricing } from '@/lib/finance/spend-review/model-advice';
 import type { OpportunityFlag } from '@/lib/finance/model-efficiency/types';
+import { FRICTION_MAX, MIN_SESSIONS, MIN_SPEND, PREMIUM_SHARE_MIN } from '@/lib/finance/model-efficiency/flag-limits';
 
-// ─── Tuning constants (not admin-editable in v1 — calibrate against real
-// demo data before final) ──────────────────────────────────────────
-export const PREMIUM_SHARE_MIN = 0.4;
-export const FRICTION_MAX = 0.15;
-export const MIN_SESSIONS = 5;
-export const MIN_SPEND = 25;
+export { PREMIUM_SHARE_MIN, FRICTION_MAX, MIN_SESSIONS, MIN_SPEND };
 
 /**
  * Shared opportunity-flag derivation — Code and Cowork (with
@@ -56,6 +52,9 @@ export function deriveFlag(
   if (premiumShare < PREMIUM_SHARE_MIN) {
     return undefined;
   }
+
+  // Nothing to move to: work already on the cheapest model is never worth reviewing for its price.
+  if (!cheaperModelExists(premiumModel, rates)) return undefined;
 
   // High-friction activities are suppressed — a downgrade there likely
   // backfires. Flag object is present (so the UI can render it as

@@ -13,7 +13,7 @@ interface Mapping { identity: string; user_id: string; display_name: string }
 interface Unmatched { identity: string; commit_count: number }
 interface UserOpt { id: string; display_name: string | null; email: string }
 
-export default function GithubIdentityPanel({ onToast }: { onToast: (msg: string, kind: 'success' | 'error') => void }) {
+export default function GithubIdentityPanel({ onToast, synced }: { onToast: (msg: string, kind: 'success' | 'error') => void; /** A GitHub sync has run. */ synced: boolean }) {
   const [mappings, setMappings] = useState<Mapping[]>([]);
   const [unmatched, setUnmatched] = useState<Unmatched[]>([]);
   const [users, setUsers] = useState<UserOpt[]>([]);
@@ -66,8 +66,8 @@ export default function GithubIdentityPanel({ onToast }: { onToast: (msg: string
   return (
     <Panel title="Commit author mapping" flush>
       <p className="m-0 px-4 py-3 text-[13px] text-[#666666] leading-5">
-        GitHub commit authors are matched to people by email automatically; map the rest here. Command Centre stores
-        per-person daily commit counts only, never commit contents or SHAs. The unmatched list below is
+        GitHub commit authors are matched to people by email automatically; map the rest here. From this, Command Centre stores
+        daily commit counts per person, never commit contents or SHAs. The unmatched list below is
         replaced on every sync (top 50), and mappings apply from the next sync. On public tracked repos,
         the unmatched list can include commit-author emails of people outside your organisation: it is
         replaced wholesale by every sync, not accumulated.
@@ -87,7 +87,7 @@ export default function GithubIdentityPanel({ onToast }: { onToast: (msg: string
             <SubHead>Unmatched authors, current window</SubHead>
           </div>
           {unmatched.length === 0 ? (
-            <div className="px-4 pb-3"><Muted>None: every commit author in the window matched a person.</Muted></div>
+            <div className="px-4 pb-3"><Muted>{synced ? 'None: every commit author in the window matched a person.' : 'No sync yet.'}</Muted></div>
           ) : (
             <div className="pb-1">
               {unmatched.map((u, i) => (

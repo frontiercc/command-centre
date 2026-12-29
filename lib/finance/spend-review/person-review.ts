@@ -7,6 +7,7 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { monthBounds } from '@/lib/finance/period';
 import { getCodeModelRates, type TokenUsage } from '@/lib/pulse/code/rates';
+import { codexActionCounts } from '@/lib/pulse/code/aggregator/scope-metrics';
 import { rankModelsByPrice } from '@/lib/finance/model-tiering';
 import {
   buildSessionTaskTypeMap, cachedTotal, computeCostByType, computeCacheEfficiency, tokenTotal, type ModelSpend,
@@ -71,6 +72,14 @@ export async function buildSpendReview(
   const codeStats = new Map((await inChunks([...codeIds, ...codexIds], part => client
     .select({ session_id: css.session_id, first_at: css.first_at, last_at: css.last_at, active_secs: css.active_secs, prompts: css.user_msg_count, actions: css.tool_use_count, commits: css.commit_count })
     .from(css).where(anyOf(css.session_id, part)))).map(r => [r.session_id, r]));
+  // A Codex session's actions and commits are in its own records, never in code_session_stats: read
+  // where My Developer Pulse reads them.
+  const codexCounts = await codexActionCounts(client, codexIds);
+  const countsOf = (acc: SessionAcc) => {
+    if (acc.surface === 'codex') return { actions: codexCounts.get(acc.sessionId)?.tools ?? 0, commits: codexCounts.get(acc.sessionId)?.commits ?? 0 };
+    const st = codeStats.get(acc.sessionId);
+    return { actions: st ? Number(st.actions) : null, commits: st ? Number(st.commits) : null };
+  };
 
   const cws = schema.coworkSessionStats;
   const coworkStats = new Map((await inChunks(coworkIds, part => client
@@ -102,17 +111,18 @@ export async function buildSpendReview(
     const st = codeStats.get(acc.sessionId);
     const w = codeWork.get(acc.sessionId);
     const t = tools.get(acc.sessionId);
+    const counts = countsOf(acc);
     sessions.push({
       surface: acc.surface, sessionId: acc.sessionId,
       startedAt: st ? Number(st.first_at) : null,
       endedAt: st ? Number(st.last_at) : null, scheduledTask: null,
       workKey: w?.workType ?? null, workLabel: workLabel(acc.surface, w?.workType ?? null, codeDefs), tier: w?.tier ?? null,
       activeSecs: st?.active_secs == null ? null : Number(st.active_secs),
-      prompts: st ? Number(st.prompts) : null, actions: st ? Number(st.actions) : null,
+      prompts: st ? Number(st.prompts) : null, actions: counts.actions,
       spendUsd: acc.priced ? acc.spend : null, hasUnpriced: acc.hasUnpriced,
       models: [...new Set([...acc.spendByModel.keys(), ...acc.usageByModel.keys()])],
       skills: t ? [...t.skills] : [], connectors: t ? [...t.connectors] : [], subagents: [...acc.subagents].sort(), outputs: [],
-      commits: st ? Number(st.commits) : null, producedOutput: null,
+      commits: counts.commits, producedOutput: null,
     });
   }
   for (const acc of coworkAcc.values()) {

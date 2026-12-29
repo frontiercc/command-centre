@@ -14,22 +14,27 @@ import { PeriodSwitch, type Who } from '@/components/pulse/MyPulsePanels';
 import { type PulsePeriod } from '@/lib/pulse/period-shape';
 import { deepWords, tierList, type TierNames } from '@/lib/pulse/tier-names';
 
+/** Null before: nothing to compare with. */
+interface Compared { now: number; before: number | null }
+
 export interface CodePeriodWork {
   period: PulsePeriod;
   label: string;
+  /** 'this week', 'in the last 4 weeks', 'last quarter'. */
+  during: string;
+  against: string;
   prior: string;
-  sessions: { now: number; before: number };
-  commits: { now: number; before: number };
-  prs: { now: number; before: number };
-  engagedSecs: { now: number; before: number };
-  linesAdded: { now: number; before: number };
+  sessions: Compared;
+  commits: Compared;
+  prs: Compared;
+  engagedSecs: Compared;
+  linesAdded: Compared;
   /** Null when the viewer may not see this person's spend (a colleague). */
-  spendUsd: { now: number; before: number } | null;
+  spendUsd: Compared | null;
   trend: { sessions: number[]; commits: number[]; engagedSecs: number[]; spendUsd: number[] };
   automation: number | null;
   cacheHit: number | null;
   editAcceptance: number | null;
-  repos: number | null;
 }
 
 export interface CodeWorkMixRow { work_type: string; label: string; sessions: number; deep: number }
@@ -59,7 +64,8 @@ const dateOf = (s: number) => new Date(s * 1000).toLocaleDateString('en-GB', { d
 const subj = (w: Who) => (w.you ? 'You' : w.name);
 const poss = (w: Who) => (w.you ? 'your' : `${w.name}'s`);
 
-function change(now: number, before: number, prior: string, fmt: (v: number) => string): string {
+function change({ now, before }: Compared, prior: string, fmt: (v: number) => string): string | undefined {
+  if (before === null) return undefined;
   if (before === 0) return `nothing recorded ${prior}`;
   if (fmt(now) === fmt(before)) return `the same as ${prior}`;
   return `${now > before ? 'up' : 'down'} from ${fmt(before)} ${prior}`;
@@ -67,13 +73,18 @@ function change(now: number, before: number, prior: string, fmt: (v: number) => 
 
 /* ── 1: The coding work of the period ──────────────────────────── */
 
+/** `product` names the tools in view: Codex alone sends no pull requests, lines, engaged time or edit decisions. */
 export function CodeWorkPanel({ w, who, period, onPeriod, product, spendNote }: {
   w: CodePeriodWork; who: Who; period: PulsePeriod; onPeriod: (p: PulsePeriod) => void; product: string; spendNote?: string;
 }) {
+  const codexOnly = product === 'Codex';
+  const both = product.includes('Codex') && !codexOnly;
+  /** Retention has started on the period before. */
+  const noComparison = [w.sessions, w.commits, w.prs, w.engagedSecs, w.linesAdded].every(c => c.before === null);
   const shipped = w.commits.now + w.prs.now;
   const answer = w.sessions.now === 0
-    ? <>No {product} sessions {w.label.toLowerCase()}.</>
-    : <>{subj(who)} ran <b>{plural(w.sessions.now, 'session', 'sessions')}</b> with {product} {w.label.toLowerCase()}
+    ? <>No {product} sessions {w.during}.</>
+    : <>{subj(who)} ran <b>{plural(w.sessions.now, 'session', 'sessions')}</b> with {product} {w.during}
       {shipped > 0
         ? <>, shipping <b>{plural(w.commits.now, 'commit', 'commits')}</b>{w.prs.now > 0 ? <> and opening <b>{plural(w.prs.now, 'pull request', 'pull requests')}</b></> : null}.</>
         : <>, with nothing committed yet.</>}</>;
@@ -82,8 +93,8 @@ export function CodeWorkPanel({ w, who, period, onPeriod, product, spendNote }: 
       title={who.you ? 'Your coding work' : `${who.name}'s coding work`}
       period={
         <span className="inline-flex items-center gap-2">
-          <span>{w.label} against {w.prior}</span>
-          <PeriodSwitch period={period} onPeriod={onPeriod} />
+          <span>{w.label}{noComparison ? '' : ` against ${w.against}${w.spendUsd && w.spendUsd.before === null ? ', except spend' : ''}`}</span>
+          <PeriodSwitch period={period} onPeriod={onPeriod} labels={{ month: 'Last 4 weeks' }} />
         </span>
       }
       answer={answer}
@@ -92,8 +103,8 @@ export function CodeWorkPanel({ w, who, period, onPeriod, product, spendNote }: 
           Measured from the sessions themselves.
           {w.automation !== null ? ` The AI took ${w.automation.toFixed(1)} actions per instruction.` : ''}
           {w.editAcceptance !== null ? ` ${Math.round(w.editAcceptance * 100)}% of its edits were accepted.` : ''}
-          {w.cacheHit !== null ? ` ${Math.round(w.cacheHit * 100)}% of context came from cache, not re-billed (${w.label.toLowerCase()}).` : ''}
-          {w.repos !== null && w.repos > 0 ? ` ${plural(w.repos, 'codebase', 'codebases')} touched.` : ''}
+          {w.cacheHit !== null ? ` ${Math.round(w.cacheHit * 100)}% of context came from cache, not re-billed (${w.during}).` : ''}
+          {both ? " Sessions, commits and spend cover Claude Code and Codex. Pull requests, lines, engaged time and accepted edits are Claude Code's: Codex doesn't send them." : ''}
         </>
       }
     >
@@ -102,26 +113,26 @@ export function CodeWorkPanel({ w, who, period, onPeriod, product, spendNote }: 
           question={`Sessions with ${product}`}
           value={w.sessions.now.toLocaleString('en-GB')}
           unit={w.sessions.now === 1 ? 'session' : 'sessions'}
-          change={change(w.sessions.now, w.sessions.before, w.prior, v => String(v))}
+          change={change(w.sessions, w.prior, v => String(v))}
           trend={w.trend.sessions}
           trendKind="bars"
-          notMeasured={w.sessions.now === 0 && w.sessions.before === 0 ? `No sessions ${w.label.toLowerCase()}` : undefined}
+          notMeasured={w.sessions.now === 0 && !w.sessions.before ? `No sessions ${w.during}` : undefined}
         />
         <QuestionCard
           question="What it shipped"
           value={w.commits.now.toLocaleString('en-GB')}
           unit={w.commits.now === 1 ? 'commit' : 'commits'}
-          change={change(w.commits.now, w.commits.before, w.prior, v => String(v))}
-          sub={`${plural(w.prs.now, 'pull request', 'pull requests')} opened · ${w.linesAdded.now.toLocaleString('en-GB')} lines added`}
+          change={change(w.commits, w.prior, v => String(v))}
+          sub={codexOnly ? "Codex doesn't send pull requests or lines added." : `${plural(w.prs.now, 'pull request', 'pull requests')} opened · ${w.linesAdded.now.toLocaleString('en-GB')} lines added`}
           trend={w.trend.commits}
           trendKind="bars"
         />
         <QuestionCard
           question="Engaged time"
           value={hours(w.engagedSecs.now)}
-          change={change(w.engagedSecs.now, w.engagedSecs.before, w.prior, hours)}
+          change={change(w.engagedSecs, w.prior, hours)}
           trend={w.trend.engagedSecs}
-          notMeasured={w.engagedSecs.now === 0 ? 'Not measured in this period' : undefined}
+          notMeasured={codexOnly ? "Codex doesn't send this" : w.engagedSecs.now === 0 ? 'Not measured in this period' : undefined}
         />
         {w.spendUsd === null ? (
           <QuestionCard question="Spend" hidden={spendNote ?? 'Shown only to the person, admins and managers.'} />
@@ -129,9 +140,9 @@ export function CodeWorkPanel({ w, who, period, onPeriod, product, spendNote }: 
           <QuestionCard
             question="Spend"
             value={usd(w.spendUsd.now)}
-            change={change(w.spendUsd.now, w.spendUsd.before, w.prior, usd)}
+            change={change(w.spendUsd, w.prior, usd)}
             trend={w.trend.spendUsd}
-            notMeasured={w.spendUsd.now === 0 && w.spendUsd.before === 0 ? 'Nothing priced in this period' : undefined}
+            notMeasured={w.spendUsd.now === 0 && !w.spendUsd.before ? 'Nothing priced in this period' : undefined}
           />
         )}
       </div>
@@ -161,7 +172,7 @@ export function CodeBestWork({ s, who, names }: { s: BestSession | null; who: Wh
       judged
       period="Deepest session in the last 7 days"
       answer={<><b>{s.label}</b>{s.repo ? <> in {s.repo}{s.branch ? ` · ${s.branch}` : ''}</> : null}, judged {(tiers[s.tier - 1] ?? `tier ${s.tier}`).toLowerCase()}.</>}
-      note={`${who.you ? 'Your' : 'Their'} deepest session in the last 7 days, by the tier the classifier gave it and then by time at the keyboard.`}
+      note={`${who.you ? 'Your' : 'Their'} deepest session in the last 7 days, by the tier the classifier gave it and then by active time.`}
     >
       <p className="m-0 text-[13px] text-[#666666]">{facts.join(' · ')}</p>
     </Frame>

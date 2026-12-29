@@ -20,6 +20,7 @@ import { promptTextVisibleFor, logPromptRead } from '@/lib/auth/content-access';
 import { ownUserId } from '@/lib/auth/own-user';
 import { rawGet } from '@/lib/db/raw';
 import { getTypedClient } from '@/lib/db/client';
+import { shownCapabilityBody } from '@/lib/pulse/capability-prompt';
 import { isDepartmentColleague, loginOrder } from '@/lib/auth/colleague-department';
 import { schema } from '@/lib/db/schema';
 import { getCoworkFrictionIndex } from '@/lib/pulse/aggregator';
@@ -297,7 +298,7 @@ async function buildMe(
   const capabilitiesDetail = {
     count: confirmedCapabilitiesCount,
     confirmed: confirmedList,
-    pending: isSelf || otherSeesPrompt ? pendingCandidates : pendingCandidates.map(c => ({ ...c, body: null })),
+    pending: pendingCandidates.map(c => ({ ...c, body: isSelf || otherSeesPrompt ? shownCapabilityBody(c.body) : null })),
   };
 
   // OTel cowork enrichments — 7-day window

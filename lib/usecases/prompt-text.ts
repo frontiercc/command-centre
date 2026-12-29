@@ -85,8 +85,8 @@ export function cleanPromptText(raw: string | null | undefined): string {
   for (const tag of WRAPPER_TAGS) {
     s = s.replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?</${tag}>`, 'g'), ' ');
     // Stored content is capped (lib/otel/content-limits.ts), so a wrapper can be
-    // opened and never closed: drop from the opening tag to the end.
-    s = s.replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*$`), ' ');
+    // opened and never closed, or cut inside its opening tag: drop from there to the end.
+    s = s.replace(new RegExp(`<${tag}\\b[\\s\\S]*$`), ' ');
   }
   s = s.replace(/<scheduled-task\b[^>]*\bname="([^"]*)"[^>]*>/g, ' Scheduled task: $1. ');
   s = s.replace(/<\/?scheduled-task\b[^>]*>/g, ' ');

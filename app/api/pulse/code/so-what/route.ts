@@ -89,7 +89,7 @@ export async function GET(request: NextRequest) {
     const targets = scope.department || scope.teams.length > 1
       ? await targetRowsFor('code', await keptFigures(`code-coaching-figures:${vendor}`, () => getCoachingFigures(vendor)), scope.department ?? null, vendor)
       : [];
-    return NextResponse.json({ ...out, department: scope.department, targets });
+    return NextResponse.json({ ...out, department: scope.department, everyTeam: scope.teams.length > 1, targets });
   } catch (err) {
     return errorResponse('pulse/code/so-what', err);
   }

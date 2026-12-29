@@ -8,23 +8,24 @@
  *  - A recurring job where the people who mostly do top-tier work finish it far quicker than the
  *    rest, Claude Code compared with Claude Code and Codex with Codex.
  *  - How long each wave of new people took to start handing whole work over.
- *  - People who were given it and have hardly touched it since.
+ *  - People who tried a coding tool and have hardly used any product since (lib/pulse/hardly-used.ts).
  *  - Teams where one or two people hold all the handed-over work.
  *
  * Time here is MEASURED active time on both sides, never Claude's estimate of how long a job would
  * have taken by hand. The two groups follow the same rule as everything else on the page.
  */
 import { sql, type SQL } from 'drizzle-orm';
+import { loginJoinSql } from '@/lib/pulse/department-members';
 import { getTypedClient } from '@/lib/db/client';
 import { rawAll } from '@/lib/db/raw';
-import { loginJoinSql } from '@/lib/pulse/department-members';
 import { codeSessionVendor } from '@/lib/pulse/code/vendor-view';
 import { codeSessionVendorClause } from '@/lib/dashboard/product-sql';
 import { likeForLike, overallAverage, pickTools, type ByTool } from '@/lib/pulse/like-for-like';
 import { keptFirstDates, firstDatesCompleteFrom, measurableWaves } from '@/lib/pulse/first-dates';
 import { getCodeWorkTypeDefinitions } from '@/lib/pulse/code/tier-config';
 import { codeWorkTypeLabel } from '@/lib/pulse/code/work-type-labels';
-import { getConfigValue } from '@/lib/config';
+import { keptFigures } from '@/lib/kept-figures';
+import { getHardlyUsed, type HardlyUsed } from '@/lib/pulse/hardly-used';
 import { DEEP_PERSON_SHARE, HARDLY_USED_SESSIONS, MIN_GROUP, WINDOW_DAYS } from '@/lib/pulse/code/output-groups';
 import { AUTOMATED_WORK_TYPE } from '@/lib/pulse/code/automated-runs';
 import type { Vendor } from '@/lib/dashboard/vendor';
@@ -34,8 +35,6 @@ const DAY = 86400;
 export const JOB_MIN_SESSIONS = 10;
 /** ...and the quicker side has to be at least this much quicker to be worth a move. */
 export const JOB_MIN_SAVING = 0.15;
-/** How far back a person counts as having been given it and hardly used it since. */
-export const RARELY_USED_DAYS = 90;
 /** A team where this share of handed-over work sits with one or two people is a key-person risk. */
 export const KEY_PERSON_SHARE = 0.6;
 /** A wave of joiners smaller than this is not a wave. */
@@ -73,13 +72,6 @@ export interface Wave {
   weeksToHalf: number | null;
 }
 
-export interface RarelyUsed {
-  people: number;
-  /** What those people cost a month, only where an admin has set a seat price. */
-  costAMonth: number | null;
-  days: number;
-}
-
 export interface KeyPeople {
   department: string;
   people: number;
@@ -91,7 +83,7 @@ export interface KeyPeople {
 export interface Finds {
   jobs: StandardJob[];
   waves: Wave[];
-  rarelyUsed: RarelyUsed | null;
+  rarelyUsed: HardlyUsed | null;
   keyPeople: KeyPeople[];
 }
 
@@ -225,7 +217,8 @@ export function keyPeople(rows: SessionRow[], kept: Kept = keepNone): KeyPeople[
 }
 
 /** Everything the page finds on its own. */
-export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Math.floor(Date.now() / 1000)): Promise<Finds> {
+export async function getFinds(vendor: Vendor, kept: Kept = keepNone, at?: number): Promise<Finds> {
+  const nowS = at ?? Math.floor(Date.now() / 1000);
   const since = nowS - WINDOW_DAYS * DAY;
   const client = await getTypedClient();
 
@@ -305,26 +298,11 @@ export async function getFinds(vendor: Vendor, kept: Kept = keepNone, nowS = Mat
     .sort((a, b) => b.month.localeCompare(a.month)), wavesFrom)
     .slice(0, 6);
 
-  // People who were given it and have hardly used it since.
-  const rarelyRows = await rawAll<{ people: number | string }>(client, sql`
-    SELECT COUNT(*) AS people FROM (
-      SELECT css.user_id,
-             SUM(CASE WHEN css.last_at >= ${nowS - RARELY_USED_DAYS * DAY} THEN 1 ELSE 0 END) AS recent
-      FROM code_session_stats css
-      WHERE ${codeSessionVendor(sql`css.session_id`, vendor)}
-      GROUP BY css.user_id
-    ) q WHERE q.recent < ${HARDLY_USED_SESSIONS}
-  `);
-  const rarelyCount = n(rarelyRows[0]?.people);
-  const seatPrice = Number(await getConfigValue('finopsSeatPriceMonthly'));
-  const rarelyUsed: RarelyUsed | null = rarelyCount > 0
-    ? {
-        people: rarelyCount,
-        // Never invented: no price set, no cost shown.
-        costAMonth: Number.isFinite(seatPrice) && seatPrice > 0 ? rarelyCount * seatPrice : null,
-        days: RARELY_USED_DAYS,
-      }
-    : null;
+  // People who tried a coding tool and have hardly used anything since.
+  // It looks at everyone, so it is kept with the other prepared figures (lib/kept-figures-warm.ts).
+  const rarelyUsed = at === undefined
+    ? await keptFigures(`hardly-used:code:${vendor}`, () => getHardlyUsed('code', vendor))
+    : await getHardlyUsed('code', vendor, at);
 
   const labels = await getCodeWorkTypeDefinitions();
   return {

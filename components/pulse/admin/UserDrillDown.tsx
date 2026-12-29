@@ -150,6 +150,7 @@ export default function UserDrillDown({ userId }: { userId: string }) {
           </button>
           {startDateSaved && <SaveMsg msg="Saved" ok />}
         </div>
+        <p className="m-0 mt-2 text-[13px] text-[#8F8F8F]">The 7-day shares here, on Admin → Work Pulse and on Person 360 count from this date. Their Work Pulse page counts all their work.</p>
       </Panel>
 
       {/* Metrics */}
@@ -161,11 +162,11 @@ export default function UserDrillDown({ userId }: { userId: string }) {
         const tasks = Number(m.tier_1_count ?? 0) + Number(m.tier_2_count ?? 0) + Number(m.tier_3_count ?? 0);
         const pct = (v: number) => `${Math.round(v * 100)}%`;
         return (
-          <Panel title="Their work" badge={<Tag tone="judged">AI-judged</Tag>}>
+          <Panel title="Their work" subtitle="Last 7 days" badge={<Tag tone="judged">AI-judged</Tag>}>
             <p className="m-0 text-[14px] leading-[21px] text-[#333333]">
               {now === null
-                ? 'None of their tasks has been judged yet.'
-                : <><b>{pct(now)}</b> of their {tasks.toLocaleString('en-GB')} judged tasks were meaningful or frontier{before !== null ? `, against ${pct(before)} a week before` : ''}.</>}
+                ? 'None of their tasks from the last 7 days has been judged.'
+                : <><b>{pct(now)}</b> of their {tasks.toLocaleString('en-GB')} judged tasks from the last 7 days were meaningful or frontier{before !== null ? `, against ${pct(before)} a week before` : ''}.</>}
               {' '}{meData?.capabilitiesDetail?.count ? `${meData.capabilitiesDetail.count} new ${meData.capabilitiesDetail.count === 1 ? 'way' : 'ways'} of working started.` : ''}
             </p>
           </Panel>
@@ -179,7 +180,7 @@ export default function UserDrillDown({ userId }: { userId: string }) {
         right={
           <>
             {pendingCount > 0 && <Tag tone="warn">{pendingCount} pending</Tag>}
-            <span className="text-[13px] text-[#8F8F8F] tabular-nums">{classifications.length} total</span>
+            <span className="text-[13px] text-[#8F8F8F] tabular-nums">{classifications.length >= 100 ? 'Newest 100' : `${classifications.length} total`}</span>
           </>
         }
         flush

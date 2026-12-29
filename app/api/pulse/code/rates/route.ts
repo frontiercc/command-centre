@@ -12,7 +12,8 @@ import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { setConfigValue } from '@/lib/config';
-import { getCodeModelRates, DEFAULT_RATES, isEstimatedPricing, type ModelRate } from '@/lib/pulse/code/rates';
+import { getCodeModelRates, getStoredModelRates, DEFAULT_RATES, isEstimatedPricing, type ModelRate, type ModelRates } from '@/lib/pulse/code/rates';
+import { isZeroRate, ownRates, zeroRateMessage } from '@/lib/pulse/code/rate-rows';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,7 +49,8 @@ export async function GET(request: NextRequest) {
   // Same rule as health.ts: a provider id priced via the normalised fallback is estimated, not unpriced.
   const unpricedModels = seenModels.map(m => m.model).filter((m): m is string => !!m && !rates[m] && !isEstimatedPricing(m, rates));
 
-  return NextResponse.json({ rates, defaults: DEFAULT_RATES, unpricedModels });
+  // stored: the models this hub has its own price for, which a new built-in price never reaches.
+  return NextResponse.json({ rates, defaults: DEFAULT_RATES, stored: Object.keys(await getStoredModelRates()), unpricedModels });
 }
 
 function isValidRate(value: unknown): value is ModelRate {
@@ -87,8 +89,10 @@ export async function PUT(request: NextRequest) {
         { status: 400 }
       );
     }
+    if (isZeroRate(rate)) return NextResponse.json({ error: zeroRateMessage(model) }, { status: 400 });
   }
 
-  await setConfigValue('codeModelRates', JSON.stringify(rates));
+  // Only what differs from the built-in price is stored, so a later built-in price still reaches the rest.
+  await setConfigValue('codeModelRates', JSON.stringify(ownRates(rates as ModelRates, DEFAULT_RATES)));
   return NextResponse.json({ ok: true, rates: await getCodeModelRates() });
 }

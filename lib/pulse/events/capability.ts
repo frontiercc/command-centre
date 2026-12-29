@@ -11,10 +11,12 @@
 // check before either writes, producing duplicate capability_creation
 // candidates for the same cowork_message_id. withTx makes the check + write
 // one Postgres transaction.
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
+import { cleanPromptText, PROMPT_READ_CHARS } from '@/lib/usecases/prompt-text';
+import { STRIPPED_MARKER } from '@/lib/retention/marker';
 import { capabilityTitle } from '@/lib/pulse/capability-title';
 import { MECHANISM_TASK_TYPES } from '@/lib/finance/model-efficiency';
 
@@ -80,17 +82,19 @@ async function getUserTeamId(tx: TxClient, userId: string): Promise<string | nul
 }
 
 /**
- * Fetch the content_preview snippet for a cowork message, used to give
- * reviewers context on what triggered a capability-creation candidate.
+ * What the person typed in a cowork message, without the text the products
+ * add around it, to give reviewers context on what triggered a candidate.
+ * Null when nothing of theirs is left.
  */
 async function getMessagePreview(tx: TxClient, coworkMessageId: string): Promise<string | null> {
   const cm = schema.coworkMessages;
   const rows = await tx
-    .select({ content_preview: cm.content_preview })
+    .select({ text: sql<string | null>`left(COALESCE(${cm.content_full}, ${cm.content_preview}), ${PROMPT_READ_CHARS})` })
     .from(cm)
     .where(eq(cm.id, coworkMessageId))
     .limit(1);
-  return rows[0]?.content_preview ?? null;
+  const text = rows[0]?.text ?? null;
+  return text === STRIPPED_MARKER ? null : cleanPromptText(text) || null;
 }
 
 // Labels that name how a session worked or that it made a capability, not what the work was.

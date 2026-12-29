@@ -30,7 +30,7 @@ export interface MyPeriod {
   /** Six weeks counting back from today, newest week last; the current week is included. */
   grid: PeriodTierWeek[];
   /** A department only: how many of its people did any of this work. */
-  people?: { deep: number; active: number } | null;
+  people?: { deep: number; active: number; adminOnly: number; tooLittle: number; elsewhere: number; deactivated: number } | null;
   realWork: {
     now: number; all: number; before: number; beforeAll: number; trend: number[];
     /** A person's page: their department's meaningful-or-frontier tasks per person. Null on a department's page. */

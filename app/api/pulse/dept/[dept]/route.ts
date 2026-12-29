@@ -48,6 +48,7 @@ import { kindLabel } from '@/lib/pulse/cowork/coaching-words';
 import { soleWorkByPerson } from '@/lib/pulse/sole-work';
 import { keptFigures } from '@/lib/kept-figures';
 import { errorResponse } from '@/lib/api/errors';
+import { removedByAdminSql } from '@/lib/pulse/removed-people';
 
 export const dynamic = 'force-dynamic';
 
@@ -108,7 +109,7 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
 
   // Department members, by the rule its stored figures count people with.
   const members = await client
-    .select({ id: u.id, display_name: u.display_name, email: u.email })
+    .select({ id: u.id, display_name: u.display_name, email: u.email, removed: sql<boolean>`${removedByAdminSql('users')}` })
     .from(u)
     .where(sql`${u.id} IN (${departmentMembersSql(dept)})`);
 
@@ -326,8 +327,8 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
     )),
 
   // Coaching prompts — getDeptCoachingPrompts itself checks useCasesEnabled first and returns []
-  // without touching the DB when the flag is off, so this call is safe unconditionally.
-  getDeptCoachingPrompts(dept, now),
+  // without touching the DB when the flag is off. Admins and managers only.
+  canAccessPulseAdmin(session.role) ? getDeptCoachingPrompts(dept, now) : Promise.resolve([]),
 
   readHumanTime('cowork', memberIds, vendor),
 
@@ -504,7 +505,9 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
   }).sort((a, b) => a.displayName.localeCompare(b.displayName));
 
   const workByUser = new Map(memberWork.map(r => [r.user_id, r]));
-  const memberRows = memberMetrics.map(m => {
+  // Someone an admin deactivated is listed only when they have judged work in the period.
+  const gone = new Set(members.filter(m => m.removed).map(m => m.id));
+  const memberRows = memberMetrics.filter(m => !gone.has(m.id) || Number(workByUser.get(m.id)?.all ?? 0) > 0).map(m => {
     const w = workByUser.get(m.id);
     const all = Number(w?.all ?? 0), deep = Number(w?.deep ?? 0);
     return {
@@ -532,7 +535,7 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
     memberRows: named(memberRows, r => r.id),
     tierNames,
     dept,
-    members: named(members, r => r.id),
+    members: named(members, r => r.id).map(m => ({ id: m.id, display_name: m.display_name, email: m.email })),
     metrics: metrics ?? null,
     priorMetrics: priorMetrics ?? null,
     teamMetrics: {
@@ -549,6 +552,7 @@ async function buildDept(dept: string, request: NextRequest, session: Awaited<Re
     openaiPresent,
     docSessions,
     delegation: { window: delegationWindow, bands, bandsDataWeeks, people: named(people, r => r.userId) },
-    coaching: { prompts: named(coachingPrompts, r => r.userId) },
+    // They name colleagues and carry a control only admins and managers can use, so only they get them.
+    coaching: canAccessPulseAdmin(session.role) ? { prompts: coachingPrompts } : null,
   };
 }

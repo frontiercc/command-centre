@@ -26,6 +26,7 @@ import { getTierNames } from '@/lib/pulse/tier-config';
 import { MECHANISM_TASK_TYPES } from '@/lib/finance/model-efficiency';
 import { getConfigValue } from '@/lib/config';
 import { kindLabel } from '@/lib/pulse/cowork/coaching-words';
+import { personDepartmentsSql } from '@/lib/pulse/department-members';
 import { vendorClause } from '@/lib/dashboard/product-sql';
 import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
 import { skillVendor } from '@/lib/pulse/vendor-filter';
@@ -35,15 +36,16 @@ import {
 } from '@/lib/pulse/cowork/judged-prompts';
 import type { Vendor } from '@/lib/dashboard/vendor';
 import type { TierNames } from '@/lib/pulse/tier-names';
+import { removedByAdminSql } from '@/lib/pulse/removed-people';
 
 const DAY = 86400;
 /** Under this many people a team's shares are counted but never turned into a share. */
 export const MIN_TEAM_PEOPLE = 3;
-/** Someone with fewer sessions than this in the window has hardly used it. */
+/** Someone with fewer uses than this in the window (sessions or different days) used it only once. */
 export const HARDLY_USED_SESSIONS = 2;
 /** Someone whose meaningful share is above CHAMPION_SHARE is one to learn from, on at least this much work. The unit here is the prompt, so a handful proves nothing. */
 export const CHAMPION_MIN_PROMPTS = 10;
-/** Someone with at least this many prompts is using it properly, whatever they get back. */
+/** Someone with at least this many prompts has given it a fair try, whatever they get back. */
 export const STUCK_MIN_PROMPTS = 15;
 /** ...and below this share of meaningful work, they are getting little back. */
 export const STUCK_SHARE = 0.2;
@@ -69,13 +71,18 @@ export interface KindShare { taskType: string; label: string; prompts: number; s
 
 export interface CoworkTeamFigures {
   department: string;
+  /** People with judged work in the window. */
   people: number;
+  /** Everyone in the team, those an admin deactivated left out unless they used it in the window. */
+  teamSize: number;
+  /** How many of them used it in the window, judged or not. */
+  used: number;
   prompts: number;
   sessions: number;
   /** Prompts the classifier put in the top two tiers, as a share; null below MIN_TEAM_PEOPLE. */
   deepShare: number | null;
   priorDeepShare: number | null;
-  /** People who have hardly used it in the window, and that as a share. */
+  /** Of `used`, the people who used it only once: one conversation, on one day. And that as a share of `used`. */
   hardlyUsed: number;
   hardlyUsedShare: number | null;
   /** Kinds of work, the mechanism labels left out, commonest first. */
@@ -94,6 +101,8 @@ export interface CoworkTeamFigures {
   repeated: Array<{ taskType: string; label: string; prompts: number; people: number }>;
   /** People whose first prompt was recent, with how far they have got so far. */
   newStarters: Array<{ userId: string; name: string; firstAt: number; prompts: number; deepShare: number }>;
+  /** How many there are in all: the list above holds the newest five. */
+  newStarterCount: number;
   /** Kinds of work only one person in the team does at all. */
   soloWork: Array<{ taskType: string; label: string; name: string; prompts: number }>;
   /** New ways of working the classifier flagged in the window. */
@@ -171,8 +180,8 @@ function kinds(rows: Row[]): KindShare[] {
     .sort((a, b) => b.prompts - a.prompts || a.taskType.localeCompare(b.taskType));
 }
 
-function peopleFigures(rows: Row[], sessionsByUser: Map<string, number>): {
-  people: number; hardlyUsed: number;
+function peopleFigures(rows: Row[]): {
+  people: number;
   champions: CoworkTeamFigures['champions'];
   stuck: CoworkTeamFigures['stuck'];
 } {
@@ -195,8 +204,6 @@ function peopleFigures(rows: Row[], sessionsByUser: Map<string, number>): {
     .map(([userId, v]) => ({ userId, name: v.name, prompts: v.prompts, deepShare: v.deep / v.prompts }));
   return {
     people: by.size,
-    // Hardly used is about sessions, not prompts: one long conversation is still one sitting.
-    hardlyUsed: [...by.keys()].filter(id => (sessionsByUser.get(id) ?? 0) < HARDLY_USED_SESSIONS).length,
     champions,
     stuck,
   };
@@ -281,8 +288,7 @@ function newStarters(rows: Row[], firstEver: Map<string, number>, nowS: number):
   }
   return [...by.entries()]
     .map(([userId, v]) => ({ userId, name: v.name, firstAt: firstEver.get(userId)!, prompts: v.prompts, deepShare: v.prompts > 0 ? v.deep / v.prompts : 0 }))
-    .sort((a, b) => b.firstAt - a.firstAt || a.userId.localeCompare(b.userId))
-    .slice(0, 5);
+    .sort((a, b) => b.firstAt - a.firstAt || a.userId.localeCompare(b.userId));
 }
 
 /** Kinds of work only one person in the team does at all: the team loses it if they go. */
@@ -392,20 +398,31 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
 
   // "No department" is everyone without one yet, not a team: it is left out of the team lists, as on
   // Departments, while those people still count in the organisation's figures.
+  const members = await rawAll<{ id: string; department: string }>(client, sql`
+    SELECT pd.id, pd.department FROM (${personDepartmentsSql()}) pd JOIN users u ON u.id = pd.id WHERE NOT ${removedByAdminSql()}
+  `);
+  const membersByTeam = group(members);
+  const onlyOnce = (ids: string[]) => ids.filter(id => (sessionsByUser.get(id) ?? 0) < HARDLY_USED_SESSIONS).length;
   const teams: CoworkTeamFigures[] = [...byTeam.entries()].filter(([department]) => department !== NO_DEPARTMENT).map(([department, rs]) => {
     const teamSessions = sessionsByTeam.get(department) ?? [];
-    const p = peopleFigures(rs, sessionsByUser);
+    const p = peopleFigures(rs);
     const priorRows = byTeamBefore.get(department) ?? [];
     const priorPeople = new Set(priorRows.map(r => r.user_id)).size;
+    const judged = new Set(rs.map(r => r.user_id));
+    const everyone = new Set([...(membersByTeam.get(department) ?? []).map(m => m.id), ...judged]);
+    const used = [...everyone].filter(id => judged.has(id) || (sessionsByUser.get(id) ?? 0) > 0);
+    const starters = newStarters(rs, firstEver, nowS);
     return {
       department,
       people: p.people,
+      teamSize: everyone.size,
+      used: used.length,
       prompts: promptsIn(rs),
       sessions: sessionCount.get(department) ?? 0,
       deepShare: deepShare(rs, p.people),
       priorDeepShare: deepShare(priorRows, priorPeople),
-      hardlyUsed: p.hardlyUsed,
-      hardlyUsedShare: p.people >= MIN_TEAM_PEOPLE ? p.hardlyUsed / p.people : null,
+      hardlyUsed: onlyOnce(used),
+      hardlyUsedShare: used.length >= MIN_TEAM_PEOPLE ? onlyOnce(used) / used.length : null,
       work: kinds(rs),
       champions: p.champions,
       stuck: p.stuck,
@@ -413,13 +430,15 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
       producedNothing: producedNothing(teamSessions),
       produced: producedSessions(listed.get(department) ?? [], rows.filter(r => (r.department || NO_DEPARTMENT) === department), kindOf),
       repeated: repeatedWithoutSkill(rs),
-      newStarters: newStarters(rs, firstEver, nowS),
+      newStarters: starters.slice(0, 5),
+      newStarterCount: starters.length,
       soloWork: soloWork(rs),
       capabilities: rs.reduce((a, r) => a + n(r.capabilities), 0),
     };
   }).sort((a, b) => b.prompts - a.prompts || a.department.localeCompare(b.department));
 
-  const orgPeople = peopleFigures(inWindow, sessionsByUser);
+  const orgPeople = peopleFigures(inWindow);
+  const orgUsed = [...new Set([...inWindow.map(r => r.user_id), ...sessionsByUser.keys()])];
   const orgBeforePeople = new Set(before.map(r => r.user_id)).size;
   return {
     tierNames,
@@ -428,7 +447,7 @@ export async function getCoworkCoachingFigures(vendor: Vendor = 'all', nowS = Ma
       prompts: promptsIn(inWindow),
       deepShare: deepShare(inWindow, orgPeople.people),
       priorDeepShare: deepShare(before, orgBeforePeople),
-      hardlyUsedShare: orgPeople.people > 0 ? orgPeople.hardlyUsed / orgPeople.people : null,
+      hardlyUsedShare: orgUsed.length > 0 ? onlyOnce(orgUsed) / orgUsed.length : null,
       work: kinds(inWindow),
     },
     teams,

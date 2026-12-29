@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.7 (2026-12-29)
+
+- Bug fixes. Some figures will change, because they now count more accurately.
+
 ## 1.10.6 (2026-12-28)
 
 - Bug fixes.

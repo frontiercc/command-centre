@@ -256,6 +256,20 @@ async function runSpec(): Promise<void> {
     expect(alertRows).toHaveLength(1);
     expect(alertRows[0].title).toBe('Capability confirmed: Ada Lovelace');
 
+    // A dismissal records who reviewed it and when, as a confirmation does; restoring clears both.
+    const { eq } = await import('drizzle-orm');
+    const act = async (action: string) => {
+      const res = await capPATCH(new NextRequest('http://localhost/api/pulse/capabilities', { method: 'PATCH', body: JSON.stringify({ id: capOne.id, action }) }));
+      expect(res.status).toBe(200);
+      const e = schema.pulseEvents;
+      return (await client.select({ status: e.status, at: e.confirmed_at, by: e.confirmed_by }).from(e).where(eq(e.id, capOne.id)))[0];
+    };
+    const dismissed = await act('dismiss');
+    expect(dismissed.status).toBe('dismissed');
+    expect(dismissed.at).not.toBeNull();
+    expect(dismissed.by).toContain('@');
+    expect(await act('restore')).toEqual({ status: 'candidate', at: null, by: null });
+
     // ═══════════════════════════ /api/pulse/user-prefs ═══════════════════════════
     const { GET: prefsGET, POST: prefsPOST } = await import('../app/api/pulse/user-prefs/route');
 

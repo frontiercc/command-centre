@@ -5,12 +5,13 @@
  * GET /api/pulse/people?list=admin-only|frontier-half&window=quarter|month&vendor=
  *
  * The people behind two of Work Pulse's headline figures, so their "See who" links show who:
- *  - admin-only: people who used Work Pulse's products in the window but handed over nothing
- *    judged meaningful or frontier ("N people only use it for administrative tasks");
+ *  - admin-only: people with at least five judged tasks in the window and nothing judged meaningful
+ *    or frontier in any product (lib/pulse/admin-only-people.ts, which the card also reads), one
+ *    row a person; `tooLittle` counts apart the people with too few judged tasks to say;
  *  - frontier-half: the fewest people who together do half of the frontier work ("Frontier work
  *    rests on N people").
- * Rows are one per person per product (Claude or ChatGPT), counted as the cards count them
- * (personPerProduct), so the list's length is the card's figure. On All, frontier-half is each
+ * frontier-half rows are one per person per product (Claude or ChatGPT), counted as its card counts
+ * them (personPerProduct). Each list's length is its card's figure. On All, frontier-half is each
  * product's own half, as the card is. The window is the card's (lib/pulse/org-window.ts).
  *
  * Access is the Users page's: any Work Pulse role; a contributor role sees its own department only.
@@ -29,7 +30,7 @@ import { rawAll } from '@/lib/db/raw';
 import { visibleOpenAi, visibleVendor } from '@/lib/sources/openai-visibility';
 import { hasOpenAiData } from '@/lib/dashboard/queries';
 import { vendorClause, vendorExpr } from '@/lib/dashboard/product-sql';
-import { isWorkPulseSurface } from '@/lib/pulse/work-surfaces';
+import { readAdminOnlyPeople } from '@/lib/pulse/admin-only-people';
 import { orgSummaryWindow } from '@/lib/pulse/org-window';
 import { errorResponse } from '@/lib/api/errors';
 import { getTierNames } from '@/lib/pulse/tier-config';
@@ -40,7 +41,7 @@ export interface PersonRow {
   userId: string;
   name: string;
   department: string | null;
-  product: 'claude' | 'openai';
+  product: 'claude' | 'openai' | 'both';
   /** admin-only: graded tasks in the window (all administrative); frontier-half: frontier tasks. */
   tasks: number;
   /** frontier-half only: this person's share of their product's frontier work (or of all of it). */
@@ -83,30 +84,11 @@ export async function GET(request: NextRequest) {
     const dept = deptOnly ? sql`AND pd.department = ${deptOnly}` : sql``;
 
     let people: PersonRow[];
+    let tooLittle: number | undefined;
     if (list === 'admin-only') {
-      // Active on Work Pulse's products, as the card's activePeople30d, less anyone with graded
-      // meaningful or frontier work, as its deepPeople30d; each counted once per product.
-      const active = await rows(sql`
-        SELECT cm.user_id, ${prod} AS v, COUNT(pc.id) FILTER (WHERE pc.classifier_status = 'classified') AS n,
-               MAX(u.display_name) AS name, MAX(u.email) AS email, MAX(pd.department) AS department
-        FROM cowork_messages cm ${person}
-        LEFT JOIN pulse_classifications pc ON pc.cowork_message_id = cm.id
-        WHERE cm.user_id IS NOT NULL AND cm.occurred_at >= ${start} AND cm.occurred_at < ${end}
-          AND ${isWorkPulseSurface(sql`cm.surface`, true)} AND ${vend} ${dept}
-        GROUP BY cm.user_id, 2`);
-      const deep = new Set((await rows(sql`
-        SELECT cm.user_id, ${prod} AS v, 0 AS n, NULL AS name, NULL AS email, NULL AS department
-        FROM pulse_classifications pc ${PC_MESSAGE} ${person}
-        WHERE pc.classifier_status = 'classified' AND pc.tier >= 2 AND cm.occurred_at >= ${start} AND cm.occurred_at < ${end}
-          AND cm.user_id IS NOT NULL AND ${vend} ${dept}
-        GROUP BY cm.user_id, 2`)).map(r => `${r.user_id}:${r.v}`));
-      people = active
-        .filter(r => !deep.has(`${r.user_id}:${r.v}`))
-        .map(r => ({
-          userId: r.user_id, name: r.name || r.email || r.user_id, department: r.department,
-          product: r.v === 'openai' ? 'openai' as const : 'claude' as const, tasks: Number(r.n), share: null,
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name));
+      const lists = await readAdminOnlyPeople({ start, end, vendor, department: deptOnly });
+      people = lists.adminOnly.map(p => ({ ...p, share: null }));
+      tooLittle = lists.tooLittle;
     } else {
       const frontier = (await rows(sql`
         SELECT cm.user_id, ${prod} AS v, COUNT(*) AS n,
@@ -133,7 +115,7 @@ export async function GET(request: NextRequest) {
       people = people.filter(p => !unnamed.has(p.userId));
     }
 
-    return NextResponse.json({ list, window: quarterly ? 'quarter' : 'month', vendor, openaiPresent: await visibleOpenAi(hasOpenAiData()), start, end, people, departmentOnly: deptOnly, tierNames: await getTierNames() });
+    return NextResponse.json({ list, window: quarterly ? 'quarter' : 'month', vendor, openaiPresent: await visibleOpenAi(hasOpenAiData()), start, end, people, tooLittle, departmentOnly: deptOnly, tierNames: await getTierNames() });
   } catch (err) {
     return errorResponse('api/pulse/people', err, { message: "Couldn't load the people behind this figure." });
   }

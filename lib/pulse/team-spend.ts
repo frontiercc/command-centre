@@ -76,7 +76,7 @@ export async function withoutSmallTeamSpend(
 ): Promise<Omit<CodePeriodWork, 'spendUsd'> & { spendUsd: CodePeriodWork['spendUsd'] | null }> {
   const client = await getTypedClient();
   const { priorStart, lastWeek } = work.window;
-  const past = await readPastDepartments(client, 'both');
+  const past = await readPastDepartments(client);
   const people = past.everIn(dept);
   let weekHidden = false;
   for (const v of vendor === 'all' ? viewsOf(false) : viewsOf(codexPresent)) {
@@ -106,5 +106,8 @@ export async function withoutSmallTeamSpend(
     }
     weekHidden ||= [...spentIn.keys()].some(week => small(w => w === week));
   }
-  return weekHidden ? { ...work, trend: { ...work.trend, spendUsd: [] } } : work;
+  // Part of a week set against a view that shows the whole of it would give what was spent in the rest,
+  // which nothing here checks: a period still running shows its spend with no comparison.
+  const shown = work.part ? { ...work, spendUsd: { ...work.spendUsd, before: null } } : work;
+  return weekHidden ? { ...shown, trend: { ...shown.trend, spendUsd: [] } } : shown;
 }

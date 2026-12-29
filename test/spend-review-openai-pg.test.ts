@@ -58,7 +58,9 @@ describe('spend review with OpenAI (postgres)', () => {
       async function codexSession(userId: string, at: number, model: string, outputTokens: number, workType: string) {
         const sid = `codex:s${++n}`;
         await db.insert(schema.codexTurns).values({ id: `${sid}-t`, user_id: userId, session_id: sid, model, started_at: at, uncached_input_tokens: 0, cached_input_tokens: 0, output_tokens: outputTokens });
-        await db.insert(schema.codeSessionStats).values({ session_id: sid, user_id: userId, first_at: at, last_at: at + 600, active_secs: 600, user_msg_count: 2, tool_use_count: 3, commit_count: 1, computed_at: at });
+        await db.insert(schema.codeSessionStats).values({ session_id: sid, user_id: userId, first_at: at, last_at: at + 600, active_secs: 600, user_msg_count: 2, computed_at: at });
+        // As the hub stores them: a Codex session's actions and commits are its own rows, never in code_session_stats.
+        for (let i = 0; i < 3; i++) await db.insert(schema.codexActions).values({ id: `${sid}-a${i}`, user_id: userId, session_id: sid, commit_count: i === 0 ? 1 : 0, occurred_at: at + i });
         await db.insert(schema.codeSessionClassifications).values({ session_id: sid, user_id: userId, work_type: workType, tier: 2, confidence: 0.9, classifier_model: 'test', status: 'classified', classified_at: at });
         return sid;
       }
@@ -87,7 +89,7 @@ describe('spend review with OpenAI (postgres)', () => {
       expect(byId.get(a)).toMatchObject({ surface: 'chatgpt', workKey: 'analysis' });
       expect(byId.get(a)!.spendUsd).toBeCloseTo(2, 6);
       expect(byId.get(b)!.spendUsd).toBeCloseTo(1, 6);
-      expect(byId.get(cx)).toMatchObject({ surface: 'codex', workKey: 'feature', commits: 1 });
+      expect(byId.get(cx)).toMatchObject({ surface: 'codex', workKey: 'feature', actions: 3, commits: 1 });
       expect(byId.get(cx)!.spendUsd).toBeCloseTo(1, 6);
 
       const chatgptWork = review.work.find(w => w.key === 'chatgpt:analysis')!;

@@ -122,6 +122,19 @@ describe('dashboard figures by kind of work and vendor', () => {
     expect(finance.products).toEqual({ claude_chat: 1, chatgpt_chat: 1, claude_cowork: 1, chatgpt_work: 0, claude_code: 0, codex: 1 });
   });
 
+  it('keeps people the daily clean-up switched off in a department, and leaves out only those an admin deactivated', async () => {
+    const { getDepartmentBreakdownByProduct } = await import('@/lib/dashboard/queries');
+    const quiet = NOW - 45 * 86400;
+    const { STALE_OTEL_AUTO_REASON } = await import('@/lib/jobs/user-cleanup');
+    for (const [id, reason] of [['q-auto', STALE_OTEL_AUTO_REASON], ['q-admin', 'manual_admin'], ['q-old', null]] as const) {
+      await sql.run(`INSERT INTO users (id, email, department, source, first_seen_at, last_seen_at, deactivated_at, deactivation_reason) VALUES (?, ?, 'Support', 'otel', 1, ?, ?, ?)`,
+        [id, `${id}@example.org`, quiet, NOW, reason]);
+    }
+    const support = (await getDepartmentBreakdownByProduct()).find(d => d.department === 'Support')!;
+    expect(support).toMatchObject({ user_count: 1, active_users: 0 });
+    await sql.run(`DELETE FROM users WHERE id LIKE 'q-%'`);
+  });
+
   it('measures stickiness for each product', async () => {
     const { getStickinessByProduct } = await import('@/lib/pulse/stickiness');
     const s = await getStickinessByProduct(NOW);

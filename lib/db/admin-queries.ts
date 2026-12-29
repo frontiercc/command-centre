@@ -160,7 +160,7 @@ export async function adminUserCount(): Promise<number> {
 
 export async function listAdminUsers(): Promise<AdminUserRow[]> {
   const db = await getTypedClient();
-  const rows = await db.select().from(schema.adminUsers).orderBy(schema.adminUsers.created_at);
+  const rows = await db.select().from(schema.adminUsers).orderBy(schema.adminUsers.created_at, schema.adminUsers.id);
   return rows as AdminUserRow[];
 }
 

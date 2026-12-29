@@ -19,6 +19,8 @@ import { getAdminSession, canAccessCodePulse, canAccessPulseAdmin, isDeptScoped 
 import { rawAll } from '@/lib/db/raw';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
+import { personDepartmentsSql } from '@/lib/pulse/department-members';
+import { withoutTokens } from '@/lib/pulse/code/without-tokens';
 import { hasCodexData, pickCodeMetricsSource } from '@/lib/pulse/code/vendor-view';
 
 export const dynamic = 'force-dynamic';
@@ -65,18 +67,20 @@ export async function GET(request: NextRequest) {
 
   // Latest function-scope code_metrics row per department + member counts
   const { table, only } = await pickCodeMetricsSource(vendor, codexPresent);
+  // A department nobody counts in any more keeps its last row, so it is left out by its people.
   const rawRows = await rawAll<RawDeptRow>(client, sql`
      SELECT cm.scope_id AS department,
             cm.spend_usd, cm.autonomy_ratio, cm.cache_hit_ratio,
             cm.session_count, cm.repo_count, cm.commit_count, cm.skill_leverage,
             cm.input_tokens, cm.output_tokens, cm.computed_at,
-            (SELECT COUNT(*) FROM users u WHERE u.department = cm.scope_id) AS member_count
+            people.member_count
      FROM ${table} cm
      JOIN (
        SELECT scope_id, MAX(id) AS max_id
        FROM ${table} WHERE scope_type = 'function' AND granularity = 'rolling' ${only}
        GROUP BY scope_id
      ) latest ON latest.max_id = cm.id
+     JOIN (SELECT pd.department, COUNT(*) AS member_count FROM (${personDepartmentsSql()}) pd GROUP BY pd.department) people ON people.department = cm.scope_id
      WHERE cm.scope_type = 'function' AND cm.granularity = 'rolling'
        ${deptFilter ? sql`AND cm.scope_id = ${deptFilter}` : sql``}
      ORDER BY cm.spend_usd DESC NULLS LAST
@@ -100,7 +104,11 @@ export async function GET(request: NextRequest) {
     member_count: Number(r.member_count),
   }));
 
-  if (!seesSpend) depts.sort((a, b) => a.department.localeCompare(b.department));
+  // Nor its tokens or cache ratio, which give the spend away.
+  if (!seesSpend) {
+    depts.sort((a, b) => a.department.localeCompare(b.department));
+    for (const d of depts) withoutTokens(d).cache_hit_ratio = null;
+  }
 
   return NextResponse.json({ depts, vendor, codexPresent });
 }

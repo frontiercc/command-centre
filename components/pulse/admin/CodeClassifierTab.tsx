@@ -74,7 +74,7 @@ export default function CodeClassifierTab() {
   return (
     <div className="flex flex-col gap-4">
       <Notice tone="info">
-        <strong>Saving applies from now on.</strong> Sessions classified after you save use the new rubric; past classifications stay as they are. This is the only judged layer in Developer Pulse; the measured metrics (spend, autonomy, output) are unaffected.
+        <strong>Saving applies from now on.</strong> Sessions classified after you save use the new rubric; past classifications stay as they are. The measured metrics (spend, autonomy, output) are unaffected.
       </Notice>
 
       {/* Tier rubric */}

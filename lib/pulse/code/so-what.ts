@@ -18,7 +18,8 @@
 import type { OutputGroups } from '@/lib/pulse/code/output-groups';
 import { MIN_GROUP, WINDOW_DAYS } from '@/lib/pulse/code/output-groups';
 import type { DecisionRecord } from '@/lib/pulse/code/decision-log';
-import type { Finds, StandardJob, Wave, RarelyUsed, KeyPeople } from '@/lib/pulse/code/so-what-finds';
+import { HARDLY_USED_BASIS, HARDLY_USED_NOT_COMPARABLE, hardlyUsedWords, type HardlyUsed } from '@/lib/pulse/hardly-used';
+import type { Finds, StandardJob, Wave, KeyPeople } from '@/lib/pulse/code/so-what-finds';
 import { LOOK_AGAIN_DAYS } from '@/lib/pulse/code/decision-log';
 import type { TierNames } from '@/lib/pulse/tier-names';
 import { NO_TOOL_BOTH_TIMES, pickTools, thenAndNow, type ByTool } from '@/lib/pulse/like-for-like';
@@ -30,8 +31,10 @@ export const FOUND_CARDS: CardKind[] = ['standard_job', 'expand', 'rarely_used',
 /** At most this many found cards, biggest first. */
 export const MAX_FOUND = 5;
 
-/** What the page recommends, and what a leader can choose. */
+/** What a leader can choose. */
 export type Choice = 'go' | 'hold';
+/** What the page recommends. 'none' where its figures cannot say either way, and the choice is the leader's. */
+export type Recommendation = Choice | 'none';
 
 export interface CardFigures {
   deepPeople: number;
@@ -44,7 +47,7 @@ export interface CardFigures {
 
 export interface Decided {
   chosen: Choice;
-  recommended: Choice;
+  recommended: Recommendation;
   by: string;
   at: number;
   note: string | null;
@@ -79,7 +82,7 @@ export interface Card {
   groups: OutputGroups | null;
   /** The figure a found card is judged on later. Null on an asked card, which uses its groups. */
   measure?: Measure;
-  recommended: Choice;
+  recommended: Recommendation;
   buttons: { go: string; hold: string };
   decided: Decided | null;
   /** Set instead of a recommendation when the figures cannot answer the question. */
@@ -187,7 +190,7 @@ function noGapLines(g: OutputGroups, w: GroupWords): string[] {
   const ahead = cs.filter(c => c.deep > c.other).map(c => c.name);
   const behind = cs.filter(c => c.deep <= c.other).map(c => c.name);
   if (ahead.length === 0) {
-    return [`The ${g.deep.people} who mostly do ${w.deep} get no more done than the other ${g.shallow.people}.`, 'So coaching the rest would not add much.'];
+    return [`The ${g.deep.people} who mostly do ${w.deep} get no more done than the other ${g.shallow.people}.`, 'Coaching the others would not close a gap here.'];
   }
   return [
     `The ${g.deep.people} who mostly do ${w.deep} make more ${andList(ahead)} each than the other ${g.shallow.people}, but no more ${andList(behind)}.`,
@@ -195,12 +198,18 @@ function noGapLines(g: OutputGroups, w: GroupWords): string[] {
   ];
 }
 
+/** Said wherever the page cannot recommend: nothing here shows how much work the team has. */
+const CANNOT_SEE_WORKLOAD = 'This page cannot see whether the team has too much work.';
+/** Ahead on some counts and not others is not "no gap": it is one the counts cannot settle. */
+const noGapHeadline = (g: OutputGroups) =>
+  (g.shallow.people > 0 && counts(g).some(c => c.deep > c.other) ? 'There is no clear gap to coach.' : 'There is no gap to coach.');
+
 const worthLine = (g: OutputGroups, worth: number) =>
   `If the other ${g.shallow.people} worked like the first ${g.deep.people}, the team would get as much done as ${round1(worth)} more ${peopleNoun(round1(worth))}`;
 
 /**
  * Should this team hire? Coach first when the people who do not hand work over, working like the
- * ones who do, would cover the request. Approve when there is no gap left to close.
+ * ones who do, would cover some or all of the request. With no gap the page recommends nothing.
  */
 export function hireCard(g: OutputGroups, hires: number, decision: DecisionRecord | undefined, nowS: number, w: GroupWords = groupWords()): Card {
   const refusal = refusalFor(g, w);
@@ -217,17 +226,14 @@ export function hireCard(g: OutputGroups, hires: number, decision: DecisionRecor
     headline = `${asked} Coach the ${g.shallow.people} first.`;
     body.push(...outputLines(g, w), `${worthLine(g, worth!)}.`, `Look again in ${LOOK_AGAIN_DAYS} days.`);
   } else if (worth === null || worth <= 0) {
-    headline = `${asked} Approve ${hires === 1 ? "it" : "them"}.`;
-    body.push(...noGapLines(g, w));
+    headline = `${asked} ${noGapHeadline(g)}`;
+    body.push(...noGapLines(g, w), CANNOT_SEE_WORKLOAD);
   } else {
-    const keep = Math.floor(worth!);
-    headline = keep > 0
-      ? `${asked} Hire ${hires - keep}, and coach the ${g.shallow.people} first.`
-      : `${asked} Approve them, and coach the ${g.shallow.people} too.`;
-    body.push(...outputLines(g, w), `${worthLine(g, worth!)}, short of the ${hires} asked for.`);
+    headline = `${asked} Coach the ${g.shallow.people} first.`;
+    body.push(...outputLines(g, w), `${worthLine(g, worth!)}, short of the ${hires} asked for.`, CANNOT_SEE_WORKLOAD);
   }
 
-  const recommended: Choice = refusal !== null ? 'go' : covers || (worth !== null && worth > 0) ? 'hold' : 'go';
+  const recommended: Recommendation = refusal === null && (covers || (worth !== null && worth > 0)) ? 'hold' : 'none';
   return {
     kind: 'hire',
     cardId: 'hire',
@@ -239,9 +245,10 @@ export function hireCard(g: OutputGroups, hires: number, decision: DecisionRecor
     cannotSee: cannotSeeLine(g),
     groups: g,
     recommended,
-    buttons: recommended === 'hold'
+    // Once decided, the words are the ones chosen from that day, not today's.
+    buttons: (decision?.recommended ?? recommended) === 'hold'
       ? { hold: 'Coach first', go: 'Hire anyway' }
-      : { go: `Approve the ${hires === 1 ? 'hire' : 'hires'}`, hold: 'Hold anyway' },
+      : { go: `Approve the ${hires === 1 ? 'hire' : 'hires'}`, hold: 'Hold' },
     decided: decidedFrom(decision, g, nowS, w),
     refusal,
     link: `/pulse/code/dept?dept=${encodeURIComponent(g.department)}`,
@@ -249,8 +256,8 @@ export function hireCard(g: OutputGroups, hires: number, decision: DecisionRecor
 }
 
 /**
- * Someone has left. Replace them only where nothing has changed in how the team works: a team that
- * has closed its gap is already doing more with the people it has.
+ * Someone has left. Coach first where closing the gap would cover them; otherwise the page
+ * recommends nothing.
  */
 export function backfillCard(g: OutputGroups, decision: DecisionRecord | undefined, nowS: number, w: GroupWords = groupWords()): Card {
   const refusal = refusalFor(g, w);
@@ -267,13 +274,14 @@ export function backfillCard(g: OutputGroups, decision: DecisionRecord | undefin
     headline = `${left} Coach the ${g.shallow.people} before replacing them.`;
     body.push(...outputLines(g, w), `${worthLine(g, worth!)}, which covers the one who left.`, `Look again in ${LOOK_AGAIN_DAYS} days.`);
   } else {
-    headline = `${left} Replace them.`;
-    body.push(...(worth !== null && worth > 0
+    const some = worth !== null && worth > 0;
+    headline = `${left} ${some ? 'Coaching the others would not cover the work.' : noGapHeadline(g)}`;
+    body.push(...(some
       ? [...outputLines(g, w), `${worthLine(g, worth)}, less than the one who left.`]
-      : noGapLines(g, w)));
+      : noGapLines(g, w)), CANNOT_SEE_WORKLOAD);
   }
 
-  const recommended: Choice = refusal !== null ? 'go' : closable ? 'hold' : 'go';
+  const recommended: Recommendation = refusal === null && closable ? 'hold' : 'none';
   return {
     kind: 'backfill',
     cardId: 'backfill',
@@ -285,9 +293,10 @@ export function backfillCard(g: OutputGroups, decision: DecisionRecord | undefin
     cannotSee: cannotSeeLine(g),
     groups: g,
     recommended,
-    buttons: recommended === 'hold'
+    // Once decided, the words are the ones chosen from that day, not today's.
+    buttons: (decision?.recommended ?? recommended) === 'hold'
       ? { hold: 'Coach first', go: 'Replace anyway' }
-      : { go: 'Replace them', hold: 'Hold anyway' },
+      : { go: 'Replace them', hold: 'Hold' },
     decided: decidedFrom(decision, g, nowS, w),
     refusal,
     link: `/pulse/code/dept?dept=${encodeURIComponent(g.department)}`,
@@ -302,7 +311,7 @@ export function decidedFrom(d: DecisionRecord | undefined, g: OutputGroups, nowS
   const due = nowS >= d.lookAgainAt;
   return {
     chosen: d.chosen as Choice,
-    recommended: d.recommended as Choice,
+    recommended: d.recommended as Recommendation,
     by: d.decidedBy,
     at: d.decidedAt,
     note: d.note,
@@ -349,6 +358,8 @@ export interface Measure {
   lowerIsBetter: boolean;
   /** For a time, the compared tools' own times, so a later look compares each tool with itself. */
   byTool?: ByTool;
+  /** How the figure was counted, where that has changed: two bases are never compared. */
+  basis?: string;
 }
 
 /** The shell every found card shares: no two-group chart, one move, two buttons. */
@@ -384,7 +395,7 @@ function foundCard(
     decided: decision
       ? {
           chosen: decision.chosen as Choice,
-          recommended: decision.recommended as Choice,
+          recommended: decision.recommended as Recommendation,
           by: decision.decidedBy,
           at: decision.decidedAt,
           note: decision.note,
@@ -490,24 +501,21 @@ export function expandCard(waves: Wave[], decision: DecisionRecord | undefined, 
   );
 }
 
-/** People who were given it and have hardly touched it since. */
-export function rarelyUsedCard(r: RarelyUsed, decision: DecisionRecord | undefined, nowS: number): Card {
-  const body = [
-    `${r.people} ${r.people === 1 ? 'person has' : 'people have'} had fewer than two sessions in ${r.days} days.`,
-  ];
-  body.push(r.costAMonth === null
-    ? 'What that costs is not shown because no seat price is set on Admin → System.'
-    : `At the Claude seat price an admin has set, that is an estimated $${Math.round(r.costAMonth).toLocaleString('en-GB')} a month (an estimate: the seat price times these people).`);
+/** People who tried a coding tool and have hardly used any product since. */
+export function rarelyUsedCard(r: HardlyUsed, decision: DecisionRecord | undefined, nowS: number): Card {
+  const { headline, body, caption } = hardlyUsedWords(r);
+  const measure: Measure = { label: 'The number of people who have hardly used it', value: r.people, unit: '', lowerIsBetter: true, basis: HARDLY_USED_BASIS };
   return foundCard(
     'rarely_used',
     'rarely_used',
     EVERYONE,
-    `Decide what to do about ${r.people} ${r.people === 1 ? 'person who has' : 'people who have'} hardly used it.`,
+    headline,
     body,
-    'Counted from sessions, over the last 90 days.',
-    { label: 'The number of people who have hardly used it', value: r.people, unit: '', lowerIsBetter: true },
+    caption,
+    measure,
     decision,
     nowS,
+    then => (then.basis === HARDLY_USED_BASIS ? measureSentence(then, measure) : HARDLY_USED_NOT_COMPARABLE),
   );
 }
 
@@ -522,7 +530,7 @@ export function keyPeopleCard(k: KeyPeople, decision: DecisionRecord | undefined
       `${Math.round(k.share * 100)}% of the ${w.deep} done by the ${k.people.toLocaleString('en-GB')} ${k.people === 1 ? 'person' : 'people'} in ${k.department} who use ${tool} comes from ${k.holders === 1 ? 'one person' : 'two people'}.`,
       'If they leave, the team loses it.',
     ],
-    `Counted from sessions over the last ${WINDOW_DAYS} days. The people are named on the team's coaching plan.`,
+    `Counted from sessions over the last ${WINDOW_DAYS} days.`,
     { label: 'The share held by those people', value: k.share * 100, unit: '%', lowerIsBetter: true },
     decision,
     nowS,

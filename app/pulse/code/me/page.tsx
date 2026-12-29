@@ -273,7 +273,7 @@ function MyCodePulseContent() {
                   ? { ...data.metricsSplit.claude, commit_count: data.metrics.commit_count }
                   : data.metrics} />}
 
-            {data.trends && !openaiOnly && (
+            {data.trends && !openaiOnly && !(data.codexPresent && vendor === 'openai') && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <TrendCard label="Engaged time" trend={data.trends.engagedTime} change={priorPeriodChange(engagedSecs(data.metrics), engagedSecs(data.priorMetrics))} />
                 <TrendCard label="Code output" trend={data.trends.codeOutput} change={priorPeriodChange(data.metrics?.lines_added, data.priorMetrics?.lines_added)} />

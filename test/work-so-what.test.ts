@@ -5,6 +5,7 @@
  * Work Pulse So What: the two groups, the finds, what each card recommends and the follow-up.
  * Pure functions, so no database.
  */
+import { HARDLY_USED_BASIS } from '@/lib/pulse/hardly-used';
 import { describe, it, expect } from 'vitest';
 import { groupFor, groupsFrom, groupsByTeam, peopleFrom, totalSessions, type Person, type WorkData } from '@/lib/pulse/cowork/work-groups';
 import { evenings, keyPeople, outOfHours, rolloutsFrom, standardJobs, timeFreed } from '@/lib/pulse/cowork/so-what-finds';
@@ -99,6 +100,22 @@ describe('reading people from the window', () => {
   });
 });
 
+describe('decisions saved before the page stopped recommending a hire', () => {
+  it('still show what was chosen and what the page recommended that day', () => {
+    const saved: DecisionRecord = {
+      card: 'hire', department: 'Finance', recommended: 'go', chosen: 'go', headline: 'Finance asked for 1 hire. Approve it.', note: null,
+      decidedBy: 'lead@example.com', decidedAt: NOW - DAY, lookAgainAt: NOW + 29 * DAY, figures: { deepPeople: 4, shallowPeople: 4, deepShare: 0.3, shallowShare: 0.3 },
+    };
+    const c = hireCard(team({ deepProduced: 2, shallowProduced: 2 }), 1, saved, NOW);
+    expect(c.decided).toMatchObject({ chosen: 'go', recommended: 'go', by: 'lead@example.com' });
+    expect(c.buttons.go).toBe('Approve the hire');
+    expect(c.headline).not.toMatch(/Approve/);
+    // The team has a gap now, but the words stay the ones chosen from that day.
+    expect(hireCard(team(), 1, { ...saved, chosen: 'hold' }, NOW).buttons).toEqual({ go: 'Approve the hire', hold: 'Hold' });
+    expect(hireCard(team({ deepProduced: 2, shallowProduced: 2 }), 1, { ...saved, recommended: 'hold', chosen: 'hold' }, NOW).buttons.hold).toBe('Coach first');
+  });
+});
+
 describe('the hire and replace cards', () => {
   it('holds the hires while there is a gap, and says it cannot size it', () => {
     const c = hireCard(team(), 2, undefined, NOW);
@@ -109,10 +126,12 @@ describe('the hire and replace cards', () => {
     expect(c.buttons.hold).toBe('Coach first');
     expect(c.body.join(' ')).not.toMatch(/—/);
   });
-  it('approves when there is no gap to close', () => {
+  it('never recommends approving: with no gap it says what it cannot see and leaves the choice', () => {
     const c = hireCard(team({ deepProduced: 2, shallowProduced: 2 }), 1, undefined, NOW);
-    expect(c.recommended).toBe('go');
-    expect(c.headline).toBe('Finance asked for 1 hire. Approve it.');
+    expect(c.recommended).toBe('none');
+    expect(c.headline).toBe('Finance asked for 1 hire. There is no gap to coach.');
+    expect(c.body.slice(1)).toEqual(['Coaching the others would not close a gap here.', 'This page cannot see whether the team has too much work.']);
+    expect(c.buttons).toEqual({ go: 'Approve the hire', hold: 'Hold' });
     expect(c.body[0]).toMatch(/no more often than the other 4 \(33% against 33%\)/);
   });
   it('never says "no more often" when the first group does produce more, just under the gap', () => {
@@ -122,7 +141,7 @@ describe('the hire and replace cards', () => {
       ...Array.from({ length: 3 }, () => someone({ deepPrompts: 2, measured: 20, produced: 2 })),
     ]);
     const c = hireCard(g, 1, undefined, NOW);
-    expect(c.recommended).toBe('go');
+    expect(c.recommended).toBe('none');
     expect(c.body[0]).toBe('The 3 who mostly do Meaningful or Frontier work make something a little more often than the other 3 (15% against 10%).');
   });
   it('refuses rather than guesses on a small team', () => {
@@ -141,7 +160,7 @@ describe('the hire and replace cards', () => {
     expect(team({ deepProduced: 0, shallowProduced: 1 }).verdict).toBe('ok');
   });
   it('says replace them when nothing in the team makes up the difference', () => {
-    expect(backfillCard(team({ deepProduced: 2, shallowProduced: 2 }), undefined, NOW).headline).toBe('Someone has left Finance. Replace them.');
+    expect(backfillCard(team({ deepProduced: 2, shallowProduced: 2 }), undefined, NOW).headline).toBe('Someone has left Finance. There is no gap to coach.');
     expect(backfillCard(team(), undefined, NOW).recommended).toBe('hold');
   });
 });
@@ -152,7 +171,7 @@ describe('See the work behind this', () => {
     expect(backfillCard(team(), undefined, NOW).link).toBe('/pulse/dept?dept=Finance');
     expect(keyPeopleCard({ department: 'R&D', people: 6, holders: 1, share: 0.7, soloKinds: 0 }, undefined, NOW).link).toBe('/pulse/coaching?department=R%26D');
     expect(expandCard([{ month: '2023-10', people: 6, reached: 4, weeksToHalf: 3 }], undefined, NOW)!.link).toBeNull();
-    expect(rarelyUsedCard({ people: 5, costAMonth: null, days: 90 }, undefined, NOW).link).toBeNull();
+    expect(rarelyUsedCard({ page: 'work', vendor: 'all', people: 5, claudeSeats: 5, costAMonth: null, days: 90 }, undefined, NOW).link).toBeNull();
     expect(timeFreedCard({ department: 'Finance', taskType: 'analysis', label: 'analysis', people: 4, beforeMinutes: 30, nowMinutes: 10, beforeFrom: NOW - 90 * DAY, sessions: 20, hoursAMonth: 6, compared: ['cowork'], onlyIn: null, nowByTool: {}, nowOverall: 10 }, undefined, NOW).link).toBeNull();
     expect(eveningsCard({ department: 'Finance', people: 6, peopleOutOfHours: 4, share: 0.4, orgShare: 0.1, timezone: 'Europe/London' }, undefined, NOW).link).toBeNull();
   });
@@ -234,7 +253,14 @@ describe('the finds', () => {
     const card = timeFreedCard(t, undefined, NOW);
     // The earlier window is named by its end date, not a month.
     expect(card.body[0]).toBe('A session of template population now takes 15 minutes, down from 40 minutes in the 30 days to 15 September.');
-    expect(card.body[1]).toBe('At 6 sessions a month, that is about 2.5 hours a month the team has back.');
+    expect(card.body[1]).toBe('At 6 sessions a month, that is about 2.5 hours less session time a month.');
+    expect(card.headline).toBe('Ask why sessions of template population in HR are shorter.');
+    expect(`${card.headline} ${card.body.join(' ')}`).not.toMatch(/freed|has back/);
+    // A decision made under the earlier wording still shows, with the button it was made with.
+    const saved = { card: 'time_freed:template_population', department: 'HR', recommended: 'go', chosen: 'go', headline: 'Decide what HR does with the time template population has freed.',
+      note: null, decidedBy: 'a@test.local', decidedAt: NOW - DAY, lookAgainAt: NOW + 29 * DAY, figures: { measure: card.measure } } as unknown as DecisionRecord;
+    expect(timeFreedCard(t, saved, NOW)).toMatchObject({ cardId: card.cardId, buttons: { go: 'Plan for the time' }, decided: { chosen: 'go' } });
+    expect(card.buttons.go).toBe('Look into it');
     // A little quicker is not time freed; too few sessions is not a comparison.
     expect(timeFreed(window('n', 36), before)).toHaveLength(0);
     expect(timeFreed(window('n', 15, 4), before)).toHaveLength(0);
@@ -288,12 +314,12 @@ describe('the finds', () => {
       const [then] = timeFreed(window('n', [['claude_work', 6, 20], ['chatgpt', 6, 5]]), earlier([['claude_work', 6, 40], ['chatgpt', 6, 10]]));
       const saved = JSON.parse(JSON.stringify(timeFreedCard(then, undefined, NOW).measure));
       const [now] = timeFreed(window('m', [['claude_work', 5, 20], ['chatgpt', 40, 5]]), earlier([['claude_work', 6, 20], ['chatgpt', 6, 5]]), keep);
-      expect(sentence(now, saved)).toBe('The time a session takes is about where it was: 12.5 minutes then, 12.5 minutes now.');
+      expect(sentence(now, saved)).toBe('A session took 12.5 minutes when you decided, and takes 12.5 minutes now.');
     });
     it('reads a decision saved before tools were kept against the average it was saved as', () => {
       const [now] = timeFreed(window('m', [['claude_work', 5, 30], ['chatgpt', 15, 10]]), earlier([['claude_work', 6, 30], ['chatgpt', 6, 10]]), keep);
       expect(sentence(now, { label: 'The time a session takes', value: 30, unit: ' minutes', lowerIsBetter: true }))
-        .toBe('Since then, the time a session takes has gone from 30 minutes to 15 minutes, which is the way this card aimed for.');
+        .toBe('A session took 30 minutes when you decided, and takes 15 minutes now.');
     });
     it('keeps a decided card, without a made-up comparison, once no tool can be compared', () => {
       const before = earlier([['claude_work', 8, 40]]);
@@ -310,11 +336,11 @@ describe('the finds', () => {
         const card = timeFreedCard(t, undefined, NOW);
         return `${card.body.join(' ')} ${card.caption}`;
       };
-      expect(at(55)).toContain('now takes 55 minutes, up from 40 minutes in the 30 days to 15 September. It is not freeing time now.');
-      expect(at(55)).not.toMatch(/down from|has back|got quicker|Decide where/);
-      expect(at(40)).toContain('now takes 40 minutes, the same as in the 30 days to 15 September. It is not freeing time now.');
+      expect(at(55)).toContain('now takes 55 minutes, up from 40 minutes in the 30 days to 15 September. Its sessions are not shorter now.');
+      expect(at(55)).not.toMatch(/down from|less session time|time saved/);
+      expect(at(40)).toContain('now takes 40 minutes, the same as in the 30 days to 15 September. Its sessions are not shorter now.');
       expect(at(15)).toContain('down from 40 minutes');
-      expect(at(15)).toContain('The work got quicker');
+      expect(at(15)).toContain('It may be time saved, or the same work split into more, shorter sessions.');
     });
     it('compares a repeated job\u2019s deep sessions with the rest in the same tool only', () => {
       const time = (tool: 'cowork' | 'chatgpt', deep: boolean, sessions: number, each: number) => ({ department: 'HR', taskType: 'template_population', tool, deep, sessions, minutes: sessions * each });
@@ -397,18 +423,24 @@ describe('the page', () => {
     const finds = {
       jobs: [],
       waves: [],
-      rarelyUsed: { people: 4, costAMonth: null, days: 90 },
+      rarelyUsed: { page: 'work' as const, vendor: 'all' as const, people: 4, claudeSeats: 4, costAMonth: null, days: 90 },
       keyPeople: Array.from({ length: 7 }, (_, i) => ({ department: `T${i}`, people: 10 + i, holders: 1, share: 0.7, soloKinds: 0 })),
       rollouts: [],
       timeFreed: [],
       evenings: [],
     };
-    const page = buildSoWhat({ groups: [], decisions: [decision('rarely_used', EVERYONE)], asked: null, finds, nowS: NOW });
+    const saved = decision('rarely_used', EVERYONE, {
+      figures: { measure: { label: 'People who have hardly used it', value: 9, unit: '', lowerIsBetter: true, basis: HARDLY_USED_BASIS } },
+    });
+    const page = buildSoWhat({ groups: [], decisions: [saved], asked: null, finds, nowS: NOW });
     expect(page.cards.filter(c => !c.decided)).toHaveLength(MAX_FOUND);
     expect(page.cards.filter(c => !c.decided).map(c => c.touches)).toEqual([16, 15, 14, 13, 12]);
     // The decided card, due its follow-up, comes back first even though it touches the fewest.
     expect(page.cards[0].kind).toBe('rarely_used');
     expect(page.cards[0].decided?.followUp?.sentence).toMatch(/gone from 9 to 4, which is the way this card aimed for/);
+    // A count saved the older way is never compared with this one.
+    const older = buildSoWhat({ groups: [], decisions: [decision('rarely_used', EVERYONE)], asked: null, finds, nowS: NOW });
+    expect(older.cards[0].decided?.followUp?.sentence).toMatch(/cannot be compared/);
   });
 
   it('answers only the question that was asked', () => {
