@@ -15,6 +15,7 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { logAuthEvent } from '@/lib/db/auth-events';
 import { logAccess } from '@/lib/audit/log';
+import { linkLoginQuietly, ownRecordId, recordsToJoin } from '@/lib/db/link-login';
 import { recordManualDepartment } from '@/lib/directory/department-sync';
 import { departmentAsSpelled } from '@/lib/directory/department-spelling';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
@@ -75,7 +76,8 @@ export async function GET(request: NextRequest) {
     .select({ id: schema.users.id, display_name: schema.users.display_name })
     .from(schema.users)
     .orderBy(sql`${schema.users.display_name} ASC NULLS FIRST`, asc(schema.users.id));
-  return NextResponse.json({ users: await Promise.all(users.map(toSafeUser)), agents });
+  const joins = await recordsToJoin(client);
+  return NextResponse.json({ users: await Promise.all(users.map(async u => ({ ...await toSafeUser(u), joinsUserId: joins.get(u.id) ?? null }))), agents });
 }
 
 // ─── POST /api/admin/users ────────────────────────────────────────────────────
@@ -155,11 +157,15 @@ export async function POST(request: NextRequest) {
   });
   // Set by hand, as with Set dept: department sync keeps it until it is returned to the directory.
   if (chosen) await recordManualDepartment({ adminUserId: created.id, from: null, to: chosen });
+  // Somebody already sending activity is joined to it at once.
+  const client = await getTypedClient();
+  const own = await ownRecordId(client, created.email);
+  if (own) await linkLoginQuietly(client, created.email, own);
 
   await logAuthEvent({
     eventType: 'admin_user_created',
     details: JSON.stringify({ email, role, createdBy: session.email }),
   });
 
-  return NextResponse.json({ user: await toSafeUser(created) }, { status: 201 });
+  return NextResponse.json({ user: await toSafeUser((await findAdminByEmail(created.email)) ?? created) }, { status: 201 });
 }

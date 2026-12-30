@@ -28,6 +28,8 @@ export interface AdminUser {
   /** Only their own computer has named it: it gives no access until an admin or the directory confirms it. */
   departmentUnconfirmed?: boolean;
   linkedCoworkUserId: string | null;
+  /** Not linked yet: the record a change of its department links it to. */
+  joinsUserId?: string | null;
   createdAt: string;
   lastLoginAt: string | number | null;
   totpEnabled?: boolean;

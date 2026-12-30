@@ -107,7 +107,7 @@ describe('late answers', () => {
     expect(src).toContain('value={emailInput}');
   });
   it('a vote that fails reloads the Board under the filters as they are now', () => {
-    expect(read('app/library/page.tsx')).toMatch(/\} else \{\n\s+reload\.current\(\);/);
+    expect(read('app/library/page.tsx')).toMatch(/if \(res\) reload\.current\(\);/);
   });
   it("never put one event's conversation in another's pane", () => {
     const open = read('app/audit/page.tsx').split('const handleEventClick')[1].split('const filtersActive')[0];

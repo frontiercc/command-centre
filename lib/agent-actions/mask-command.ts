@@ -192,10 +192,10 @@ const SHORT_FLAGS: Record<string, Record<string, 'all' | 'user'>> = {
   curl: { u: 'user', U: 'user', b: 'all', E: 'user' }, http: { a: 'user' }, https: { a: 'user' },
   docker: { p: 'all' }, podman: { p: 'all' }, buildah: { p: 'all' }, helm: { p: 'all' }, az: { p: 'all' }, oc: { p: 'all' }, nuget: { p: 'all' },
   mongosh: { p: 'all' }, mongo: { p: 'all' }, mongodump: { p: 'all' }, mongorestore: { p: 'all' }, sqlcmd: { P: 'all' }, bcp: { P: 'all' }, 'redis-cli': { a: 'all' },
-  sshpass: { p: 'all' }, ldapsearch: { w: 'all' }, ldapmodify: { w: 'all' }, zip: { P: 'all' }, unzip: { P: 'all' }, security: { w: 'all', p: 'all' }, psexec: { p: 'all' }, xfreerdp: { p: 'all' },
+  sshpass: { p: 'all' }, ldapsearch: { w: 'all' }, ldapmodify: { w: 'all' }, ldappasswd: { w: 'all', s: 'all', a: 'all' }, zip: { P: 'all' }, unzip: { P: 'all' }, security: { w: 'all', p: 'all' }, psexec: { p: 'all' }, xfreerdp: { p: 'all' },
   ansible: {}, clickhouse: {}, influx: { p: 'all' }, cqlsh: { p: 'all' }, sshfs: {}, kinit: {}, htpasswd: {},
 };
-const MYSQL = /^(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlcheck|mysqlpump|mysqlsh|mariadb|mariadb-dump|mycli|7z|7za)$/;
+const MYSQL = /^(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlcheck|mysqlpump|mysqlsh|mysqlslap|mariadb|mariadb-dump|mycli|7z|7za)$/;
 /** Programs where a short flag means the secret only when signing in: `docker run -p 80:80` is a port. */
 const ONLY_LOGIN = new Set(['docker', 'podman', 'buildah', 'helm', 'az', 'oc']);
 /** Programs whose --secret names a stored secret rather than giving one. */
@@ -319,14 +319,14 @@ function maskWords(words: string[], ctx: Context, pipedTo: string, afterHere: bo
       if (secretFlag && next < words.length && !/^--?[A-Za-z]/.test(value[next])) { hideAt(next); continue; }
       if (dash === '/' && name.toLowerCase() === 'rp') { hideAt(next); continue; }
     }
-    // Short flags: -u x, -ux, and grouped as in curl -su x.
+    // Short flags: -u x, -ux, and grouped as in curl -su x and zip -rP x.
     if (/^-[A-Za-z]/.test(v) && !v.startsWith('--')) {
       const at = [...v.slice(1)].findIndex(c => c in short);
-      const group = program === 'curl' ? /^-[sSkLfvigIGNOaqRZj#0-9]*$/ : /^-$/;
+      const group = program === 'curl' ? /^-[sSkLfvigIGNOaqRZj#0-9]*$/ : program === 'zip' || program === 'unzip' ? /^-[A-Za-z0-9]*$/ : /^-$/;
       if (at !== -1 && group.test(v.slice(0, at + 1))) {
         const how = short[v[at + 1]], attached = v.slice(at + 2);
         if (!attached) hideAt(next, how);
-        else if (program === 'curl' || how === 'all') out[i] = v.slice(0, at + 2) + (how === 'user' ? hideUser(attached) : HIDDEN);
+        else out[i] = v.slice(0, at + 2) + (how === 'user' ? hideUser(attached) : HIDDEN);
         continue;
       }
     }

@@ -166,7 +166,8 @@ export function archiveSources(c: ArchiveCutoffs): ArchiveSource[] {
   const al = s.alerts;
   add('alerts', al, 'generated_at', c.alerts, and(inArray(al.status, ['resolved', 'dismissed']), lt(al.generated_at, c.alerts)));
 
-  add('analytics_snapshots', s.analyticsSnapshots, 'snapshot_date', dateSeconds(c.analyticsDate), lt(s.analyticsSnapshots.snapshot_date, c.analyticsDate));
+  // Kept by date, so the run's time of day is added: it names the file, and a second run that day needs its own.
+  add('analytics_snapshots', s.analyticsSnapshots, 'snapshot_date', dateSeconds(c.analyticsDate) + (c.weekly % 86400), lt(s.analyticsSnapshots.snapshot_date, c.analyticsDate));
 
   // The weekly history, which nothing can work out again once the prompts behind it have gone.
   const cm = s.codeMetrics;

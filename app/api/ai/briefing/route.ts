@@ -5,6 +5,7 @@ import { getCodeWorkTypeLabeller } from '@/lib/pulse/code/tier-config';
 import { visibleOpenAi } from '@/lib/sources/openai-visibility';
 import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse, logError } from '@/lib/api/errors';
+import { plainFieldNames } from '@/lib/anthropic/field-names';
 import { aiFailureOptions, createGroundedJson, pctChange, pctOf, type GroundedShape } from '@/lib/anthropic/grounded-json';
 import { tightenRecommendation } from '@/lib/anthropic/recommendation-text';
 import { trimDashboardBriefing } from '@/lib/anthropic/dashboard-briefing-trim';
@@ -234,7 +235,7 @@ export async function GET(request: NextRequest) {
     aiAssistedShareOfShippedCommits: aiShare !== null && aiShare <= 100 ? `${aiShare}%` : undefined,
   };
 
-  const dataContext = JSON.stringify({
+  const briefingData = {
     derived,
     sessionsThisWeek,
     ...(openaiPresent ? { activeUsersByVendor: activeByVendor } : {}),
@@ -260,7 +261,8 @@ export async function GET(request: NextRequest) {
       totalMessages: briefingCount(snapshots.reduce((s, r) => s + r.messages_sent, 0)),
       totalCodeCommits: briefingCount(snapshots.reduce((s, r) => s + r.code_commits, 0)),
     },
-  }, null, 2);
+  };
+  const dataContext = JSON.stringify(briefingData, null, 2);
 
   try {
     // Every number in the model's text must come from the data or the prompt
@@ -347,7 +349,7 @@ DEVELOPER PULSE DATA UNDERSTANDING:
 - codePulse.workMixAiJudged is an AI judgement of what kind of work the sessions were. When you cite it, attribute it (e.g. "sessions Claude judged to be mostly exploration"). All other codePulse numbers are measured, not judged.
 - codePulse.githubTotalCommitsInMappedRepos, when present, is the total commits shipped in GitHub repos mapped for the overlay; derived.aiAssistedShareOfShippedCommits, when present, is the share of that shipping committed in Claude Code sessions.
 
-NUMBERS (mandatory): use only numbers that appear in the data, exactly as written (rounding is fine). Never calculate a new figure: no sums, differences, ratios or percentages of your own. Every change or share you may need is already in "derived" (e.g. activeUsersChangeVsLastWeek). The only number you author yourself is risk_score.
+NUMBERS (mandatory): use only numbers that appear in the data, exactly as written (rounding is fine). Never calculate a new figure: no sums, differences, ratios or percentages of your own. Every change or share you may need is already in "derived". Never write the name of a data field, such as one in camelCase: say what it is in plain words. The only number you author yourself is risk_score.
 - Spend is context, not a verdict: rising spend with more sessions and commits is healthy; rising spend without them is worth a look.
 
 Return exactly 6 recommendations (the dashboard shows them as two rows of three). Do not manufacture concerns. If things are genuinely fine, say so and focus recommendations on growth and efficiency rather than inventing risks.
@@ -374,10 +376,13 @@ IMPORTANT: Return ONLY valid JSON. No markdown, no code fences.`,
 
     // Keep each recommendation to two short sentences (the prompt asks; this guarantees it).
     // Trimming only removes text, so everything kept has already passed the number check.
+    const plain = (t: string) => plainFieldNames(t, briefingData);
     const result = {
       ...grounded,
-      briefing: tierLine ? `${grounded.briefing.trim()} ${tierLine}` : grounded.briefing,
-      recommendations: grounded.recommendations.map(r => ({ ...r, detail: r.detail ? tightenRecommendation(r.detail) : r.detail })),
+      briefing: tierLine ? `${plain(grounded.briefing).trim()} ${tierLine}` : plain(grounded.briefing),
+      risk_reasoning: grounded.risk_reasoning && plain(grounded.risk_reasoning),
+      adoption_headline: grounded.adoption_headline && plain(grounded.adoption_headline),
+      recommendations: grounded.recommendations.map(r => ({ ...r, title: r.title && plain(r.title), detail: r.detail ? tightenRecommendation(plain(r.detail)) : r.detail })),
     };
 
     // Cache the result for subsequent requests

@@ -93,6 +93,13 @@ export function departmentSaveNotes(accounts: readonly PersonAccount[], departme
   });
 }
 
+/** What setting an account's department does to the person's other accounts that name one: they change with it. */
+export function otherAccountsNotes(others: readonly PersonAccount[], department: string, lookup: DepartmentRoleLookup | null): string[] {
+  const to = tidyDepartment(department);
+  return others.filter(a => tidyDepartment(a.department) && tidyDepartment(a.department) !== to)
+    .map(a => [`Saving also changes their other account, ${a.email}, from ${tidyDepartment(a.department)} to ${to || 'no department'}.`, departmentRoleNote(a, to, lookup), departmentAccessNote(a, to, lookup)].filter(Boolean).join(' '));
+}
+
 /** Said when a typed department was saved in the spelling already in use; null when it was saved as typed. */
 export function savedSpelling(typed: string, saved: string | null | undefined): string | null {
   return saved && tidyDepartment(typed) !== saved ? `Saved as ${saved}, the spelling already in use` : null;

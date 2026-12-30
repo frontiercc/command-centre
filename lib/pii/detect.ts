@@ -110,7 +110,7 @@ export const PII_PATTERNS: Array<{
   { name: 'jwt_token', pattern: /eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}/g },
   // The whole key, to its END line; to the end where key text follows and was cut before one; or
   // just the header where it is only mentioned.
-  { name: 'private_key', pattern: /-----BEGIN (?:[\w ]+ )?PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END (?:[\w ]+ )?PRIVATE KEY(?: BLOCK)?-----|(?:[\s>|:#\d.,"'`+-]|\\[rn])*(?:[A-Za-z0-9+/=]{16}|(?:Proc-Type|Version|Comment):)[\s\S]*|)/g },
+  { name: 'private_key', pattern: /-----BEGIN (?:[\w ]+ )?PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END (?:[\w ]+ )?PRIVATE KEY(?: BLOCK)?-----|(?:[\s>|:#\d.,"'`+-]|\\[rn])*(?:[A-Za-z0-9+/=]{16}|(?:Proc-Type|DEK-Info|Version|Comment):)[\s\S]*|)/g },
   { name: 'connection_string', pattern: /(postgres|mysql|mongodb|redis):\/\/[^\s]+/g },
   { name: 'generic_secret', pattern: /(?:password|secret|token|api_key)\s*[:=]\s*['"][^'"]{8,}['"]/gi },
   // ── LGPD — Brazilian personal data (Lei 13.709/2018, Art. 5(I)) ──

@@ -278,6 +278,28 @@ describe('runUseCaseJudgeJob', () => {
     expect(await matchedSessions(uc.id)).toEqual(['s1', 's2']);
   });
 
+  it('one moved to another department while archived drops the old department\u2019s sessions when it comes back', async () => {
+    await user('anna', 'Finance');
+    await user('sam', 'Sales');
+    const uc = await financeUseCase();
+    await createUseCase({ title: 'Invoice chasing', description: 'Finance chases late invoices.', departments: ['Finance'], status: 'confirmed' } as never);
+    await coworkSession('s1', 'anna', NOW - DAY, NOW - DAY + HOUR, ['draft the variance commentary']);
+    await coworkSession('s2', 'sam', NOW - DAY, NOW - DAY + HOUR, ['draft the variance commentary']);
+    mockCreate.mockImplementation(async (args: { messages: Array<{ content: string }> }) => {
+      const n = /(U\d)[^\n]*Month-end variance/.exec(args.messages[0].content)?.[1];
+      return answerBy(() => (n ? [n] : []))(args);
+    });
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(await matchedSessions(uc.id)).toEqual(['s1']);
+    await updateUseCase(uc.id, { status: 'archived' });
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    await updateUseCase(uc.id, { departments: ['Sales'] });
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    await updateUseCase(uc.id, { status: 'confirmed' });
+    await judge.runUseCaseJudgeJob({ nowS: NOW });
+    expect(await matchedSessions(uc.id)).toEqual(['s2']);
+  });
+
   it('changing its departments or products never drops matches from sessions nobody can read again', async () => {
     await user('anna', 'Finance');
     const uc = await financeUseCase();

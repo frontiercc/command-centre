@@ -3,7 +3,7 @@
 
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import AskChat from '@/components/ask/AskChat';
 import { currentPageNote, useAskAvailable } from '@/components/ask/useAskAvailable';
@@ -21,6 +21,7 @@ export default function AskDrawer() {
   const [question, setQuestion] = useState<string | undefined>();
   // A fresh conversation each time the drawer opens.
   const [session, setSession] = useState(0);
+  const panel = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -29,7 +30,20 @@ export default function AskDrawer() {
       setSession(s => s + 1);
       setOpen(true);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { 
+      if (e.key === 'Escape') setOpen(false);
+      // Tab goes round inside the panel, never to the page behind it.
+      if (e.key !== 'Tab' || !panel.current) return;
+      const stops = [...panel.current.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex="0"]')]
+        .filter(el => !el.hasAttribute('disabled') && el.offsetParent !== null);
+      if (stops.length === 0) return;
+      const first = stops[0], last = stops[stops.length - 1], at = document.activeElement;
+      const outside = !panel.current.contains(at);
+      if (e.shiftKey ? outside || at === first : outside || at === last) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
     window.addEventListener('ask:open', onOpen);
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener('ask:open', onOpen); window.removeEventListener('keydown', onKey); };
@@ -45,6 +59,7 @@ export default function AskDrawer() {
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/20" onClick={() => setOpen(false)}>
       <aside
+        ref={panel}
         role="dialog"
         aria-modal="true"
         aria-label="Ask the data"

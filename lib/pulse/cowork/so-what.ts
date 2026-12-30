@@ -183,8 +183,10 @@ function gapLines(g: WorkGroups, w: GroupWords): string[] {
 /** Why there is no gap to close, with both shares. */
 function noGapLine(g: WorkGroups, w: GroupWords): string {
   if (g.shallow.people === 0) return `All ${g.deep.people} people already mostly do ${w.deep}.`;
+  const deep = pct(g.deep.share!), shallow = pct(g.shallow.share!);
+  if (deep === shallow) return `The ${g.deep.people} who mostly do ${w.deep} make something about as often as the other ${g.shallow.people} (both ${deep}).`;
   const how = g.gap !== null && g.gap > 0 ? 'a little more often than' : 'no more often than';
-  return `The ${g.deep.people} who mostly do ${w.deep} make something ${how} the other ${g.shallow.people} (${pct(g.deep.share!)} against ${pct(g.shallow.share!)}).`;
+  return `The ${g.deep.people} who mostly do ${w.deep} make something ${how} the other ${g.shallow.people} (${deep} against ${shallow}).`;
 }
 
 const coachLine = (g: WorkGroups) =>

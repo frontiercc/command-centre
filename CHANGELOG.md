@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.10 (2026-12-30)
+
+- Security, privacy and other bug fixes.
+
 ## 1.10.9 (2026-12-29)
 
 - Bug fix. A Cowork skill that arrived under two spellings now counts as one.

@@ -387,6 +387,15 @@ describe('nothing is deleted unless everything was copied', () => {
     });
   }
 
+  it('figures the roll-ups write while the copy runs are kept, and one dated in the future still goes', async () => {
+    await configure('purge');
+    await seedEverything();
+    const row = (id: string, at: number) => sql.run(`INSERT INTO pulse_metrics (scope_type, scope_id, period_start, period_end, granularity, computed_at) VALUES ('user', ?, 1, 2, 'week', ?)`, [id, at]);
+    const now = Math.floor(Date.now() / 1000);
+    await run(async () => { await row('written-meanwhile', now + 60); await row('from-the-future', now + 86400); return true; });
+    expect((await sql.all(`SELECT scope_id FROM pulse_metrics WHERE scope_id IN ('written-meanwhile', 'from-the-future')`))).toEqual([{ scope_id: 'written-meanwhile' }]);
+  });
+
   it('when a record that went cannot be found to copy, or the late copy fails', async () => {
     await configure('purge');
     await seedEverything();

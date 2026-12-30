@@ -132,7 +132,7 @@ describe('the hire and replace cards', () => {
     expect(c.headline).toBe('Finance asked for 1 hire. There is no gap to coach.');
     expect(c.body.slice(1)).toEqual(['Coaching the others would not close a gap here.', 'This page cannot see whether the team has too much work.']);
     expect(c.buttons).toEqual({ go: 'Approve the hire', hold: 'Hold' });
-    expect(c.body[0]).toMatch(/no more often than the other 4 \(33% against 33%\)/);
+    expect(c.body[0]).toMatch(/about as often as the other 4 \(both 33%\)/);
   });
   it('never says "no more often" when the first group does produce more, just under the gap', () => {
     // 60 sessions a group: 9 and 6 produced something, 15% against 10%.

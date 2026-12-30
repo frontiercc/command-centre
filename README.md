@@ -9,6 +9,8 @@
 
 Works with Claude, ChatGPT and Codex.
 
+[www.frontiercommandcentre.com](https://www.frontiercommandcentre.com)
+
 [![CI](https://github.com/frontiercc/command-centre/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/frontiercc/command-centre/actions/workflows/ci.yml) [![CodeQL](https://github.com/frontiercc/command-centre/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/frontiercc/command-centre/actions/workflows/codeql.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/frontiercc/command-centre/badge)](https://scorecard.dev/viewer/?uri=github.com/frontiercc/command-centre) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15963/badge)](https://www.bestpractices.dev/projects/15963) [![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache%202.0-blue)](LICENSE)
 
 </div>
@@ -425,18 +427,6 @@ Command Centre is maintained by Lee James, on a best-effort basis with no servic
 ## Contributing
 
 Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to run, change and test Command Centre, and how we review. If you use an AI assistant, point it at [CLAUDE.md](CLAUDE.md).
-
-## Contributors
-
-Thanks to the people who built, reviewed and tested Command Centre:
-
-- David Wing ([@davidwing-alt](https://github.com/davidwing-alt))
-- Ricardo Sueiras ([@indiricardo](https://github.com/indiricardo))
-- Steve Bryen ([@mesh-stevebryen](https://github.com/mesh-stevebryen))
-- Vinicius Nava ([@viniciusmnava](https://github.com/viniciusmnava))
-- Vitor Avancini ([@vitoravancini](https://github.com/vitoravancini))
-
-Special thanks to Steve Bryen for his guidance, support and belief in the Command Centre concept from the start.
 
 ## Licence
 
