@@ -12,7 +12,7 @@ import { sortByLabel, sortLabels } from '@/lib/ui/alphabetical';
 import PersonSelect from '@/components/shared/PersonSelect';
 import { confirmDepartmentsQuestion, countRoleChanges, departmentRoleNote, roleInDepartment, type DepartmentRoleLookup } from '@/lib/auth/role-changes';
 import { tidyDepartment } from '@/lib/directory/department-rules';
-import { asksForDepartment, departmentAccessNote, newUserDepartmentHint, savedSpelling } from '@/lib/auth/department-access';
+import { asksForDepartment, departmentAccessNote, newUserDepartmentHint, otherAccountsNotes, savedSpelling } from '@/lib/auth/department-access';
 import { CHECKBOX, ROW_LINK, FormField, Modal, RoleOptions, RolePill, Switch, roleChoiceLabel, type CustomRole, relativeTime, type AdminUser, type AgentRow } from './parts';
 
 export default function UsersPanel({ initialUsers, agents, currentUserId, departments }: {
@@ -176,7 +176,12 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
       });
       if (res.ok) {
         const data = await res.json();
-        setAdminUsers(prev => prev.map(u => u.id === userId ? { ...u, department: data.user.department, departmentUnconfirmed: data.user.departmentUnconfirmed, roleName: data.user.roleName } : u));
+        // Their other accounts change with it.
+        const saved = new Map<string, AdminUser>([data.user, ...(data.others ?? [])].map((u: AdminUser) => [u.id, u]));
+        setAdminUsers(prev => prev.map(u => {
+          const now = saved.get(u.id);
+          return now ? { ...u, department: now.department, departmentUnconfirmed: now.departmentUnconfirmed, roleName: now.roleName, linkedCoworkUserId: now.linkedCoworkUserId } : u;
+        }));
         setSettingDeptFor(null);
         setNewDeptValue('');
         setDeptAddingNew(false);
@@ -723,6 +728,9 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
         const roleNote = !target ? null : stillUnconfirmed
           ? 'Nobody has confirmed this department, and saving it again does not. Select Confirm beside it in the table.'
           : departmentRoleNote(target, newDeptValue.trim(), roleLookup);
+        const person = target?.linkedCoworkUserId ?? target?.joinsUserId;
+        const otherNotes = !target || !person || tidyDepartment(newDeptValue) === tidyDepartment(target.department) ? []
+          : otherAccountsNotes(adminUsers.filter(u => u.id !== target.id && u.linkedCoworkUserId === person), newDeptValue, roleLookup);
         return (
           <Modal title="Set department" subtitle={target?.email} labelId="set-department-title">
             <div className="flex flex-col gap-3">
@@ -765,6 +773,7 @@ export default function UsersPanel({ initialUsers, agents, currentUserId, depart
                 {target && !stillUnconfirmed && departmentAccessNote(target, tidyDepartment(newDeptValue), roleLookup)}
               </p>
               {roleNote && <p className="m-0 text-[13px] text-[#B54708]">{roleNote}</p>}
+              {otherNotes.map(n => <p key={n} className="m-0 text-[13px] text-[#B54708]">{n}</p>)}
               <div className="flex gap-2 pt-1">
                 <button
                   type="button"

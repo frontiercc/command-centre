@@ -11,7 +11,7 @@
  * timestamps come from the app clock (matches error-queries.ts).
  */
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, like, or } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { forgetKeptFigures } from '@/lib/kept-figures';
@@ -263,6 +263,13 @@ export async function updateUseCase(id: string, patch: Partial<UseCase>): Promis
   set.updated_at = nowS;
 
   await client.update(t).set(set as never).where(eq(t.id, id));
+  // Its sessions were left as they were while it was archived. Judged again now, or those of a team or
+  // product it was moved away from meanwhile would stay counted.
+  if (existing.status === 'archived' && patch.status !== undefined && patch.status !== 'archived') {
+    const j = schema.useCaseSessionJudgements;
+    const has = `%${JSON.stringify(id)}%`;
+    await client.update(j).set({ candidate_key: '' }).where(or(like(j.use_case_ids, has), like(j.skill_matched_ids, has)));
+  }
   await forgetKeptFigures(GOVERNANCE_KEYS);
 
   return getUseCase(id);

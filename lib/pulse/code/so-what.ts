@@ -189,6 +189,9 @@ function noGapLines(g: OutputGroups, w: GroupWords): string[] {
   const cs = counts(g);
   const ahead = cs.filter(c => c.deep > c.other).map(c => c.name);
   const behind = cs.filter(c => c.deep <= c.other).map(c => c.name);
+  if (behind.length === 0) {
+    return [`The ${g.deep.people} who mostly do ${w.deep} get hardly any more done than the other ${g.shallow.people}.`, 'Coaching the others would not close a gap here.'];
+  }
   if (ahead.length === 0) {
     return [`The ${g.deep.people} who mostly do ${w.deep} get no more done than the other ${g.shallow.people}.`, 'Coaching the others would not close a gap here.'];
   }
@@ -200,9 +203,11 @@ function noGapLines(g: OutputGroups, w: GroupWords): string[] {
 
 /** Said wherever the page cannot recommend: nothing here shows how much work the team has. */
 const CANNOT_SEE_WORKLOAD = 'This page cannot see whether the team has too much work.';
+/** What closing the gap would add, or nothing where it reads as 0 people. */
+const worthOf = (g: OutputGroups) => (g.peopleWorth !== null && round1(g.peopleWorth) > 0 ? g.peopleWorth : null);
 /** Ahead on some counts and not others is not "no gap": it is one the counts cannot settle. */
 const noGapHeadline = (g: OutputGroups) =>
-  (g.shallow.people > 0 && counts(g).some(c => c.deep > c.other) ? 'There is no clear gap to coach.' : 'There is no gap to coach.');
+  (g.shallow.people > 0 && counts(g).some(c => c.deep > c.other) && counts(g).some(c => c.deep <= c.other) ? 'There is no clear gap to coach.' : 'There is no gap to coach.');
 
 const worthLine = (g: OutputGroups, worth: number) =>
   `If the other ${g.shallow.people} worked like the first ${g.deep.people}, the team would get as much done as ${round1(worth)} more ${peopleNoun(round1(worth))}`;
@@ -213,7 +218,7 @@ const worthLine = (g: OutputGroups, worth: number) =>
  */
 export function hireCard(g: OutputGroups, hires: number, decision: DecisionRecord | undefined, nowS: number, w: GroupWords = groupWords()): Card {
   const refusal = refusalFor(g, w);
-  const worth = g.peopleWorth;
+  const worth = worthOf(g);
   const covers = refusal === null && worth !== null && worth >= hires;
   const asked = `${g.department} asked for ${hires} ${hires === 1 ? 'hire' : 'hires'}.`;
   const body: string[] = [];
@@ -261,7 +266,7 @@ export function hireCard(g: OutputGroups, hires: number, decision: DecisionRecor
  */
 export function backfillCard(g: OutputGroups, decision: DecisionRecord | undefined, nowS: number, w: GroupWords = groupWords()): Card {
   const refusal = refusalFor(g, w);
-  const worth = g.peopleWorth;
+  const worth = worthOf(g);
   const closable = refusal === null && worth !== null && worth >= 1;
   const left = `Someone has left ${g.department}.`;
   const body: string[] = [];

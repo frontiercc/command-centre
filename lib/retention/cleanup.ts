@@ -270,6 +270,10 @@ async function cleanUp(stillHeld: () => Promise<boolean>, beforeDelete?: () => P
     }
   }
 
+  // A figure is dated in the future by the time of the delete, not of the start: the roll-ups go on
+  // while a long copy runs. Five minutes allow for another copy of the Hub whose clock is ahead.
+  const futureFrom = () => Math.floor(Date.now() / 1000) + 300;
+
   if (beforeDelete && !(await beforeDelete())) throw new CleanupNotRunError('scheduler_stopped');
   if (!(await stillHeld())) throw new Error('The database connection that keeps clean-ups from overlapping was lost; nothing was deleted');
 
@@ -642,13 +646,13 @@ async function cleanUp(stillHeld: () => Promise<boolean>, beforeDelete?: () => P
     // buggy seed produces one) and it poisons every "latest row" tile, which
     // picks MAX(computed_at) — the future row wins and reads zero. Prune them.
     const codeMetricsFutureDeleted = rowsAffected(
-      await tx.delete(schema.codeMetrics).where(gt(schema.codeMetrics.computed_at, nowSeconds))
+      await tx.delete(schema.codeMetrics).where(gt(schema.codeMetrics.computed_at, futureFrom()))
     );
     // Per-product twin (migration 0045): the same three cuts.
     const cmv = schema.codeMetricsVendor;
     codeMetricsAffected += rowsAffected(await tx.delete(cmv).where(and(inArray(cmv.granularity, codeRolling), lt(cmv.computed_at, rollingCutoff))));
     codeMetricsAffected += rowsAffected(await tx.delete(cmv).where(and(eq(cmv.granularity, 'week'), lt(cmv.computed_at, weeklyCutoff))));
-    codeMetricsAffected += rowsAffected(await tx.delete(cmv).where(gt(cmv.computed_at, nowSeconds)));
+    codeMetricsAffected += rowsAffected(await tx.delete(cmv).where(gt(cmv.computed_at, futureFrom())));
     codeMetricsAffected += codeMetricsRollingDeleted + codeMetricsWeeklyDeleted + codeMetricsFutureDeleted;
 
     const pulseMetricsRollingDeleted = rowsAffected(
@@ -658,7 +662,7 @@ async function cleanUp(stillHeld: () => Promise<boolean>, beforeDelete?: () => P
       await tx.delete(schema.pulseMetrics).where(and(eq(schema.pulseMetrics.granularity, 'week'), lt(schema.pulseMetrics.computed_at, weeklyCutoff)))
     );
     const pulseMetricsFutureDeleted = rowsAffected(
-      await tx.delete(schema.pulseMetrics).where(gt(schema.pulseMetrics.computed_at, nowSeconds))
+      await tx.delete(schema.pulseMetrics).where(gt(schema.pulseMetrics.computed_at, futureFrom()))
     );
     codeMetricsAffected += pulseMetricsRollingDeleted + pulseMetricsWeeklyDeleted + pulseMetricsFutureDeleted;
 
@@ -669,7 +673,7 @@ async function cleanUp(stillHeld: () => Promise<boolean>, beforeDelete?: () => P
     ) + rowsAffected(
       await tx.delete(pmv).where(and(eq(pmv.granularity, 'week'), lt(pmv.computed_at, weeklyCutoff)))
     ) + rowsAffected(
-      await tx.delete(pmv).where(gt(pmv.computed_at, nowSeconds))
+      await tx.delete(pmv).where(gt(pmv.computed_at, futureFrom()))
     );
 
     // Use-case tracking history — weekly rows + junction, same 400-day horizon.

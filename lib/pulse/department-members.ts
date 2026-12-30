@@ -25,7 +25,7 @@ export function personDepartmentsSql(): SQL {
         SELECT DISTINCT ON (linked_cowork_user_id) linked_cowork_user_id AS id, department
         FROM admin_users
         WHERE linked_cowork_user_id IS NOT NULL AND department <> ''
-        ORDER BY linked_cowork_user_id, created_at, id
+        ORDER BY linked_cowork_user_id, created_at, admin_users.id
       ) login ON login.id = pu.id
     ) p WHERE p.department IS NOT NULL`;
 }

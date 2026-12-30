@@ -14,6 +14,7 @@ import { getCustomCategories } from '@/lib/intent/custom';
 import type { IntentMatch } from '@/lib/intent/types';
 import { CONTENT_PREVIEW_CHARS, CONTENT_FULL_CHARS } from '@/lib/otel/content-limits';
 import { resolveOtelUser } from '@/lib/otel/resolve-user';
+import { linkLoginQuietly } from '@/lib/db/link-login';
 import { openAiAccountOf, noteOpenAiAccount, type NewConflict } from '@/lib/openai/identity';
 import { raiseIdentityConflictAlert } from '@/lib/otel/resolve-user';
 import { OPENAI_SOURCE_LABELS, OPENAI_USER_SOURCE, type OpenAiSource } from '../sources';
@@ -86,6 +87,8 @@ export async function storeRecords(
           userSource: OPENAI_USER_SOURCE,
         });
         userId = resolved.userId;
+        // An account an admin added by hand is joined to them, as Claude's telemetry does.
+        await linkLoginQuietly(tx, email, userId);
         userCache.set(key, userId);
       }
       // One OpenAI account under a second email: an identity conflict (lib/openai/identity.ts).

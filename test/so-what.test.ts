@@ -547,3 +547,16 @@ it('says one minute, not one minutes, in a follow-up', () => {
   expect(measureSentence(m(5), m(1))).toContain('from 5 minutes to 1 minute, which');
   expect(measureSentence(m(1), m(1.02))).toContain('1 minute then, 1 minute now.');
 });
+
+describe('a gap too small to read as anybody', () => {
+  const output = (perPerson: number) => ({ people: 5, perPerson, commits: perPerson * 5, prs: 0, edits: 0, prsPerPerson: 0, editsPerPerson: 0 });
+  const g = { department: 'Legal', people: 10, hardly: 0, peopleWorth: 0.03, deep: output(10), shallow: output(9.9) } as unknown as Parameters<typeof hireCard>[0];
+  it('is said to be no gap, never "0 more people"', () => {
+    for (const c of [hireCard(g, 2, undefined, 1_700_000_000), backfillCard(g, undefined, 1_700_000_000)]) {
+      expect(c.body.join(' ')).toContain('get hardly any more done than the other 5. Coaching the others would not close a gap here.');
+      expect(c.body.join(' ')).not.toContain('more people');
+      expect(c.headline).toContain('There is no gap to coach.');
+      expect(c.recommended).toBe('none');
+    }
+  });
+});

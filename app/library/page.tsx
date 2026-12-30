@@ -97,6 +97,7 @@ export default function LibraryPage() {
   }, [claimedFilter]);
 
   const handleVote = async (id: number) => {
+    const before = data?.entries.find(e => e.id === id);
     setData(prev => {
       if (!prev) return prev;
       const entry = prev.entries.find(e => e.id === id);
@@ -109,15 +110,20 @@ export default function LibraryPage() {
           : e),
       };
     });
-    const res = await fetch(`/api/library/${id}/vote`, { method: 'POST' });
-    if (res.ok) {
+    const res = await fetch(`/api/library/${id}/vote`, { method: 'POST' }).catch(() => null);
+    if (res?.ok) {
       const { voted, count } = await res.json() as { voted: boolean; count: number };
       setData(prev => prev ? {
         ...prev,
         entries: prev.entries.map(e => e.id === id ? { ...e, user_voted: voted ? 1 : 0, vote_count: count } : e),
       } : prev);
     } else {
-      reload.current();
+      // Not saved: shown as it was, also when there is no connection to load the Board again.
+      if (before) setData(prev => prev ? {
+        ...prev,
+        entries: prev.entries.map(e => e.id === id ? { ...e, user_voted: before.user_voted, vote_count: before.vote_count } : e),
+      } : prev);
+      if (res) reload.current();
     }
   };
 

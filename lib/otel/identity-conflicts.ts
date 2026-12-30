@@ -11,13 +11,15 @@
  *
  * Merge and undo are GOING FORWARD ONLY: a merge writes one
  * alias row so later events for that email go to the existing person; undo
- * deletes it. No history moves in either direction, which is what keeps undo a
- * one-row delete. A merge never touches logins (admin_users is untouched).
+ * deletes it. No history moves in either direction. While a merge stands,
+ * telemetry links an unlinked login with that email to the existing person;
+ * undo puts it back on the email's own record.
  */
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { withTx } from '@/lib/db/with-tx';
+import { userIdByEmail } from '@/lib/db/user-by-email';
 
 export type ConflictStatus = 'open' | 'merged' | 'separate';
 export type ConflictProduct = 'claude' | 'openai';
@@ -116,6 +118,10 @@ export async function decideIdentityConflict(id: string, action: ConflictAction,
     if (row.status === 'open') throw new ConflictStateError('nothing to undo');
     if (row.status === 'merged') {
       await tx.delete(schema.otelIdentityAliases).where(eq(schema.otelIdentityAliases.conflict_id, row.id));
+      // A login with this email that opens the other person's record goes back to its own, or to nobody's when it has none.
+      const a = schema.adminUsers;
+      await tx.update(a).set({ linked_cowork_user_id: await userIdByEmail(tx, row.new_email) })
+        .where(and(eq(a.email, row.new_email.trim().toLowerCase()), eq(a.linked_cowork_user_id, row.existing_user_id)));
     }
     await tx.update(c).set({ status: 'open', decided_by: null, decided_at: null }).where(eq(c.id, id));
     return 'open';

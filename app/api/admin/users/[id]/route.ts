@@ -9,7 +9,6 @@ import {
   findAdminById,
   updateAdminRole,
   updateAdminPasswordAndSso,
-  updateAdminDepartment,
   updateAdminLinkedAgent,
   updateAdminSsoEnabled,
   deleteUserSessions,
@@ -18,9 +17,8 @@ import {
 } from '@/lib/db/admin-queries';
 import { logAuthEvent } from '@/lib/db/auth-events';
 import { logAccess } from '@/lib/audit/log';
-import { recordManualDepartment } from '@/lib/directory/department-sync';
+import { setLoginDepartment } from '@/lib/directory/set-login-department';
 import { tidyDepartment } from '@/lib/directory/department-rules';
-import { departmentAsSpelled } from '@/lib/directory/department-spelling';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
 import { FOLLOW_DEPARTMENT, confirmDepartment, departmentUnconfirmed, RoleError, roleChoiceOf, resolveAccess, setAccountRole } from '@/lib/auth/roles';
 
@@ -76,7 +74,7 @@ export async function PATCH(
   }
 
   const { role, password, linkedCoworkUserId, sso_enabled: ssoEnabledInput } = body;
-  let department = body.department;
+  const department = body.department;
 
   const confirming = body.confirmDepartment === true;
 
@@ -140,23 +138,15 @@ export async function PATCH(
     resource: 'admin/users', action: 'WRITE', outcome: 'success', detail,
   });
 
+  // The person's other accounts, changed with this one.
+  const others: AdminUserRow[] = [];
   if (department !== undefined) {
-    // One already theirs keeps its spelling; anything else takes the spelling in use.
-    const typed = tidyDepartment(department);
-    department = typed === tidyDepartment(target.department) ? typed || null
-      : await departmentAsSpelled(typed, { userId: target.linked_cowork_user_id, accountIds: [id] });
-    await updateAdminDepartment(id, department ?? null);
-    // Set by hand: department sync leaves it alone until an admin returns it
-    // to the directory. Only a real change counts, so saving the same value
-    // never locks a department the directory manages.
-    if (tidyDepartment(target.department) !== tidyDepartment(department ?? null)) {
-      await recordManualDepartment({
-        adminUserId: id,
-        userIds: target.linked_cowork_user_id ? [target.linked_cowork_user_id] : [],
-        from: target.department,
-        to: department ?? null,
-      });
-      await logDepartment(`department set: ${target.email} (${tidyDepartment(department ?? null) || 'none'})`);
+    const set = await setLoginDepartment(target, department);
+    for (const changedId of set.changed) {
+      const account = changedId === id ? target : await findAdminById(changedId);
+      if (!account) continue;
+      if (changedId !== id) others.push(account);
+      await logDepartment(`department set: ${account.email} (${tidyDepartment(set.department) || 'none'})`);
     }
   }
 
@@ -198,7 +188,7 @@ export async function PATCH(
   }
 
   const updated = (await findAdminById(id)) as AdminUserRow;
-  return NextResponse.json({ user: await toSafeUser(updated) });
+  return NextResponse.json({ user: await toSafeUser(updated), others: await Promise.all(others.map(toSafeUser)) });
 }
 
 // ─── DELETE /api/admin/users/[id] ────────────────────────────────────────────

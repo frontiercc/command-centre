@@ -178,7 +178,7 @@ export const ROUTE_ROLE_MATRIX: Record<string, MatrixEntry> = {
   'pulse/cio GET': ORG,
   'pulse/coaching/ack POST': ADMIN_MANAGER,
   'pulse/coaching/ack DELETE': ADMIN_MANAGER,
-  'pulse/code/briefing GET': CODE_PULSE,
+  'pulse/code/briefing GET': ORG, // the pages that show it: Overview, and Admin
   'pulse/code/briefing POST': ADMIN_MANAGER,
   'pulse/code/classifier GET': ADMIN_MANAGER,
   'pulse/code/classifier POST': ADMIN,
