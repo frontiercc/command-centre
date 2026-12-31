@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.11 (2026-12-31)
+
+- Bug fixes.
+
 ## 1.10.10 (2026-12-30)
 
 - Security, privacy and other bug fixes.

@@ -8,6 +8,7 @@ import { codeUsageIn, OPEN_END, readCodeUsage } from '@/lib/pulse/code/usage-dai
 import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { logAccess } from '@/lib/audit/log';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
@@ -94,5 +95,6 @@ export async function PUT(request: NextRequest) {
 
   // Only what differs from the built-in price is stored, so a later built-in price still reaches the rest.
   await setConfigValue('codeModelRates', JSON.stringify(ownRates(rates as ModelRates, DEFAULT_RATES)));
+  await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'config', action: 'WRITE', outcome: 'success', detail: 'keys=codeModelRates' });
   return NextResponse.json({ ok: true, rates: await getCodeModelRates() });
 }

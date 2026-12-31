@@ -10,6 +10,7 @@ import { processCodeOtlpLogs } from '@/lib/otel/code-receiver';
 import { processCodeOtlpMetrics } from '@/lib/otel/code-metrics-receiver';
 import { authenticateIngest } from '@/lib/auth/ingest-auth';
 import { isRateLimited } from '@/lib/auth/rate-limit';
+import { syncErrorText } from '@/lib/db/bad-record';
 import { recordIngestFailure } from '@/lib/otel/ingest-failure';
 import { noteFirstTelemetry } from '@/lib/setup/first-telemetry';
 
@@ -150,14 +151,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ processed: 0, skipped: 0, errors: [`Spans ignored for service.name: ${spanService || '(empty)'}`] });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    logError('OTel Ingest', err);
+    // A failed query's text carries the values it was writing: the database's own words instead.
+    logError('OTel Ingest', message.startsWith('Failed query:') ? syncErrorText(err) : err);
     // A body that is not JSON can never succeed: 400 (the collector drops it).
     // Anything else reaching here is request-level — typically the database
     // being unreachable — and answers 503, which the collector RETRIES (it
     // treats 500 as permanent and deletes the batch). Retrying is safe because
     // every record claims a stable key first (lib/otel/event-key.ts), so a
-    // re-delivered record is skipped, never stored twice. Per-record and
-    // per-resource failures never reach here: they are contained with a 200.
+    // re-delivered record is skipped, never stored twice. A failure about one
+    // record or resource never reaches here: it is contained with a 200. A
+    // connection lost part way through a batch does (lib/db/lost-connection.ts).
     // Too large: 413, which the collector treats as permanent. Retrying the same
     // body could never succeed, so a retryable 503 would loop forever.
     const status = err instanceof BodyTooLargeError ? 413 : err instanceof SyntaxError ? 400 : 503;

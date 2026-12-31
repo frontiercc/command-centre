@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api/errors';
 import { and, eq, sql } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { logAccess } from '@/lib/audit/log';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
@@ -113,6 +114,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'confidenceThreshold must be 0.0–1.0' }, { status: 400 });
     }
     await setConfigValue('codeClassifierConfig', JSON.stringify(config));
+    await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'config', action: 'WRITE', outcome: 'success', detail: 'keys=codeClassifierConfig' });
     // A saved rubric applies from the moment it is saved: sessions classified
     // from now on use it, past classifications stay. Deleting every
     // classification would empty the Code Work Mix and journey grid until the

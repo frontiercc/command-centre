@@ -9,6 +9,7 @@ import { validateTaxonomy } from '@/lib/pulse/taxonomy-validate';
 import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api/errors';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { logAccess } from '@/lib/audit/log';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { setConfigValue } from '@/lib/config';
@@ -71,6 +72,7 @@ export async function POST(request: NextRequest) {
   }
 
   await setConfigValue('pulseClassifierConfig', JSON.stringify(config));
+  await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'config', action: 'WRITE', outcome: 'success', detail: 'keys=pulseClassifierConfig' });
 
   const client = await getTypedClient();
   const now = Math.floor(Date.now() / 1000);

@@ -106,12 +106,13 @@ export const PII_PATTERNS: Array<{
   { name: 'us_phone', pattern: /(?<![\d.\-])(?:\+1[ .\-]?)?(?:\(\d{3}\)[ .\-]?\d{3}[ .\-]?\d{4}|\d{3}[ .\-]\d{3}[ .\-]\d{4})(?![\d\-])/g },
   // ── ISO 27001 A.8.11/A.8.12 — secrets & credentials ──
   { name: 'aws_key', pattern: /AKIA[0-9A-Z]{16}/g },
-  { name: 'github_token', pattern: /gh[ps]_[a-zA-Z0-9]{36,}/g },
+  // Every classic prefix (personal, server, OAuth, user, refresh) and the fine-grained github_pat_ form.
+  { name: 'github_token', pattern: /(?:gh[oprsu]_[a-zA-Z0-9]{36,}|github_pat_[a-zA-Z0-9_]{36,})/g },
   { name: 'jwt_token', pattern: /eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}/g },
   // The whole key, to its END line; to the end where key text follows and was cut before one; or
   // just the header where it is only mentioned.
   { name: 'private_key', pattern: /-----BEGIN (?:[\w ]+ )?PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END (?:[\w ]+ )?PRIVATE KEY(?: BLOCK)?-----|(?:[\s>|:#\d.,"'`+-]|\\[rn])*(?:[A-Za-z0-9+/=]{16}|(?:Proc-Type|DEK-Info|Version|Comment):)[\s\S]*|)/g },
-  { name: 'connection_string', pattern: /(postgres|mysql|mongodb|redis):\/\/[^\s]+/g },
+  { name: 'connection_string', pattern: /(?:postgres(?:ql)?(?:\+\w+)?|mysql(?:\+\w+)?|mongodb(?:\+srv)?|rediss?):\/\/[^\s]+/g },
   { name: 'generic_secret', pattern: /(?:password|secret|token|api_key)\s*[:=]\s*['"][^'"]{8,}['"]/gi },
   // ── LGPD — Brazilian personal data (Lei 13.709/2018, Art. 5(I)) ──
   // Type names cpf/rg/br_phone are FROZEN — they are lookup keys into the
@@ -207,8 +208,8 @@ function maskValue(type: string, value: string): string {
       return `${value.slice(0, 4)}***${value.slice(-4)}`;
     }
     case 'github_token': {
-      // Show prefix and last 3: ghp_***...789
-      return `${value.slice(0, 4)}***...${value.slice(-3)}`;
+      // Show prefix and last 3: ghp_***...789, github_pat_***...789
+      return `${value.startsWith('github_pat_') ? 'github_pat_' : value.slice(0, 4)}***...${value.slice(-3)}`;
     }
     case 'jwt_token': {
       // Truncate: eyJ***...[truncated]

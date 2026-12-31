@@ -411,13 +411,15 @@ async function cleanUp(stillHeld: () => Promise<boolean>, beforeDelete?: () => P
           output_name: null,
           // The opening of Claude's reply is content (migration 0066); its word count and model stay.
           reply_opening: null,
+          // Names and addresses of files linked in the prompt.
+          synced_resources: null,
           // The judge's note on what got in the way describes the content too (migration 0067); the outcome and reason stay.
           miss_note: null,
         })
         .where(and(
           lt(schema.coworkMessages.occurred_at, coworkCutoff),
           or(eq(schema.coworkMessages.surface, 'cowork'), isNull(schema.coworkMessages.surface)),
-          or(isNull(schema.coworkMessages.content_preview), ne(schema.coworkMessages.content_preview, STRIPPED_MARKER)),
+          or(isNull(schema.coworkMessages.content_preview), ne(schema.coworkMessages.content_preview, STRIPPED_MARKER), isNotNull(schema.coworkMessages.synced_resources)),
         ));
       coworkAffected = rowsAffected(coworkResult);
 
@@ -436,13 +438,15 @@ async function cleanUp(stillHeld: () => Promise<boolean>, beforeDelete?: () => P
           output_name: null,
           // The opening of Claude's reply is content (migration 0066); its word count and model stay.
           reply_opening: null,
+          // Names and addresses of files linked in the prompt.
+          synced_resources: null,
           // The judge's note on what got in the way describes the content too (migration 0067); the outcome and reason stay.
           miss_note: null,
         })
         .where(and(
           lt(schema.coworkMessages.occurred_at, codeCutoff),
           eq(schema.coworkMessages.surface, 'code'),
-          or(isNull(schema.coworkMessages.content_preview), ne(schema.coworkMessages.content_preview, STRIPPED_MARKER)),
+          or(isNull(schema.coworkMessages.content_preview), ne(schema.coworkMessages.content_preview, STRIPPED_MARKER), isNotNull(schema.coworkMessages.synced_resources)),
         ));
       codeAffected = rowsAffected(codeResult);
 
@@ -483,13 +487,15 @@ async function cleanUp(stillHeld: () => Promise<boolean>, beforeDelete?: () => P
           pii_verdict_reason: null,
           output_name: null,
           reply_opening: null,
+          // Names and addresses of files linked in the prompt.
+          synced_resources: null,
           // The judge's note on what got in the way describes the content too (migration 0067); the outcome and reason stay.
           miss_note: null,
         })
         .where(and(
           lt(schema.coworkMessages.occurred_at, chatCutoff),
           eq(schema.coworkMessages.surface, 'chat'),
-          or(isNull(schema.coworkMessages.content_preview), ne(schema.coworkMessages.content_preview, STRIPPED_MARKER)),
+          or(isNull(schema.coworkMessages.content_preview), ne(schema.coworkMessages.content_preview, STRIPPED_MARKER), isNotNull(schema.coworkMessages.synced_resources)),
         ));
       chatAffected = rowsAffected(chatResult);
 

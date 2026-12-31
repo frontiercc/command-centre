@@ -56,7 +56,7 @@ sudo mkdir -p "/Library/Managed Preferences/$(whoami)" && sudo defaults write "/
 
 For many machines, deploy the same key with your device management tool.
 
-**No grading yet.** Claude Cowork work is graded every five minutes, Claude Code sessions within an hour of going idle. Grading needs the Claude API key.
+**No grading yet.** Claude Cowork work is graded every five minutes, Claude Code sessions within an hour of going idle. Grading needs the Claude API key or Amazon Bedrock.
 
 ## Connecting ChatGPT and Codex
 
@@ -80,7 +80,7 @@ The setup is in [Connect ChatGPT and Codex](configure-command-centre.md#connect-
 
 ## Ask the data
 
-**Ask the data is not in the sidebar.** It is for admins only, and appears once an admin turns it on under **Admin → Ask the data**. The **Ask the data** button in the top bar also needs the Claude API key.
+**Ask the data is not in the sidebar.** It is for admins only, and appears once an admin turns it on under **Admin → Ask the data**. The **Ask the data** button in the top bar also needs the Claude API key or Amazon Bedrock.
 
 **It says this month's spend cap has been reached.** Questions stop for the rest of the month once its spend reaches the cap. Raise **Monthly spend cap (USD)** on **Admin → Ask the data**, or wait for the next month.
 
@@ -217,7 +217,7 @@ Into an empty installation, with the `.env` you kept:
 ```bash
 docker compose down -v
 docker compose up -d postgres
-docker compose exec -T postgres psql -U ccc -d ccc < command-centre-backup.sql
+docker compose exec -T postgres sh -c "until pg_isready -h 127.0.0.1 -U ccc -d ccc; do sleep 2; done; psql -U ccc -d ccc" < command-centre-backup.sql
 docker compose up -d --build
 ```
 

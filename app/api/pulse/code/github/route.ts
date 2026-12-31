@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { eq, isNotNull } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { logAccess } from '@/lib/audit/log';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { withTx } from '@/lib/db/with-tx';
@@ -77,6 +78,7 @@ export async function PUT(request: NextRequest) {
       for (const m of toInsert) if (before.has(m.repo) && before.get(m.repo) !== m.github_repo) await tx.delete(schema.githubPrStats).where(eq(schema.githubPrStats.repo, m.repo));
       if (toInsert.length > 0) await tx.insert(grm).values(toInsert);
     });
+    await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'pulse/code/github', action: 'WRITE', outcome: 'success', detail: 'repository mappings' });
   }
 
   if (body.token !== undefined) {
@@ -87,6 +89,7 @@ export async function PUT(request: NextRequest) {
     // same pattern).
     if (body.token.trim() !== '' && !body.token.includes('••••••••')) {
       await setConfigValue('githubToken', body.token);
+      await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'config', action: 'WRITE', outcome: 'success', detail: 'keys=githubToken' });
     }
   }
 

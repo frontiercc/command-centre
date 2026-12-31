@@ -382,6 +382,7 @@ export default function IngestionPage() {
                 <label htmlFor="otel-excluded" className="text-[13px] text-[#666666] leading-5">
                   Claude records (telemetry, and what Anthropic&apos;s Compliance and Analytics APIs send) and ChatGPT and Codex records from
                   OpenAI&apos;s Compliance API for these email addresses are silently dropped from now on: no data written, no alerts fired.
+                  GitHub commits by them are not counted as theirs or listed as unmatched.
                   Data already collected stays until you delete it on the person&apos;s User Insights page.
                   {activityFeed && ' The record of sign-ins and admin actions from Anthropic’s Activity Feed is still kept for everyone, these people included.'}
                   {' '}The match ignores capital letters.

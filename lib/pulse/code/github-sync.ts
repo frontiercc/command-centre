@@ -37,7 +37,8 @@ import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
 import { bestRecordFirst } from '@/lib/db/user-by-email';
 import { getConfigValue, setConfigValue } from '@/lib/config';
-import { identityCandidates, bestUnmatchedIdentity, type CommitAuthor } from '@/lib/pulse/code/github-identity';
+import { identityCandidates, bestUnmatchedIdentity, excludedAuthorTest, type CommitAuthor } from '@/lib/pulse/code/github-identity';
+import { loadExcludedEmails } from '@/lib/ingestion/excluded-emails';
 import { matchCommitsToTools, loadToolCommitTimes, emptyToolCounts, addTool, type CommitTool, type ToolCounts } from '@/lib/pulse/code/github-tool-match';
 import { prAssistance, type PrAssist } from '@/lib/pulse/code/github-pr-assist';
 
@@ -219,7 +220,10 @@ export async function runGithubSync(): Promise<{ synced: number; failed: number;
     if (!emailToUser.has(email)) emailToUser.set(email, r.id);
   }
 
+  // Set once the commits are read: an excluded person's commits are counted, but never as theirs.
+  let isExcluded: (a: CommitAuthor) => boolean = () => false;
   const resolveAuthor = (a: CommitAuthor): string | null => {
+    if (isExcluded(a)) return null;
     for (const candidate of identityCandidates(a)) {
       const mapped = identityToUser.get(candidate);
       if (mapped) return mapped;
@@ -252,6 +256,13 @@ export async function runGithubSync(): Promise<{ synced: number; failed: number;
       errors.push(`${m.github_repo}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+
+  const emailOf = new Map(userRows.map(r => [r.id, r.email]));
+  isExcluded = excludedAuthorTest(
+    await loadExcludedEmails(),
+    fetched.flatMap(f => f.commits.map(c => ({ email: c.email, login: c.login }))),
+    identityRows.map(r => [r.identity, emailOf.get(r.user_id) ?? null] as const),
+  );
 
   // 2. Resolve each commit's author, then match each person's commits to the
   // commits Claude Code and Codex recorded for them (in memory, counts only).
@@ -357,13 +368,16 @@ export async function runGithubSync(): Promise<{ synced: number; failed: number;
   const describePr = (repoIdx: number, pr: ClosedPr): { assisted: PrAssist | string; department: string | null; commits_read_at: number | null } => {
     const read = prCommitsByRepo[repoIdx].get(pr.number);
     const before = storedByRepo[repoIdx].get(pr.number);
-    const opener = pr.authorLogin ? resolveAuthor({ email: null, login: pr.authorLogin }) : null;
-    const userId = opener ?? read?.commits[0]?.userId ?? null;
+    const author: CommitAuthor = { email: null, login: pr.authorLogin };
+    const opener = pr.authorLogin ? resolveAuthor(author) : null;
+    // An excluded person's pull request has no department: never that of a colleague who added to it.
+    const excluded = isExcluded(author);
+    const userId = excluded ? null : opener ?? read?.commits[0]?.userId ?? null;
     const found = prAssistance({ body: pr.body, commitMessages: read?.messages ?? [], commitTools: (read?.commits ?? []).map(c => toolOfCommit.get(c.key) ?? null) });
     return {
       // Not read this time: what its commits showed before stands, and Claude in any of them comes first.
       assisted: read ? found : before?.assisted === 'claude' ? 'claude' : found ?? before?.assisted ?? null,
-      department: userId ? deptOf.get(userId) ?? null : read ? null : before?.department ?? null,
+      department: userId ? deptOf.get(userId) ?? null : read || excluded ? null : before?.department ?? null,
       commits_read_at: read ? now : before?.readAt ?? null,
     };
   };
@@ -400,7 +414,8 @@ export async function runGithubSync(): Promise<{ synced: number; failed: number;
         if (!perUserDaySplit.has(key)) perUserDaySplit.set(key, emptyToolCounts());
         addTool(perUserDaySplit.get(key)!, tool);
       } else {
-        const identity = bestUnmatchedIdentity({ email: c.email, login: c.login });
+        const author = { email: c.email, login: c.login };
+        const identity = isExcluded(author) ? null : bestUnmatchedIdentity(author);
         // Bots can never be mapped to a person -- never queue them. Also skip
         // anything longer than the identity route's 200-char cap, so the
         // queue can never display an identity the mapping POST would 400 on.

@@ -1506,7 +1506,7 @@ export const askLog = pgTable('ask_log', {
     asked_by: text().notNull(),
     question: text().notNull(),
     page: text(),
-    /** JSON array of {name, input} for each lookup the model ran. */
+    /** JSON array of {name} for each lookup the model ran, never its input. */
     lookups_json: text().notNull(),
     /** answered | not_answerable | refused | capped | error */
     outcome: text().notNull(),

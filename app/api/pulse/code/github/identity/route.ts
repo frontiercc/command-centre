@@ -10,6 +10,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { getAdminSession } from '@/lib/auth/admin-auth';
+import { logAccess } from '@/lib/audit/log';
 import { grantPage } from '@/lib/auth/nav-access';
 import { getTypedClient } from '@/lib/db/client';
 import { schema } from '@/lib/db/schema';
@@ -70,6 +71,7 @@ export async function POST(request: NextRequest) {
     .insert(gim)
     .values({ identity, user_id: body.userId, created_at: Math.floor(Date.now() / 1000), created_by: session.userId ?? null })
     .onConflictDoUpdate({ target: gim.identity, set: { user_id: body.userId } });
+  await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'pulse/code/github/identity', action: 'WRITE', outcome: 'success', detail: `commit author mapped to ${body.userId}` });
   return NextResponse.json({ ok: true });
 }
 
@@ -83,5 +85,6 @@ export async function DELETE(request: NextRequest) {
   if (!identity) return NextResponse.json({ error: 'identity is required' }, { status: 400 });
   const client = await getTypedClient();
   await client.delete(schema.githubIdentityMap).where(eq(schema.githubIdentityMap.identity, identity));
+  await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'pulse/code/github/identity', action: 'DELETE', outcome: 'success', detail: 'commit author mapping removed' });
   return NextResponse.json({ ok: true });
 }

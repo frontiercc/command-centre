@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api/errors';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { requireAdmin, getAdminSession } from '@/lib/auth/admin-auth';
+import { logAccess } from '@/lib/audit/log';
 
 const MASKED_KEYS = ['archiveAccessKeyId', 'archiveSecretAccessKey'] as const;
 
@@ -43,9 +44,16 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!(await requireAdmin(request))) {
+  const session = await requireAdmin(request);
+  if (!session) {
     return NextResponse.json({ error: 'Forbidden: admin role required' }, { status: 403 });
   }
+  // Setting names only, never values: where expiring prompts are sent must leave a record.
+  const saved: string[] = [];
+  const record = (outcome: 'success' | 'error') => logAccess({
+    actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined,
+    resource: 'config', action: 'WRITE', outcome, detail: `keys=${saved.join(',')}`,
+  });
   try {
     const body = await request.json();
 
@@ -59,11 +67,14 @@ export async function POST(request: NextRequest) {
           continue;
         }
         await setConfigValue(field, value);
+        saved.push(field);
       }
     }
 
+    if (saved.length > 0) await record('success');
     return NextResponse.json({ ok: true });
   } catch (err) {
+    await record('error');
     return errorResponse('api/archive/config POST', err, { message: 'Could not save the archive settings. Details are in the server log.' });
   }
 }

@@ -138,6 +138,12 @@ describe('detectPii', () => {
   });
   it('detects GitHub tokens', () => {
     expect(detectPii('token ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ1234567890ab')).toContain('github_token');
+    const tail = 'aBcDeFgHiJkLmNoPqRsTuVwXyZ1234567890ab';
+    for (const prefix of ['gho_', 'ghu_', 'ghr_', 'ghs_']) expect(detectPii(`token ${prefix}${tail}`), prefix).toContain('github_token');
+    const fine = `github_pat_11ABCDEFG0${tail}_${tail}`;
+    expect(detectPii(fine)).toContain('github_token');
+    expect(redactPii(`key ${fine} end`)).toBe('key github_pat_***...0ab end');
+    expect(detectPii('the github_pat_ prefix is new')).not.toContain('github_token');
   });
   it('detects JWT tokens', () => {
     expect(detectPii('auth eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0')).toContain('jwt_token');
@@ -150,6 +156,11 @@ describe('detectPii', () => {
     expect(detectPii('postgres://user:pass@localhost/db')).toContain('connection_string');
     expect(detectPii('mongodb://admin:secret@host:27017/mydb')).toContain('connection_string');
     expect(detectPii('redis://default:password@cache:6379')).toContain('connection_string');
+    for (const url of ['postgresql://ccc:pw@db:5432/ccc', 'postgresql+asyncpg://u:pw@db/x', 'mysql+pymysql://u:pw@db/x', 'mongodb+srv://u:pw@cluster0.example.net/x', 'rediss://:pw@cache:6380']) {
+      expect(detectPii(url), url).toContain('connection_string');
+      expect(redactPii(`use ${url} now`), url).toBe('use [connection string detected] now');
+    }
+    expect(detectPii('see https://example.com/docs and git+ssh://git@host/x')).not.toContain('connection_string');
   });
   it('detects generic secrets', () => {
     expect(detectPii('password = "myS3cretP@ss"')).toContain('generic_secret');
