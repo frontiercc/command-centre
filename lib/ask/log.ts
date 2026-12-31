@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Ask the data's question log: the question, the lookups that ran, the outcome and the
- * measured cost. The answer text is never stored. Rows older than the admin's retention
+ * Ask the data's question log: the question, the names of the lookups that ran, the outcome
+ * and the measured cost. The answer text is never stored, nor what a lookup was asked for: the
+ * reason given when a question is declined is a lookup's input, and is the answer shown. Rows older than the admin's retention
  * setting are deleted each time a question is logged.
  */
 import { randomUUID } from 'node:crypto';
@@ -36,7 +37,7 @@ export async function spendThisMonth(nowS: number): Promise<number> {
 }
 
 export async function logQuestion(row: {
-  askedBy: string; question: string; page: string | null; lookups: unknown[]; outcome: LoggedOutcome;
+  askedBy: string; question: string; page: string | null; lookups: Array<{ name: string }>; outcome: LoggedOutcome;
   model: string; usage: AskUsage; costUsd: number | null; durationMs: number; nowS: number; retentionDays: number;
 }): Promise<void> {
   const db = await getTypedClient();
@@ -47,7 +48,7 @@ export async function logQuestion(row: {
     asked_by: row.askedBy,
     question: row.question,
     page: row.page,
-    lookups_json: JSON.stringify(row.lookups),
+    lookups_json: JSON.stringify(row.lookups.map(l => ({ name: l.name }))),
     outcome: row.outcome,
     model: row.model,
     input_tokens: row.usage.input,

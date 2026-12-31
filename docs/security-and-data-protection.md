@@ -14,7 +14,8 @@ Command Centre is a downstream observer. Activity reaches it only after a prompt
 
 All data Command Centre stores remains on infrastructure you control. The Command Centre project operates no service in the data path and receives no telemetry from your deployment. The Hub makes outbound calls only to services you configure:
 
-- the Anthropic API, for AI features and the read-only Compliance, Analytics and Admin API pulls (the Analytics and Admin pulls are on the roadmap);
+- the Anthropic API, for AI features and the read-only Compliance, Analytics and Admin API pulls (the Admin pull is on the roadmap);
+- Amazon Bedrock in your AWS account, instead of the Anthropic API for AI features, if you choose it;
 - OpenAI's API at `api.chatgpt.com`, and the download links it returns;
 - your identity provider, and Microsoft Graph, read-only, when department sync is on;
 - your SMTP relay;
@@ -65,11 +66,11 @@ A successful sign-in issues a 256-bit random token in an `HttpOnly`, `SameSite=L
 
 ### Brute-force protection
 
-Sign-in and MFA verification are each limited to 5 attempts per minute per client address on each Hub instance. Independently, 10 consecutive failed attempts, counting wrong passwords and wrong MFA codes alike, lock an account for 15 minutes; the lock is held in the database, so it applies across all Hub instances. The count resets on a completed sign-in: a correct password when no MFA step follows, or a correct MFA code.
+Sign-in and MFA verification are each limited to 5 attempts per minute per client address on each Hub instance. The address is taken from the `X-Forwarded-For` header, so have your proxy overwrite that header. Independently, 10 consecutive failed attempts, counting wrong passwords and wrong MFA codes alike, lock an account for 15 minutes; the lock is held in the database, so it applies across all Hub instances. The count resets on a completed sign-in: a correct password when no MFA step follows, or a correct MFA code.
 
 ### Password reset and recovery
 
-Self-service reset requires SMTP to be configured. The token is 256 bits, stored only as a SHA-256 hash, valid for one hour, single use, and replaces any earlier unused token. The link is built only from the Hub's configured public URL, never from request headers; without one, no email is sent and the reason is recorded. The response is identical whether or not an account exists, and requests are limited to 5 per 15 minutes per client address on each Hub instance.
+Self-service reset requires SMTP to be configured. The token is 256 bits, stored only as a SHA-256 hash, valid for one hour, single use, and replaces any earlier unused token. The link is built only from the Hub's configured public URL, never from request headers; without one, no email is sent and the reason is recorded. The response is identical whether or not an account exists, and requests are limited to 5 per 15 minutes per client address, read from the same header, on each Hub instance.
 
 A locked-out administrator is recovered with a tool run inside the Hub container (with Docker Compose, `docker compose exec hub node scripts/reset-admin-password.mjs`), which sets a new password, clears the lockout and ends that account's sessions. Running it needs access to the host, so it is limited to whoever administers the machine.
 
@@ -112,7 +113,6 @@ Because every person seen in Claude or ChatGPT activity can hold a session, a va
 - the sign-in, setup and reset flows;
 - the health check;
 - a write-only client error report;
-- development-only routes, which are disabled in production;
 - a few routes that act only on the caller's own account, or let any signed-in user submit or upvote a Skills and Connectors Board entry.
 
 ### Who can read prompt text
@@ -125,11 +125,11 @@ Four other views show short prompt extracts beside other data: the capability lo
 
 | Control | What it does |
 |---|---|
-| Authentication gate | Middleware refuses any request without a session cookie, except the sign-in, setup, reset and SSO flows, the session-status and sign-out endpoints, a write-only client error report, the health check and token-authenticated machine endpoints. Each handler then validates the session against the database. |
+| Authentication gate | Middleware refuses any request without a session cookie, except the sign-in, setup, reset and SSO flows, the session-status and sign-out endpoints, a write-only client error report, the health check and token-authenticated machine endpoints. Page addresses containing a dot, as static files do, also skip this check; API routes never do. Each handler then validates the session against the database. |
 | Cross-site request check | A state-changing API request whose `Origin` names another host, or is `null`, is refused (403) before any other processing, including on sign-in and setup. Machine endpoints and the SSO flow are exempt. |
 | Request size limits | 1 MB on the sign-in, setup, reset, MFA and SSO routes and the client error report; 50 MB on telemetry ingest. A declared size over the limit is refused (413) before the body is read. |
 | Start-up checks | In production the Hub refuses to start if `CCC_ENCRYPTION_KEY` is missing or a known default, or if `Secure` cookies have been switched off without a second explicit override intended only for local development. |
-| Security headers | HSTS (one year, `includeSubDomains`, `preload`); Content Security Policy with a per-request script nonce and `strict-dynamic`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`; `X-Frame-Options: DENY`; `nosniff`; `strict-origin-when-cross-origin` referrer policy; camera, microphone and geolocation disabled; `X-Powered-By` suppressed. |
+| Security headers | HSTS (one year, `includeSubDomains`, `preload`); Content Security Policy with a per-request script nonce and `strict-dynamic`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`; `X-Frame-Options: DENY`; `nosniff`; `strict-origin-when-cross-origin` referrer policy; camera, microphone and geolocation disabled; `X-Powered-By` suppressed. The Content Security Policy is not sent on page addresses that contain a dot. |
 | Error responses | Routes return fixed error text and log exception detail on the server, so stack traces and database errors are not returned to the caller. A build-pipeline test flags routes that return exception text. |
 | Database queries | All queries go through a parameterised query builder; identifiers chosen at run time come from fixed allowlists, so no SQL text is built from request input. |
 | Ingest rate limit | 600 requests per minute per Claude organisation from the collector on each Hub instance; the collector batches events before sending. |
@@ -146,7 +146,7 @@ The Hub container runs as a non-root user on a Node.js 22 Alpine image that carr
 | Collector token (`CCC_COLLECTOR_TOKEN`) | Collector sending to the Hub | `.env` or your secret store, given to both services | Constant-time comparison; ingest fails closed in production when no credential is configured |
 | Metrics Connector tokens | BI tools and MCP clients | 256-bit random, stored as a SHA-256 hash, shown once | Organisation-level aggregates only, never per-person data or prompt text; revocable by an administrator |
 | Compliance Access Key | Hub reading Claude Chat, Claude Cowork and Claude Code sessions, and the activity feed when it is switched on | Encrypted in the database | Created by you with read scopes only; Command Centre makes only read requests |
-| Claude API key | Hub AI features | Encrypted in the database, or from an environment variable | Removing it stops all model calls |
+| Claude API key | Hub AI features | Encrypted in the database, or from an environment variable | Removing it stops all model calls, unless you use Amazon Bedrock (remove the Bedrock API key) or the key is also set as `ANTHROPIC_AI_API_KEY` (clear that too, then run `docker compose up -d`) |
 | Analytics API key, and Admin API key (on the roadmap) | Hub reading usage counts, the cost report and spend limits | Encrypted in the database | Created by you; Command Centre makes only read requests |
 | OpenAI Admin API key | Hub reading ChatGPT and Codex activity from OpenAI's Compliance API | Encrypted in the database, or from the `OPENAI_ADMIN_API_KEY` environment variable | Created by you with read permissions; Command Centre makes only read requests. The key goes only to OpenAI's API, never to the download links it returns |
 | GitHub token | Hub reading repository activity | Encrypted in the database | Read scope is sufficient |
@@ -168,7 +168,7 @@ Command Centre processes personal data about your employees to measure how teams
 | Security checks waiting to be made | The full text of a prompt, or the first 50 words of a reply, that matched a personal-data pattern or an intent category | Until the check is made, normally straight away. A check that fails is tried up to five times, then deleted. Retention and erasure delete it too | No |
 | Claude Cowork and Claude Code reply openings | The first 50 words of Claude's final reply to each prompt, its word count, whether it contains code and the model; from the Compliance API (Enterprise plan) or from telemetry that carries replies | Same window as the prompt it answers, then the words removed | Partly: by not configuring the Compliance Access Key, and with Claude Code's `OTEL_LOG_ASSISTANT_RESPONSES` set to `0`. Command Centre has no switch for replies that Claude Cowork's telemetry carries |
 | ChatGPT and Codex reply records and spend | ChatGPT reply model, time, and count and names of files listed (names only, masked; never the contents); the first 50 words of each ChatGPT and Codex reply, kept on the prompt it answered; skill and connector names; Codex turns (model, tokens, OpenAI's cost figures); Codex tool calls (tool name, whether it failed, whether it was a commit; the command only as described under Agent actions below); hourly cost per person, model and product | Same windows as the prompts, then deleted | Yes, with ChatGPT and Codex capture |
-| Activity metadata | Session timing, active time, model, tokens, cost, tool names and outcomes, connector and skill names, uploaded and produced file names | Message rows for the same period as prompts; Claude Cowork, Claude Chat and ChatGPT session summaries until erased, with the names of files attached cleared once the session is past its window | Claude Code tool detail depends on client settings |
+| Activity metadata | Session timing, active time, model, tokens, cost, tool names and outcomes, connector and skill names, uploaded and produced file names, names and addresses of files linked in Claude Cowork prompts | Message rows: content is cleared with the prompt, and the row stays until the person is erased unless Full purge is on. Claude Cowork, Claude Chat and ChatGPT session summaries until erased, with the names of files attached cleared once the session is past its window | Claude Code tool detail depends on client settings |
 | Agent actions | Each action Claude Code, Claude Cowork and Codex take: the tool, the command, file or web address (recognised passwords, keys and personal data hidden; server addresses kept), the reason Claude gave, whether it ran and who or what decided, the helper agent, and the machine when Claude Code sends it | Same window as the prompts they came from, then deleted | Yes, off by default |
 | Features built from a spec | For each Claude Code and Codex session: the approach, the step reached and the feature's folder name (personal data masked); never what the files say | Same window as Claude Code prompts, then deleted | No. With Claude Code's detailed tool telemetry off, its folder names come only from OpenSpec and Kiro commands that include one |
 | Code metrics | Lines added and removed, commits, pull requests, edit decisions | 90 days; weekly aggregates 400 days | Yes, client metrics setting |
@@ -177,7 +177,7 @@ Command Centre processes personal data about your employees to measure how teams
 | Ask the data question log | Each question, the asking admin's email, the page it was asked from, the lookups that ran, the outcome, tokens and cost; never the answer | 90 days by default, set on Admin → Ask the data | Yes, off by default |
 | Alerts | PII, intent, cost and system alerts | Resolved and dismissed 90 days; open kept, but any words from a prompt, and the AI's explanation of it, go when the prompt does | Per alert type |
 | Finished page figures | The figures shown on organisation-wide pages, with people's names and spend, saved so every copy of the Hub shares them; no prompt text, except the names of scheduled tasks in Spend Review | About two hours, and cleared at once when a person is erased | No |
-| GitHub overlay | Daily commit and merged pull request counts per repository; daily commit counts per person; for each closed pull request, its number, its opening, closing and merge times, whether Claude or Codex helped and its author's department | Same period as Claude Code data | Yes, no GitHub token |
+| GitHub overlay | Daily commit and merged pull request counts per repository; daily commit counts per person; up to 50 commit authors it could not match, by GitHub login or email, replaced at each sync; for each closed pull request, its number, its opening, closing and merge times, whether Claude or Codex helped and its author's department | Same period as Claude Code data | Yes, no GitHub token |
 | Audit and authentication logs | Who read or changed what, sign-ins, lockouts, role changes | Kept indefinitely | No |
 | Operational errors | Error messages and stack traces | 90 days, then stack traces removed | No |
 | Telemetry in transit | Batches awaiting delivery, in the Collector's disk queue | Until delivered | No |
@@ -210,7 +210,7 @@ For ChatGPT and Codex, what Command Centre receives is decided by the read permi
 | Claude client to Collector | HTTPS at your proxy or load balancer, bearer token |
 | Collector to Hub | Over your private network (with Docker Compose, the containers' own network); separate bearer token. Use HTTPS if they run on different hosts |
 | Hub to database | Chosen automatically: any database other than the bundled one gets TLS with the certificate verified; the bundled database, inside the containers' own network, gets none. `CCC_PG_SSL` overrides this (`require`, `disable` or `no-verify`) |
-| Hub to the Anthropic API, GitHub API, Slack, Microsoft Teams and Amazon S3 | HTTPS with certificate validation; Slack and Teams webhook URLs must be HTTPS |
+| Hub to the Anthropic API, Amazon Bedrock, GitHub API, Slack, Microsoft Teams and Amazon S3 | HTTPS with certificate validation; Slack and Teams webhook URLs must be HTTPS |
 | Hub to OpenAI's API | HTTPS with certificate validation. Export files are fetched from short-lived download links over HTTPS only, without the admin key |
 | Hub to identity provider | HTTPS when the issuer URL you configure uses HTTPS |
 | Hub to Microsoft Graph (department sync) | HTTPS with certificate validation |
@@ -222,7 +222,7 @@ Command Centre does not encrypt the database files or the Collector's queue itse
 
 The application also encrypts two kinds of data before they reach the database, so a dump or snapshot alone does not expose them:
 
-- every secret entered in the administration pages: Anthropic keys, the Compliance Access Key, the OpenAI Admin API key, the GitHub token, the SSO client secret, the SMTP password, Slack and Teams webhooks and archive credentials;
+- every secret entered in the administration pages: Anthropic keys, the Amazon Bedrock API key, the Compliance Access Key, the OpenAI Admin API key, the GitHub token, the SSO client secret, the SMTP password, Slack and Teams webhooks and archive credentials;
 - each user's TOTP seed.
 
 Both use AES-256-GCM with a key derived from `CCC_ENCRYPTION_KEY`, and any value found unencrypted at start-up is encrypted then. Secret values are masked whenever settings are read, so a stored secret is never returned to the browser in full.
@@ -231,18 +231,18 @@ Both use AES-256-GCM with a key derived from `CCC_ENCRYPTION_KEY`, and any value
 
 ### AI processing
 
-Command Centre's measured figures are computed without AI. A defined set of features sends selected data to the Anthropic API under your organisation's Claude API key, including briefings, reports, delegation classification, session descriptions, use case judging and mining, skill drafting, intent assessment and the PII confirmation check. Ask the data, off by default and for admins only, sends an admin's question and the page figures needed to answer it, which can include people's names, departments and per-person figures but never prompt text. [AI Data Flow and Sub-processors](ai-data-flow.md) lists every feature, what it sends and stores, and how to switch it off.
+Command Centre's measured figures are computed without AI. A defined set of features sends selected data to the Anthropic API under your organisation's Claude API key, or to Amazon Bedrock in your AWS account, including briefings, reports, delegation classification, session descriptions, use case judging and mining, skill drafting, intent assessment and the PII confirmation check. Ask the data, off by default and for admins only, sends an admin's question and the page figures needed to answer it, which can include people's names, email addresses, departments and per-person figures, names of files produced and use case phrases, but no whole prompt. [AI Data Flow and Sub-processors](ai-data-flow.md) lists every feature, what it sends and stores, and how to switch it off.
 
 ## PII and secret detection
 
 Every prompt is checked at ingest, in full before any truncation, against 20 patterns:
 
 - **Personal data:** email addresses; UK, US and Brazilian phone numbers; UK National Insurance numbers; US Social Security numbers; Brazilian CPF and RG numbers; payment card numbers; IBANs; IP addresses; dates of birth; passport numbers.
-- **Secrets:** API keys, AWS access keys, GitHub tokens, JSON Web Tokens, private key headers, database connection strings and labelled passwords or secrets.
+- **Secrets**, in their common forms: API keys, AWS access keys, GitHub tokens, JSON Web Tokens, private key headers, database connection strings and labelled passwords or secrets.
 
 The number and identifier patterns carry token boundaries so that identifiers inside longer strings (record identifiers, hashes, timestamps) do not match. Card numbers must pass the Luhn checksum and CPF numbers their check digits.
 
-A match flags the message in the Audit Log and raises an alert; on Claude Cowork, Claude in Office/Google, Claude Code, ChatGPT and Codex prompts, a repeat of the same identifier type for the same person in the same tool within 24 hours is flagged without a further alert. Seven patterns identify a value by shape alone: National Insurance number, UK, US and Brazilian phone numbers, IBAN, IP address and US Social Security number. For these, on Claude Cowork, Claude in Office/Google, Claude Code, ChatGPT and Codex prompts, a Claude call first asks whether the match is genuinely that identifier in context. A dismissed match raises no alert but stays flagged, with the dismissal and a one-sentence reason recorded. Every failure of the check (no key, an error, a timeout, an unexpected answer) raises the alert as normal, so the check can reduce false alerts but never silence a real one. The other thirteen patterns are identified by a checksum, a distinctive prefix, a required label or, for email addresses, an unambiguous format.
+A match flags the message in the Audit Log and raises an alert; on Claude Cowork, Claude in Office/Google, Claude Code, ChatGPT and Codex prompts, a repeat of the same identifier type for the same person in the same tool within 24 hours is flagged without a further alert. Seven patterns identify a value by shape alone: National Insurance number, UK, US and Brazilian phone numbers, IBAN, IP address and US Social Security number. For these, on Claude Cowork, Claude in Office/Google, Claude Code, ChatGPT and Codex prompts, a Claude call first asks whether the match is genuinely that identifier in context. A dismissed match raises no alert but stays flagged, with the dismissal and a one-sentence reason recorded. Every failure of the check (no key, an error, a timeout, an unexpected answer) raises the alert as normal, so a failed check never silences an alert. A wrong dismissal would, but the message stays flagged. The other thirteen patterns are identified by a checksum, a distinctive prefix, a required label or, for email addresses, an unambiguous format.
 
 Detection also covers twelve intent categories, among them data exfiltration, credential harvesting, access escalation, policy evasion and destructive actions, with an AI severity assessment that takes account of your acceptable use policy where one is configured. Like PII detection, it flags and alerts; it cannot stop a prompt.
 
@@ -270,12 +270,13 @@ A retention job runs daily in a single database transaction, so a run either com
 | Weekly metrics and use case history | 400 days |
 | Ask the data question log | 90 days, set on Admin → Ask the data; removed each time a question is asked rather than by the daily job |
 
-In **strip** mode, the default, rows keep their metadata but lose their content: prompt text is replaced with a fixed marker, and full text, tool previews, PII dismissal reasons, output file names and reply openings are cleared. In **purge** mode the rows are deleted. In both modes, AI-derived records tied to expired messages (classifications, capability events, session descriptions, use case judgements), agent actions, and metadata-only tables such as chat reply metadata are deleted.
+In **strip** mode, the default, rows keep their metadata but lose their content: prompt text is replaced with a fixed marker, and full text, tool previews, PII dismissal reasons, output file names, the names and addresses of linked files, and reply openings are cleared. In **purge** mode the rows are deleted. In both modes, AI-derived records tied to expired messages (classifications, capability events, session descriptions, use case judgements), agent actions, and metadata-only tables such as chat reply metadata are deleted.
 
 These are not time-limited:
 
 - people and accounts;
 - Claude Cowork, Claude Chat and ChatGPT session summaries (their attached file names are cleared once the session is past its window, in both modes);
+- in strip mode, message, telemetry, Activity Feed and error rows without their content, and daily Claude Cowork totals;
 - the use case register and drafted skills;
 - coaching acknowledgements, So What decisions and Team Coaching actions;
 - each person's first date and first meaningful date on Work Pulse and Developer Pulse, which So What's waves are measured from (dates only, copied before retention deletes the prompts and sessions they come from);
@@ -319,16 +320,16 @@ An administrator can export a monitored person's data as JSON, and erase that pe
 
 Erasure deletes the person's monitoring record and every record keyed to them in one transaction; if any step fails, nothing is deleted and the failure is recorded. In closed FinOps months, saved reports, coaching actions, decisions, questions to Ask the data and alerts about no one person, their name becomes "Erased person"; the amounts stay as they were. Questions they asked themselves are deleted. A build-pipeline test fails when a new table carrying a person identifier is not covered. The access audit log keeps a record of the erasure (who, when, and the erased person's identifier and email) as evidence.
 
-Erasure removes stored data; a person's Claude client continues to send telemetry until it is stopped at the client or in Claude's administrative settings. The OpenAI sync also carries on: it imports the person's new ChatGPT and Codex activity, and if the OpenAI key is removed and added again it starts again from up to 30 days back and imports their earlier activity too. With Anthropic's Compliance API connected, a Claude conversation of theirs that is still going can bring back its earlier messages, within the retention window. To prevent all of this, add the person's email to the exclusion list on **Admin → Ingestion** before you erase them. Sign-ins and admin actions are still recorded while Anthropic's Activity Feed is on. A person's sign-in account is removed separately, by deleting the account in user administration.
+Erasure removes stored data; a person's Claude client continues to send telemetry until it is stopped at the client or in Claude's administrative settings. The OpenAI sync also carries on: it imports the person's new ChatGPT and Codex activity, and if the OpenAI key is removed and added again it starts again from up to 30 days back and imports their earlier activity too. With Anthropic's Compliance API connected, a Claude conversation of theirs that is still going can bring back its earlier messages, within the retention window. To prevent all of this, add the person's email to the exclusion list on **Admin → Ingestion** before you erase them. The GitHub sync follows the list too; a commit that shows only a GitHub login is recognised as theirs when another recent commit pairs that login with a listed address. Sign-ins and admin actions are still recorded while Anthropic's Activity Feed is on. A person's sign-in account is removed separately, by deleting the account in user administration.
 
 ## Audit logging
 
-The **access audit log** records reads and changes of sensitive data, allowed and refused:
+The **access audit log** records reads of prompt content and the main reads and changes of sensitive data. Refusals are recorded for the Audit Log, Spend Review, So What, Team Coaching, the user list, erasure and Ask the data, among others, but not for alerts, the Dashboard page, reports, FinOps or settings. Creating or revoking a Metrics Connector token is not recorded, and nor are reads of most Pulse pages. It covers:
 
 - prompt content reads in the Audit Log and Spend Review;
-- event and alert lists, dashboards and briefings, alerts resolved, dismissed or deleted;
+- event and alert lists, the Dashboard and its briefing, alerts resolved, dismissed or deleted;
 - report generation;
-- settings reads and writes (setting names only, never values) and secret removal;
+- settings reads and writes, including the archive, GitHub, intent categories and tiers (setting names only, never values), and secret removal;
 - user lists and erasure, clean-ups run by hand, and clearing the Audit Log and alerts;
 - FinOps, Spend Review and cost centres;
 - Weekly Highlights, skill drafting and Ask the data questions;
@@ -337,7 +338,7 @@ The **access audit log** records reads and changes of sensitive data, allowed an
 
 Each entry holds the actor's identifier and email, client address, resource, action, outcome, detail and time. Database triggers reject any update or delete, so entries cannot be altered or removed through the application. Only administrators can read it, filtered by actor, resource, action and date, and export it to CSV.
 
-The **authentication event log** records sign-ins and failures, lockouts, MFA failures and changes, password reset requests, password and role changes, SSO changes, session revocations, account deletions and ingest authentication failures. It is kept in the database, in the `auth_events` table; the administration area does not show it.
+The **authentication event log** records sign-ins and failures, lockouts, MFA failures and changes, password reset requests and completed resets, password and role changes, SSO changes, session revocations, account deletions and ingest authentication failures. It is kept in the database, in the `auth_events` table; the administration area does not show it.
 
 ## Logging, monitoring and alerting
 
@@ -349,7 +350,7 @@ Within the application, failures of scheduled jobs and ingest, rejected integrat
 
 Every change pushed to the main branch or proposed in a pull request runs through a build pipeline. It scans the repository for secrets, failing on a finding, and runs CodeQL static analysis. Every change to the application is also linted, tested with the full automated suite against PostgreSQL 16 and built for production. The suite includes the security tests described above: a role check on every API route, no exception text in responses, erasure coverage of every person identifier, the secrets registry, the password policy and the PII confirmation list.
 
-Dependabot security alerts are on for this repository; dependency updates are made by hand and tested before release. Advisories that do not affect Command Centre are recorded, each with its reason, in `osv-scanner.toml`. The OpenSSF Scorecard checks the repository's practices on every change to the main branch and weekly. The licences of the libraries Command Centre uses are listed in THIRD-PARTY-NOTICES.md.
+Dependabot security alerts are on for this repository. Dependabot proposes security fixes and base-image updates; each is tested before release. Advisories that do not affect Command Centre are recorded, each with its reason, in `osv-scanner.toml`. The OpenSSF Scorecard checks the repository's practices on every change to the main branch and weekly. The licences of the libraries Command Centre uses are listed in THIRD-PARTY-NOTICES.md.
 
 ## Threat model summary
 
@@ -369,12 +370,12 @@ Detection draws on the access audit log, authentication events, active sessions,
 
 | Situation | Action |
 |---|---|
-| Suspicious session or account | Revoke sessions; reset the password, change the role or delete the account; review the actor's access audit entries and check for new administrators and changed settings |
+| Suspicious session or account | Revoke sessions; reset the password, change the role or delete the account; review the actor's access audit entries and check for new administrators and changed settings. Check Metrics Connector tokens on Admin → System, because creating or revoking one is not logged |
 | Locked-out administrator | Run the recovery tool in the Hub container |
 | Bearer token exposed | Set a new `OTEL_ENDPOINT_SECRET`, run `docker compose up -d`, and update Claude managed settings, the Claude Cowork monitoring settings and Office agents → Monitoring in Claude's Organization settings (see [Troubleshooting and FAQ](troubleshooting.md#settings)) |
 | Collector token exposed | Replace `CCC_COLLECTOR_TOKEN` for both services and run `docker compose up -d` |
 | Connector or third-party key exposed | Revoke it at source (Anthropic, Claude.ai, OpenAI, GitHub, Slack, Microsoft Teams) or in the administration area, then remove it from Command Centre, which also resets that integration's sync state |
-| Stop AI processing | Remove the Claude API key, or switch off individual features |
+| Stop AI processing | Remove the Claude API key, or the Bedrock API key if you use Amazon Bedrock. If the key is also set as `ANTHROPIC_AI_API_KEY`, clear that too and run `docker compose up -d`. Or switch off individual features |
 | Stop telemetry intake or restrict access | Stop the collector (`docker compose stop otel-collector`), or restrict who can reach it at your firewall or proxy |
 | Preserve evidence | Export the access audit log, save the containers' logs and back up the database before remediation |
 
@@ -388,7 +389,7 @@ The table describes how Command Centre's controls support your own compliance wi
 |---|---|
 | GDPR and UK GDPR | Data held on infrastructure you control, in the location you choose; configurable retention; per-person export and erasure with an audit record; role and department access control with access logging; PII detection; a page to record your DPO and DPIA. Lawful basis, employee transparency and the DPIA remain yours. |
 | ISO/IEC 27001:2022 | Supports Annex A controls on access and authentication, privileged access, logging and monitoring, cryptography, data masking, information deletion, secure development and vulnerability management. |
-| ISO/IEC 42001:2023 | AI-judged figures labelled apart from measured ones; AI outputs validated (numbers checked against source data, fixed reply formats, refused replies not stored); removing the Claude API key stops all AI processing; your AI governance declarations recorded for reporting. |
+| ISO/IEC 42001:2023 | AI-judged figures labelled apart from measured ones; AI outputs validated (numbers checked against source data, fixed reply formats, refused replies not stored); removing the Claude API key, or the Bedrock API key, wherever it is set stops all AI processing; your AI governance declarations recorded for reporting. |
 | EU AI Act | Records and reports your risk classification and transparency notice for your AI deployment. Command Centre's own AI judges the depth of work individuals delegate to Claude, ChatGPT and Codex, so your organisation should assess with legal advice whether its use of per-person figures falls within the Act's provisions on AI used to monitor or evaluate workers. |
 | DORA (EU 2022/2554) | Supports ICT risk management through audit logging, monitoring and alerting. Resilience and backups depend on how you run Command Centre; a managed cloud database adds failover and point-in-time recovery. |
 

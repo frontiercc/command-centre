@@ -74,7 +74,7 @@ What limits you is more likely to be your Claude API account than the servers: c
 
 Allow about 1 KB for each record stored. A record is one prompt, one model call, one tool call or one usage measurement, so a busy day in Claude Code can create hundreds.
 
-The best guide is your own use: after two weeks, compare the size of the database with its size at the start, then multiply the growth by the number of two-week periods you keep. Most activity is kept for 90 days by default, which is between six and seven. You can change this on **Admin → Data**.
+The best guide is your own use: after two weeks, compare the size of the database with its size at the start, then multiply the growth by the number of two-week periods you keep. Most activity is kept for 90 days by default, which is between six and seven. You can change this on **Admin → Data**. That sum assumes **Full purge**. The default, **Strip content**, removes the text but keeps many of the records, so allow for slower growth after 90 days.
 
 On AWS and Azure, let the database's disk grow by itself. It can't be made smaller again.
 

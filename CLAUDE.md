@@ -50,7 +50,7 @@ These protect the product's credibility. A change that breaks one will be reject
 
 1. **Keep measured and judged apart.** Figures from telemetry are measured. Figures from a model or an assumption are judged or estimated: they carry a grey "AI-judged" or "Estimate" tag and say so in words, and their bars use the lighter petrol shade. Colour alone never tells them apart. Never add them together.
 2. **Not measured is null, never zero.** Return `null` and show "not measured". An unpriced model has no cost, not $0.
-3. **A model never writes a number that is stored or shown.** Compute figures in code and pass them in. Model-written text is checked against them.
+3. **A model never writes a number that is stored or shown**, except judgements labelled as such: the dashboard's risk score and estimates of time by hand. Compute figures in code and pass them in. Model-written text is checked against them.
 4. **No person-level data in the metrics connector** (`lib/connector/`, `/api/export/`, `/api/mcp`). Organisation-wide figures only.
 5. **Never store more than the first 50 words of an AI reply.** That covers Claude Code, Claude Cowork, ChatGPT and Codex. For Claude Chat, store no reply text at all.
 6. **Every API route makes an explicit role decision.** A session is not authorisation. Prompt text goes through `gateContentRead` in `lib/auth/content-access.ts`. `test/api-route-authz-coverage.test.ts` enforces this.

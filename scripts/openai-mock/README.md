@@ -19,7 +19,7 @@ Add `--write <folder>` to also save the files available at start-up, to read the
 
 ## What it contains
 
-- **People.** ChatGPT users from every department of the Acme Corp sample organisation, Codex users from Engineering and Product, and two people the sample organisation does not have.
+- **People.** ChatGPT users from every department of the Acme Corp sample organisation, Codex users from Engineering and Product and two from each other team, and two people the sample organisation does not have.
 - **ChatGPT Chat and Work.** Conversations of one to four prompts, mostly on weekdays with a little weekend use, on the desktop apps, the web and mobile. Work tasks end with a file. There are custom GPTs, projects, uploaded files, skills and tools, one temporary chat, one locked chat and one edited message.
 - **Codex.** Sessions in the CLI, VS Code, JetBrains, the desktop app and the web. They include prompts, replies with token counts, file reads, patches, test runs (some failing), `git commit` calls, connector calls, a plugin install, and a daily automation.
 - **Codex turns.** One record per turn about two hours after its hour, with credits, an estimated dollar cost, OpenAI's work label and an `automation` tag.

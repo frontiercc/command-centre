@@ -85,7 +85,8 @@ export function archiveSources(c: ArchiveCutoffs): ArchiveSource[] {
   // rows about to lose something are copied: one stripped by an earlier run was copied then. ──
   const m = s.coworkMessages;
   const isCowork = or(eq(m.surface, 'cowork'), isNull(m.surface));
-  const hasWords = strip ? or(isNull(m.content_preview), ne(m.content_preview, STRIPPED_MARKER)) : undefined;
+  // The same rows the clean-up changes: the two must agree, or it stops rather than lose something uncopied.
+  const hasWords = strip ? or(isNull(m.content_preview), ne(m.content_preview, STRIPPED_MARKER), isNotNull(m.synced_resources)) : undefined;
   add('cowork_messages', m, 'occurred_at', c.cowork, and(lt(m.occurred_at, c.cowork), isCowork, hasWords), content);
   add('cowork_messages_code', m, 'occurred_at', c.code, and(lt(m.occurred_at, c.code), eq(m.surface, 'code'), hasWords), content);
   add('cowork_messages_chat', m, 'occurred_at', c.chat, and(lt(m.occurred_at, c.chat), eq(m.surface, 'chat'), hasWords), content);

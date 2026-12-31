@@ -76,6 +76,8 @@ async function seedEverything() {
       add(s.alertChecks, { id: `check-${id}`, message_id: id, ...u, kind: 'pii', surface: surface ?? 'cowork', payload: '{}', created_at: at });
       add(s.coworkSessionDescriptions, { session_id: `s-${id}`, ...u, description: 'd', occurred_at: at, generated_at: at });
     }
+    // Its words cleared by an earlier version, which left the names of the files linked in it.
+    for (const surface of SURFACES) add(s.coworkMessages, { id: `linked-${surface}-${age}`, session_id: `l-${surface}-${age}`, ...u, message_type: 'cowork_user_message', surface, source: 'otel', content_preview: '[Content removed — retention policy]', synced_resources: '[{"name":"Payroll.xlsx"}]', occurred_at: at });
     // A description whose prompts are all gone.
     add(s.coworkSessionDescriptions, { session_id: `gone-${age}`, ...u, description: 'd', occurred_at: at, generated_at: at });
     for (const surface of SURFACES) {

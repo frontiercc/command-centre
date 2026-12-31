@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api/errors';
 import { getAdminSession, requireAdmin } from '@/lib/auth/admin-auth';
+import { logAccess } from '@/lib/audit/log';
 import { BUILT_IN_CATEGORIES } from '@/lib/intent/categories';
 import { readCustomCategories, saveCustomCategories } from '@/lib/intent/custom';
 import type { IntentCategory } from '@/lib/intent/types';
@@ -52,7 +53,8 @@ export async function GET(request: NextRequest) {
  * Body: { builtInToggles: Record<string, boolean>, custom: IntentCategory[] }
  */
 export async function POST(request: NextRequest) {
-  if (!(await requireAdmin(request))) {
+  const session = await requireAdmin(request);
+  if (!session) {
     return NextResponse.json({ error: 'Forbidden: admin role required' }, { status: 403 });
   }
 
@@ -100,6 +102,7 @@ export async function POST(request: NextRequest) {
     }
 
     await saveCustomCategories(toSave);
+    await logAccess({ actorId: session.userId!, actorEmail: session.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'intent-categories', action: 'WRITE', outcome: 'success', detail: `${toSave.filter(c => c.builtIn).length} built-in changed from default, ${toSave.filter(c => !c.builtIn).length} custom` });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return errorResponse('api/intent-categories', err);

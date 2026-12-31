@@ -35,6 +35,25 @@ export function identityCandidates(a: CommitAuthor): string[] {
   return out;
 }
 
+/**
+ * Whether an author is on the exclusion list, by email or by a GitHub login known to be theirs:
+ * one inside an excluded noreply address, on a commit that carries an excluded email, or mapped
+ * to an excluded person (`mapped`: identity to that person's email).
+ */
+export function excludedAuthorTest(
+  excludedEmails: ReadonlySet<string>, authors: Iterable<CommitAuthor>, mapped: Iterable<readonly [string, string | null]>,
+): (a: CommitAuthor) => boolean {
+  if (excludedEmails.size === 0) return () => false;
+  const theirs = new Set<string>();
+  for (const email of excludedEmails) for (const id of identityCandidates({ email, login: null })) theirs.add(id);
+  for (const [identity, email] of mapped) if (email && excludedEmails.has(email.trim().toLowerCase())) theirs.add(identity);
+  for (const a of authors) {
+    const email = a.email?.trim().toLowerCase();
+    if (email && excludedEmails.has(email)) for (const id of identityCandidates(a)) theirs.add(id);
+  }
+  return a => identityCandidates(a).some(id => theirs.has(id));
+}
+
 /** The single identity an unmatched commit is queued under: login form preferred. */
 export function bestUnmatchedIdentity(a: CommitAuthor): string | null {
   const login = a.login?.trim().toLowerCase() || (a.email ? extractNoreplyLogin(a.email) : null);

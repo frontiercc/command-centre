@@ -181,6 +181,15 @@ async function main() {
 
   const { rowCount } = await db.query('DELETE FROM admin_sessions WHERE user_id = $1', [user.id]);
 
+  try {
+    await db.query('INSERT INTO auth_events (event_type, details) VALUES ($1, $2)', [
+      'password_reset_completed',
+      JSON.stringify({ targetUserId: user.id, targetEmail: user.email, by: 'scripts/reset-admin-password.mjs' }),
+    ]);
+  } catch (err) {
+    console.error('The password was changed, but the change could not be logged:', err.message);
+  }
+
   console.log(`\n✓ Password updated for ${user.email}`);
   console.log('✓ Login lockout cleared');
   console.log(`✓ ${rowCount ?? 0} active session(s) invalidated`);

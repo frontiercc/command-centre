@@ -40,7 +40,7 @@ Command Centre works with Claude for Teams, Claude for Enterprise, and ChatGPT E
 
 | Product | What Command Centre receives |
 |---|---|
-| **Claude Chat** | Every conversation: people's prompts in full, the names of the files they attach, the model, the connectors used, and how many artifacts and files Claude made |
+| **Claude Chat** | Every conversation: people's prompts in full, the names of the files they attach, the model, the connectors used, and how many artifacts and files Claude made, with their titles and file names |
 | **ChatGPT Chat and ChatGPT Work** | Prompts, the names of files people attach, the skills ChatGPT used, the model, time and first 50 words of each reply, and spend from OpenAI's hourly cost records |
 | **Claude Cowork** | Prompts, models, tokens and cost, the tools, skills, connectors and subagents used, and the files people upload and Claude produces. Also the first 50 words of each reply, where telemetry or, on Claude for Enterprise, Anthropic's Compliance API carries it. |
 | **Claude in Office and Google apps** | Prompts in Excel, Word, PowerPoint, Outlook, Google Sheets, Docs and Slides, models and tokens, the tools Claude used, and the names of the documents it changed. Spend is estimated from published prices. |
@@ -64,20 +64,20 @@ ChatGPT and Codex support is in preview, and we are looking for organisations on
 | **Ask the data** (preview) | Answers an admin's questions in their own words from the pages' own figures, with links to those pages. Off until an admin turns it on. It sends each question and the page figures it needs to Anthropic's Claude API, or to Amazon Bedrock when you choose it, and does not store the answer. | [AI data flow](docs/ai-data-flow.md#ask-the-data) · [Configure](docs/configure-command-centre.md#ask-the-data-preview) |
 | ***Productivity*** | | |
 | **Work Pulse** | How deeply people hand everyday work to Claude and ChatGPT (Claude Chat, Claude Cowork, Claude in Office and Google apps, ChatGPT Chat and Work), from quick questions to whole processes, and how often the AI's answers work first time. Overview, My Pulse, Users and Departments show the organisation, each person and each department. | [Product overview](docs/product-overview.md#work-pulse) · [Measured and AI-judged](docs/ai-data-flow.md#measured-and-ai-judged) |
-| **Work Pulse So What** | Answers a leader's question about one team, such as a request to hire or someone leaving: the gap between the team's best people and everyone else, what closing it is worth, and a decision to record. A decided card comes back after 30 days with what has happened since. It also prints a board pack. For admins and managers. | [Product overview](docs/product-overview.md#so-what) |
+| **Work Pulse So What** | Answers a leader's question about one team, such as a request to hire or someone leaving: the gap between the team's best people and everyone else, a recommendation where the figures support one, and a decision to record. A decided card comes back after 30 days with what has happened since. It also prints a board pack. For admins and managers. | [Product overview](docs/product-overview.md#so-what) |
 | **Work Pulse Team Coaching** | A coaching plan for one team: where it is, what to work on, who to learn from and what to try, how the team compares with targets an admin sets, and whether what the team did moved the figure. For admins and managers. | [Product overview](docs/product-overview.md#team-coaching) |
 | **Developer Pulse** | What Claude Code and Codex produce and what they cost, for the organisation, each person and each department, with the pull requests AI helped write, by team, how often the AI's answers work first time, which subagents people use and who starts with a written spec. Value estimates what the work is worth, counting time saved from pull requests and commits only. | [Product overview](docs/product-overview.md#developer-pulse) |
-| **Developer Pulse So What** | The same questions as Work Pulse So What, answered from engineers and their coding work. It also prints a board pack. For admins and managers. | [Product overview](docs/product-overview.md#developer-pulse-so-what) |
+| **Developer Pulse So What** | The same questions as Work Pulse So What, answered from engineers and their coding work, and what closing the gap is worth. It also prints a board pack. For admins and managers. | [Product overview](docs/product-overview.md#developer-pulse-so-what) |
 | **Developer Pulse Team Coaching** | A coaching plan for one engineering team, and whether what they did moved the figure. For admins and managers. | [Product overview](docs/product-overview.md#developer-pulse-team-coaching) |
 | **Use Cases** | Finds the work teams repeat with AI, tracks who does each piece of work, and drafts a Claude skill from it so others can use it. Governance shows the use cases you declare and their measured outcomes. | [Product overview](docs/product-overview.md#use-cases) |
 | **S&C Board** | The skills and connectors people use, who owns each one, how widely it has spread and how to install it. | [Product overview](docs/product-overview.md#skills-and-connectors-board) |
 | ***Spend*** | | |
-| **FinOps** | AI spend by person, department, cost centre, product and model, with month-end close for chargeback and Anthropic's own reported cost beside it. For admins and managers only. | [Product overview](docs/product-overview.md#finops) |
+| **FinOps** | AI spend by person, department, cost centre, product and model, with month-end close for chargeback and Anthropic's own reported cost beside it. For admins and managers, unless an admin gives it to another role. | [Product overview](docs/product-overview.md#finops) |
 | **Spend Review** | What each person's spend goes on, and where colleagues do the same work for less: a skill, a connector or another model. | [Product overview](docs/product-overview.md#spend-review) |
 | ***Governance*** | | |
-| **Audit Log** | Every prompt from Claude, ChatGPT and Codex in one searchable record, with the first 50 words of each reply where the platform sends them, and a log of who read which prompt. | [Product overview](docs/product-overview.md#the-audit-log) · [Who can read prompts](docs/security-and-data-protection.md#who-can-read-prompt-text) · [AI data flow](docs/ai-data-flow.md) |
+| **Audit Log** | Every prompt from Claude, ChatGPT and Codex in one searchable record, with the first 50 words of each reply where the platform sends them. Reads of prompts are logged under Admin → Access Audit. | [Product overview](docs/product-overview.md#the-audit-log) · [Who can read prompts](docs/security-and-data-protection.md#who-can-read-prompt-text) · [AI data flow](docs/ai-data-flow.md) |
 | **Agent actions** | For looking into an incident: which AI agent ran which command, for whom, on which machine, why, and who allowed it. A tab in the Audit Log, off until an admin turns it on. | [Product overview](docs/product-overview.md#agent-actions) |
-| **Reports** | Briefings, the weekly digest by email, Slack or Microsoft Teams, and reports with evidence for GDPR, the EU AI Act, ISO 27001 and ISO 42001. | [Product overview](docs/product-overview.md#reporting-and-outputs) |
+| **Reports** | Reports with evidence for GDPR, the EU AI Act, ISO 27001 and ISO 42001, and sections on spend, use and output. The weekly digest, by email, Slack or Microsoft Teams, is set up under Admin → System. | [Product overview](docs/product-overview.md#reporting-and-outputs) |
 | **Admin** | Where an administrator runs Command Centre.<br>**Connect and control access:** connect Claude, ChatGPT, Codex and GitHub, and check their activity is arriving. Choose what each role can open, add your own roles, and set people's roles, departments, single sign-on and two-factor authentication.<br>**Decide how work is judged:** the grading tiers, the Claude model behind each AI feature, and the targets teams are measured against.<br>**Manage risk:** which behaviour raises an alert and where alerts go, the risky intent to look for, and which subagents people run.<br>**Handle compliance and data:** compliance declarations, files people attached, how long data is kept, exports, and a record of who read what.<br>**Run it day to day:** cost centres, the weekly digest, a read-only connection for BI tools, and whether every scheduled job is healthy. | [The admin pages](docs/product-overview.md#the-admin-pages) · [Roles](docs/security-and-data-protection.md#roles) |
 
 ![The dashboard: the intelligence briefing, the organisation risk score, six AI recommendations and the headline figures](docs/images/dashboard.png)
@@ -121,7 +121,7 @@ Command Centre sees prompts only after they reach Claude, ChatGPT or Codex: it c
 
 ### Your data stays with you
 
-Frontier Command Centre runs on your own computer, server or cloud account, and everything it collects stays there. It sends no telemetry, usage data or heartbeat to anyone. The only outside services it calls are the ones you set up: Anthropic's API for its AI features, Anthropic's Compliance API for Claude Chat, Claude Cowork and Claude Code sessions, Anthropic's Analytics API for its reported cost, OpenAI's API for ChatGPT and Codex, and your sign-in provider, email server, Slack, Microsoft Teams or GitHub. It stores people's prompts and at most the first 50 words of a reply. [Security and data protection](docs/security-and-data-protection.md) has the detail.
+Frontier Command Centre runs on your own computer, server or cloud account, and stores everything it collects there. It sends no telemetry, usage data or heartbeat to anyone. The only outside services it calls are the ones you set up: Anthropic's API or Amazon Bedrock for its AI features, Anthropic's Compliance API for Claude Chat, Claude Cowork and Claude Code sessions, Anthropic's Analytics API for daily activity, reported cost, seats and spend limits, OpenAI's API for ChatGPT and Codex, and your sign-in provider, email server, Slack, Microsoft Teams, GitHub or Amazon S3 archive. It stores people's prompts and at most the first 50 words of a reply. [Security and data protection](docs/security-and-data-protection.md) has the detail.
 
 ## 1. Quick start: try it with sample data
 
@@ -360,7 +360,7 @@ ChatGPT work then appears in Work Pulse and Codex work in Developer Pulse, grade
 ### Before you begin
 
 - ChatGPT Enterprise or Edu, and a ChatGPT workspace owner to create an OpenAI Admin API key.
-- Command Centre installed on the server, served over HTTPS and with your Claude API key added: journey 2, steps 1 to 6. The collector address is needed only for Claude Code, Claude Cowork and Claude in Office/Google. Command Centre fetches ChatGPT and Codex activity itself. Its AI features still need the Claude API key.
+- Command Centre installed on the server, served over HTTPS and with your Claude API key added: journey 2, steps 1 to 6. The collector address is needed only for Claude Code, Claude Cowork and Claude in Office/Google. Command Centre fetches ChatGPT and Codex activity itself. Its AI features still need the Claude API key or Amazon Bedrock.
 
 ### Steps
 
@@ -377,11 +377,11 @@ The **Last sync** line under the fields shows ChatGPT and Codex prompts, and the
 
 **Is it free?** Yes. It is open source under Apache 2.0. You pay only for where you run it, and for the Claude API calls its AI features make. See [Indicative costs](docs/costs.md).
 
-**Does my data leave my network?** No. It runs on infrastructure you control and sends nothing back. See [Your data stays with you](#your-data-stays-with-you).
+**Does my data leave my network?** Only to the services you connect. Command Centre runs on infrastructure you control and sends nothing to its makers. When you connect Claude for the AI features, prompts are sent to Anthropic, or to Amazon Bedrock if you choose it. See [Your data stays with you](#your-data-stays-with-you).
 
 **Which plans does it work with?** Claude for Teams and Claude for Enterprise, and ChatGPT Enterprise and Edu. Claude Code, Claude Cowork and Claude in Office/Google work on both Claude plans; Claude Chat needs Claude for Enterprise, through Anthropic's Compliance API. ChatGPT and Codex come through OpenAI's Compliance API. See [How it integrates](#how-it-integrates).
 
-**Do I need a Claude API key?** Not to explore the sample data, but yes for the AI features. Grading work, briefings and summaries use your organisation's own key, including when ChatGPT and Codex are your only products.
+**Do I need a Claude API key?** Not to explore the sample data. The AI features, such as grading work, briefings and summaries, need your organisation's own Claude API key or Amazon Bedrock, including when ChatGPT and Codex are your only products.
 
 **Can it block risky prompts?** No. It sees activity after it reaches Claude, ChatGPT or Codex, so it flags and alerts rather than blocks.
 
@@ -418,7 +418,7 @@ Vote or add ideas in [Discussions](https://github.com/frontiercc/command-centre/
 
 ## Status
 
-1.0.0, in October 2026, was the first public release. 1.4 redesigned every page and added So What, Team Coaching and Ask the data. 1.5 added Claude through Amazon Bedrock. 1.6 added Claude Cowork and Claude Code from the Compliance API. The current release, 1.8, shows how often the AI's answers work first time, which pull requests AI helped write and what AI agents did, and adds team targets and a board pack. The [changelog](CHANGELOG.md) lists every release. Command Centre was built with Claude Code, then reviewed, tested and run in production; it has been in daily use since mid-2026. Several features ship switched off and are turned on from the admin pages: FinOps, Use Cases, Ask the data, the Weekly Digest, Weekly Highlights, human time, Dev Framework Alignment, single sign-on and department sync.
+1.0.0, in October 2026, was the first public release. 1.4 redesigned every page and added So What, Team Coaching and Ask the data. 1.5 added Claude through Amazon Bedrock. 1.6 added Claude Cowork and Claude Code from the Compliance API. 1.8 added how often the AI's answers work first time, which pull requests AI helped write, what AI agents did, team targets and a board pack. 1.9 added control over which pages each role can open. 1.10 added which subagents people use and who starts with a written spec. The [changelog](CHANGELOG.md) lists every release. Command Centre was built with Claude Code, then reviewed, tested and run in production; it has been in daily use since mid-2026. Several features ship switched off and are turned on from the admin pages: FinOps, Use Cases, Ask the data, Agent actions, the Weekly Digest, Weekly Highlights, human time, Dev Framework Alignment, single sign-on and department sync.
 
 ## Support
 

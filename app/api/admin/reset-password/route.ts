@@ -4,7 +4,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { OPEN_ROUTE_BODY_LIMIT, readJsonLimited } from '@/lib/api/body';
 import { consumePasswordResetToken } from '@/lib/db/admin-queries';
-import { updateAdminPasswordAndSso, deleteUserSessions } from '@/lib/db/admin-queries';
+import { findAdminById, updateAdminPasswordAndSso, deleteUserSessions } from '@/lib/db/admin-queries';
+import { logAuthEvent } from '@/lib/db/auth-events';
 import { hashPassword } from '@/lib/auth/admin-auth';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/lib/auth/password-policy';
 
@@ -47,6 +48,12 @@ export async function POST(request: NextRequest) {
   // behavior), and the IdP must assert the same email to use SSO instead.
   await updateAdminPasswordAndSso(result.userId, hashPassword(password));
   await deleteUserSessions(result.userId);
+  const user = await findAdminById(result.userId);
+  await logAuthEvent({
+    eventType: 'password_reset_completed',
+    ipAddress: request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null,
+    details: JSON.stringify({ targetUserId: result.userId, targetEmail: user?.email ?? null }),
+  });
 
   return NextResponse.json({ ok: true });
 }

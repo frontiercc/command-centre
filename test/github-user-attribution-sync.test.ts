@@ -179,6 +179,35 @@ describe('runGithubSync — per-user attribution (postgres)', () => {
     }
   });
 
+  it('someone on the exclusion list is never matched or listed, by email or by their login, and repo totals stay', async () => {
+    const { cleanup, schema, githubSync } = await setupFixture();
+    const { getTypedClient } = await import('@/lib/db/client');
+    const client = await getTypedClient();
+    const { setConfigValue } = await import('@/lib/config');
+    // Erased people: one known by email, one only through an excluded noreply address, one still mapped.
+    await setConfigValue('otelExcludedEmails', JSON.stringify([' Ghost@Nowhere.dev', '9+zed@users.noreply.github.com', 'sam@test.local']));
+    const commits = [
+      ...ORG_A_COMMITS,
+      { commit: { committer: { date: `${D0}T13:00:00Z` }, author: { email: 'other@home.dev' } }, author: { login: 'ghostdev' } },
+      { commit: { committer: { date: `${D0}T14:00:00Z` }, author: { email: null } }, author: { login: 'Zed' } },
+      { commit: { committer: { date: `${D0}T15:00:00Z` }, author: { email: 'stranger@else.dev' } }, author: { login: 'stranger' } },
+    ];
+    const originalFetch = global.fetch;
+    global.fetch = mockFetchSequence([{ ok: true, json: commits }, { ok: true, json: [] }, { ok: false, json: null }]) as unknown as typeof fetch;
+    try {
+      await githubSync.runGithubSync();
+      const unmatched = await client.select().from(schema.githubUnmatchedAuthors);
+      expect(unmatched.map((r: { identity: string }) => r.identity)).toEqual(['login:stranger']);
+      const people = await client.select().from(schema.githubUserRepoStats);
+      expect([...new Set(people.map((r: { user_id: string }) => r.user_id))]).toEqual(['u-alex']);
+      const day = (await client.select().from(schema.githubRepoStats)).find((r: { date: string }) => r.date === D0);
+      expect(day?.commit_count).toBe(6);
+    } finally {
+      global.fetch = originalFetch;
+      await cleanup();
+    }
+  });
+
   it('leaves a pre-existing unmatched queue intact when every repo fails to sync', async () => {
     const { cleanup, schema, githubSync } = await setupFixture();
     const { getTypedClient } = await import('@/lib/db/client');

@@ -9,6 +9,7 @@
 import { isClaudeNote } from './claude-notes';
 import { parseJson } from '@/lib/api/json';
 import { syncErrorText } from '@/lib/db/bad-record';
+import { isLostConnection } from '@/lib/db/lost-connection';
 import { filePathOf, specSignFromPrompt, specSignFromSkill, specSignsFromTool } from '@/lib/pulse/code/spec-steps';
 import { storeSpecSigns } from '@/lib/pulse/code/spec-store';
 import { adoptComplianceTwin, storeOtelReply } from '@/lib/otel/compliance-link';
@@ -247,6 +248,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
           .where(eq(schema.adminUsers.email, email.toLowerCase()));
       }
     } catch (err) {
+      if (isLostConnection(err)) throw err; // the collector must keep the batch
       const message = syncErrorText(err);
       result.errors.push(`Identity resolution failed, resource skipped: ${message}`);
       await recordIngestFailure('otel-ingest-identity', message, { surface: 'code', records: (resourceLog.scopeLogs ?? []).reduce((n, s) => n + (s.logRecords?.length ?? 0), 0) });
@@ -584,6 +586,7 @@ export async function processCodeOtlpLogs(payload: unknown): Promise<ProcessResu
           });
           if (checks.length > 0) startAlertChecks();
         } catch (e) {
+          if (isLostConnection(e)) throw e; // the collector must keep the batch
           result.errors.push(`Event ${eventName}: ${syncErrorText(e)}`);
         }
       }

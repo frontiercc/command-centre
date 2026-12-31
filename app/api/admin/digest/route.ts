@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api/errors';
 import { getConfigValue, setConfigValue } from '@/lib/config';
 import { requireAdmin, getAdminSession } from '@/lib/auth/admin-auth';
+import { logAccess } from '@/lib/audit/log';
 import { isSmtpConfigured } from '@/lib/email/smtp';
 import { weekStart } from '@/lib/pulse/period';
 import { getWeekState } from '@/lib/digest/schedule';
@@ -133,6 +134,7 @@ export async function PUT(request: NextRequest) {
     }
   }
 
+  const saved: string[] = [];
   try {
     const fields = ['digestEnabled', 'digestSendHourUtc', 'digestRecipients', 'digestSlackWebhookUrl', 'digestTeamsWebhookUrl', 'digestHubUrl'] as const;
 
@@ -152,10 +154,13 @@ export async function PUT(request: NextRequest) {
         continue;
       }
       await setConfigValue(field, value);
+      saved.push(field);
     }
+    if (saved.length > 0) await logAccess({ actorId: adminSession.userId!, actorEmail: adminSession.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'config', action: 'WRITE', outcome: 'success', detail: `keys=${saved.join(',')}` });
 
     return NextResponse.json({ ok: true });
   } catch (err) {
+    if (saved.length > 0) await logAccess({ actorId: adminSession.userId!, actorEmail: adminSession.email!, actorIp: request.headers.get('x-forwarded-for') || undefined, resource: 'config', action: 'WRITE', outcome: 'error', detail: `keys=${saved.join(',')}` });
     return errorResponse('api/admin/digest', err);
   }
 }

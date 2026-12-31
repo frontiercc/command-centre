@@ -36,6 +36,7 @@ import { getCustomCategories } from '@/lib/intent/custom';
 import { type AlertCheck, saveAlertCheck, startAlertChecks } from '@/lib/alerts/alert-checks';
 import { CONTENT_PREVIEW_CHARS, CONTENT_FULL_CHARS } from '@/lib/otel/content-limits';
 import { resolveOtelUser } from '@/lib/otel/resolve-user';
+import { isLostConnection } from '@/lib/db/lost-connection';
 import { recordIngestFailure } from '@/lib/otel/ingest-failure';
 import { otelEventKey, claimOtelEvent } from '@/lib/otel/event-key';
 import { displayNameFromEmail, type ProcessResult } from '@/lib/otel/cowork-receiver';
@@ -228,6 +229,7 @@ export async function processOfficeSpans(payload: unknown): Promise<ProcessResul
       userIds.set(key, resolved.userId);
       return resolved.userId;
     } catch (err) {
+      if (isLostConnection(err)) throw err; // the collector must keep the batch
       const message = err instanceof Error ? err.message : String(err);
       result.errors.push(`Identity resolution failed, spans skipped: ${message}`);
       await recordIngestFailure('otel-ingest-identity', message, { surface: 'office', records: eventCount });
@@ -408,6 +410,7 @@ export async function processOfficeSpans(payload: unknown): Promise<ProcessResul
 
       if (checks.length > 0) startAlertChecks();
     } catch (e) {
+      if (isLostConnection(e)) throw e; // the collector must keep the batch
       result.errors.push(`Span ${name}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
