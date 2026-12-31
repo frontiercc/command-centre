@@ -816,7 +816,7 @@ Licence: Apache-2.0 AND LGPL-3.0-or-later.
 
 Installed on some machines only; licence taken from package-lock.json.
 
-### @isaacs/nonrecursive-glob-match 1.1.9
+### @isaacs/nonrecursive-glob-match 1.1.14
 
 Licence: BlueOak-1.0.0. Source: https://github.com/isaacs/nonrecursive-glob-match.
 
@@ -2572,7 +2572,7 @@ Licence: MIT. Source: https://github.com/micromark/micromark/tree/main/packages/
 
 - Copyright (c) Titus Wormer <tituswormer@gmail.com>
 
-### minimatch 11.0.19
+### minimatch 11.0.31
 
 Licence: BlueOak-1.0.0. Source: https://github.com/isaacs/minimatch.
 
@@ -4167,7 +4167,7 @@ Apache License
 
 ### BlueOak-1.0.0
 
-As included with @isaacs/nonrecursive-glob-match@1.1.9.
+As included with @isaacs/nonrecursive-glob-match@1.1.14.
 
 ~~~text
 # Blue Oak Model License
